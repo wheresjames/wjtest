@@ -1,0 +1,152 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:libresprite` runs it from a terminal.
+description = "LibreSprite: a pixel-art editor with animation; it builds the editor and packs it to run"
+git = "https://github.com/LibreSprite/LibreSprite"
+ref = "v1.3"
+on = ["docker:debian-13-xfce"]
+timeout = "40m"
+# Linux (Debian, Ubuntu): CMake and Ninja with the libraries its INSTALL.md lists (SDL2,
+# FreeType, giflib, pixman, tinyxml2, libarchive, Node for its scripting). macOS: the same from
+# Homebrew (no Node: its JavaScript engine is left out there). It wants CMake 4.1: on Linux,
+# newer than the distribution's, so CMake comes from PyPI there.
+[packages]
+apt = ["g++", "cmake", "ninja-build", "pkg-config", "libcurl4-gnutls-dev", "libfreetype-dev", "libgif-dev", "libgtest-dev",
+       "libjpeg-dev", "libpixman-1-dev", "libpng-dev", "libsdl2-dev", "libsdl2-image-dev", "libtinyxml2-dev",
+       "libnode-dev", "zlib1g-dev", "libarchive-dev", "libwebp-dev", "patchelf", "python3-venv"]
+brew = ["pkgconf", "gnutls", "freetype", "jpeg", "webp", "pixman", "sdl2", "sdl2_image", "tinyxml2", "libarchive", "zlib", "dylibbundler"]
+
+# Its parts, a tick each in Start's Plan: build, then package
+# (what a machine without the build's tools runs: the artifacts).
+
+[[steps]]
+name = "build"
+os = "linux"
+run = '''
+set -e
+python3 -m venv /tmp/cmake4 && /tmp/cmake4/bin/pip install --quiet "cmake>=4.1"
+export PATH="/tmp/cmake4/bin:$PATH"
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target libresprite
+'''
+
+[[steps]]
+name = "package"
+os = "linux"
+artifacts = ["libresprite-linux.tar.gz"]
+run = '''
+set -e
+rm -rf libresprite && cp -R build/bin libresprite
+rm -f libresprite/gen          # a tool of its build
+wjtest-bundle libresprite/libresprite
+tar czf libresprite-linux.tar.gz libresprite
+ls -la libresprite-linux.tar.gz
+'''
+
+# macOS: wjtest-bundle puts Homebrew's libraries in libs/ (and SDL3, which Homebrew's SDL2,
+# sdl2-compat, opens by name), and signs everything again.
+[[steps]]
+name = "build"
+os = "macos"
+run = '''
+set -e
+export PATH="$(brew --prefix libarchive)/bin:$PATH" PKG_CONFIG_PATH="$(brew --prefix libarchive)/lib/pkgconfig"
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix libarchive);$(brew --prefix)"
+cmake --build build --target libresprite
+'''
+
+[[steps]]
+name = "package"
+os = "macos"
+artifacts = ["libresprite-macos.tar.gz"]
+run = '''
+set -e
+rm -rf libresprite && cp -R build/bin libresprite
+rm -f libresprite/gen
+cd libresprite
+wjtest-bundle libresprite
+cd ..
+tar czf libresprite-macos.tar.gz libresprite
+ls -la libresprite-macos.tar.gz
+'''
+
+# Windows (PowerShell): built in MSYS2's shell (UCRT64), as its INSTALL.md; the folder gets the
+# DLLs it needs, SDL3's too (MSYS2's SDL2 is sdl2-compat). No double quotes in msys2's command.
+[[steps]]
+name = "MSYS2 tools"
+os = "windows"
+cache = "layer"
+run = '''
+& C:\tools\msys2\msys2.cmd 'pacman -S --needed --noconfirm --noprogressbar mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-curl mingw-w64-ucrt-x86_64-freetype mingw-w64-ucrt-x86_64-giflib mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt-x86_64-libwebp mingw-w64-ucrt-x86_64-pixman mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-SDL2_image mingw-w64-ucrt-x86_64-tinyxml2 mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libarchive'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+run = '''
+msys2 'cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target libresprite'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "package"
+os = "windows"
+artifacts = ["libresprite-windows.zip"]
+run = '''
+if (Test-Path libresprite) { Remove-Item -Recurse -Force libresprite }
+Copy-Item -Recurse build\bin libresprite
+wjtest-bundle libresprite
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Compress-Archive -Path libresprite -DestinationPath libresprite-windows.zip -Force
+Get-ChildItem libresprite-windows.zip
+'''
+
+# Tried on a fresh machine of each system after the build (wjtest's try stage): what it made,
+# unpacked or copied in, started in its own folder, and still running after the wait; a screenshot.
+[install]
+linux = "libresprite-linux.tar.gz"
+macos = "libresprite-macos.tar.gz"
+windows = "libresprite-windows.zip"
+
+[try]
+app = { linux = "~/Applications/libresprite-linux/libresprite/libresprite", macos = "~/Applications/libresprite-macos/libresprite/libresprite", windows = "~/AppData/Local/Programs/libresprite-windows/libresprite/libresprite.exe" }
+wait = "20s"
+
+[stages]
+try = ["vm:debian-13-xfce", "vm:windows-11", "vm:macos-26"]
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "LibreSprite"
+summary = "A pixel-art editor with layers, frames and onion skin, for sprites and their animations (C++, CMake, SDL2): the free fork of Aseprite, from when it was GPL."
+home = "https://libresprite.github.io"
+license = "GPL-2.0"
+makes = [
+  "Linux: libresprite-linux.tar.gz; macOS: libresprite-macos.tar.gz: the editor, its data and libraries (./libresprite)",
+  "Windows: libresprite-windows.zip, with the DLLs it needs (libresprite.exe)",
+]
+try = "Unpack it on a machine with a desktop (Start › File, from the run's artifacts) and start libresprite. File › New makes a canvas; Frame › New Frame starts an animation, and File › Save As writes a .gif."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 7 min"
+tried = "2026-12-09: built and packed with its libraries; in a plain Debian 13 XFCE desktop every library each program links is found; started from it on a fresh Debian 13 XFCE VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "Windows 11 (VM): MSYS2"
+os = "windows"
+on = "msys2-cmake@vm:windows-11"
+time = "about 11 min"
+tried = "2026-12-09: built and packed with the DLLs it needs; every DLL its programs import is Windows' own or in the package; started from it on a fresh Windows 11 VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "macOS 26 (VM): with its libraries"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = "about 6 min"
+tried = "2026-12-09: built and packed with its libraries; it links nothing outside macOS and its package; started from it on a fresh macOS 26 VM, still running after 20 s (try stage) (on mac1)"

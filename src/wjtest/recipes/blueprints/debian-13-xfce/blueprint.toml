@@ -1,0 +1,28 @@
+# debian-13-xfce: a container target: a clean install of the desktop, nothing
+# of wjtest's. wjtest generates its base Dockerfile from this (FROM the image, the packages,
+# the fixes, the environment); wjtest's setup (docker/common/setup.Dockerfile) goes on it.
+format = 1
+
+[blueprint]
+version = "1"
+description = "Debian 13 with xfwm4 and its compositor (the baseline: the simplest X11 desktop)."
+author = "wjtest"
+
+[source]
+kind = "container"
+image = "debian:13"
+
+[system]
+family = "apt"
+distro = "debian-13"               # for a project's per-distribution package lists
+
+[desktops.xfce]
+description = "Xfce's window manager (xfwm4), X11"
+packages = ["xfwm4", "xfconf", "xfce4-settings"]
+# The same on other families' images (a custom image with this desktop).
+packages_dnf = ["xfwm4", "xfconf", "xfce4-settings"]
+packages_zypper = ["xfwm4", "xfconf", "xfce4-settings"]
+packages_pacman = ["xfwm4", "xfconf", "xfce4-settings"]
+packages_apk = ["xfwm4", "xfconf", "xfce4-settings"]
+wm = "desktops/xfce/wm.sh"       # how wjtest's session starts it (sourced: start_wm)
+driver = "x11"                 # the checks' window-system driver

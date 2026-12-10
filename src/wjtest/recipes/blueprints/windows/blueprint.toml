@@ -1,0 +1,32 @@
+# windows: the Windows family. Each Windows blueprint extends it: what
+# they share is here (an unattended install from Microsoft's ISO with the virtio drivers CD,
+# install/provision.ps1 at the first login, a default answer file: Windows 11's); a version adds
+# its ISO, its image index, and its own install/autounattend.xml where its Setup differs.
+#
+# Not a machine of its own (abstract). A new Windows version: Make a layer… on this one (or
+# on the closest version), give it the ISO's address and image index, and change
+# install/autounattend.xml if its Setup asks other questions. README.md says more.
+format = 1
+
+[blueprint]
+name = "windows"
+version = "1"
+description = "Windows (the family: each version extends it)"
+abstract = true
+
+[source]
+kind = "iso"
+drivers = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso"   # a second CD: virtio drivers
+
+[access]
+kind = "unattended"
+
+[system]
+os = "windows"
+firmware = "uefi-secure"         # Secure Boot and a TPM: Windows 11 asks for both
+disk = "64G"
+memory = "8G"
+
+[settings]
+min_free_gb = "40"
+provision_minutes = "90"

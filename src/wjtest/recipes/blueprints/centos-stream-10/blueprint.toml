@@ -1,0 +1,32 @@
+# centos-stream-10: CentOS Stream 10, what the next RHEL 10 minor release will be: a preview
+# of enterprise desktops to come. GNOME on Wayland only, as RHEL 10.
+format = 1
+
+[blueprint]
+name = "centos-stream-10"
+version = "1"
+extra = true                     # listed under "More": a less common need
+description = "CentOS Stream 10"
+
+[source]
+kind = "cloud-image"
+url = "https://cloud.centos.org/centos/10-stream/x86_64/images/CentOS-Stream-GenericCloud-10-latest.x86_64.qcow2"
+
+[source.aarch64]
+url = "https://cloud.centos.org/centos/10-stream/aarch64/images/CentOS-Stream-GenericCloud-10-latest.aarch64.qcow2"
+
+[access]
+kind = "cloud-init"
+
+[system]
+family = "dnf"
+repos = ["dnf -y install epel-release", "/usr/bin/crb enable"]
+disk = "32G"
+
+[desktops.gnome]
+description = "CentOS Stream 10, GNOME"
+packages = ["@workstation-product-environment"]
+packages_aarch64 = ["@graphical-server-environment"]
+dm = "gdm"
+wayland = "gnome"
+default = "wayland"

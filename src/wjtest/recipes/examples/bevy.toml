@@ -1,0 +1,113 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:bevy` runs it from a terminal.
+description = "Bevy: a data-driven game engine in Rust; it builds its Breakout example, packed with its sounds"
+git = "https://github.com/bevyengine/bevy"
+ref = "v0.20.1"
+on = ["docker:debian-13-xfce"]
+timeout = "90m"
+# Linux (Debian, Ubuntu): rustup's Rust, put in the run's home (the distribution's is older than
+# Bevy asks for), and what its window, sound and gamepads build against (X11, Wayland,
+# xkbcommon, ALSA, udev). The heavy one: a long first compile, and several GB in target/.
+# Windows and macOS: wjtest's Rust.
+packages = ["g++", "libc6-dev", "pkg-config", "curl", "ca-certificates", "git", "libx11-dev", "libasound2-dev",
+            "libudev-dev", "libxkbcommon-x11-0", "libxkbcommon-dev", "libwayland-dev"]
+
+# Its parts, a tick each in Start's Plan: build, then package
+# (what a machine without the build's tools runs: the artifacts).
+
+[[steps]]
+name = "build"
+os = ["linux", "macos"]
+run = '''
+set -e
+if [ "$(uname)" = Linux ]; then
+  export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup" PATH="$HOME/.cargo/bin:$PATH"
+  command -v rustup >/dev/null || curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+fi
+cargo build --release --example breakout
+'''
+
+[[steps]]
+name = "package"
+os = ["linux", "macos"]
+artifacts = ["breakout-*.tar.gz"]
+run = '''
+set -e
+os=$(uname | tr A-Z a-z)
+rm -rf breakout && mkdir -p breakout/assets
+cp target/release/examples/breakout breakout/
+cp -R assets/sounds breakout/assets/
+tar czf breakout-$os.tar.gz breakout
+ls -la breakout-$os.tar.gz
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+run = '''
+$env:RUSTFLAGS = '-C target-feature=+crt-static'   # Microsoft's C runtime linked in: a fresh Windows hasn't its DLL
+cargo build --release --example breakout
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "package"
+os = "windows"
+artifacts = ["breakout-windows.zip"]
+run = '''
+New-Item -ItemType Directory -Force breakout\assets | Out-Null
+Copy-Item target\release\examples\breakout.exe breakout\
+Copy-Item -Recurse -Force assets\sounds breakout\assets\
+Compress-Archive -Path breakout -DestinationPath breakout-windows.zip -Force
+Get-ChildItem breakout-windows.zip
+'''
+
+# Tried on a fresh machine of each system after the build (wjtest's try stage): what it made,
+# unpacked or copied in, started in its own folder, and still running after the wait; a screenshot.
+[install]
+linux = "breakout-linux.tar.gz"
+macos = "breakout-darwin.tar.gz"
+windows = "breakout-windows.zip"
+
+[try]
+app = { linux = "~/Applications/breakout-linux/breakout/breakout", macos = "~/Applications/breakout-darwin/breakout/breakout", windows = "~/AppData/Local/Programs/breakout-windows/breakout/breakout.exe" }
+wait = "20s"
+
+[stages]
+try = ["vm:debian-13-xfce", "vm:windows-11", "vm:macos-26"]
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "Bevy"
+summary = "A refreshingly simple data-driven game engine in Rust, and its Breakout: a paddle, a ball, bricks and a score, with sound (Cargo, wgpu). The long build of the examples: Bevy compiles for a while."
+home = "https://bevy.org"
+license = "MIT OR Apache-2.0"
+makes = [
+  "Linux: breakout-linux.tar.gz; macOS: breakout-darwin.tar.gz: the game and its sounds (./breakout)",
+  "Windows: breakout-windows.zip (breakout.exe)",
+]
+try = "Unpack it on a machine with a desktop and start it (Start › File, from the run's artifacts). The arrow keys move the paddle. Bevy's other examples: cargo run --release --example <name> in its repository (examples/README.md lists them)."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 8 min"
+tried = "2026-12-09: built; in a plain Debian 13 XFCE desktop every library it links is found; started from it on a fresh Debian 13 XFCE VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "Windows 11 (VM): Rust with Microsoft's C++ Build Tools"
+os = "windows"
+on = "rust+msvc-cmake@vm:windows-11"
+time = "about 18 min"
+tried = "2026-12-09: built; it imports only Windows' own DLLs; started from it on a fresh Windows 11 VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "rust@vm:macos-26"
+time = "about 18 min"
+tried = "2026-12-09: built; it links only macOS's own libraries; started from it on a fresh macOS 26 VM, still running after 20 s (try stage) (on mac1)"

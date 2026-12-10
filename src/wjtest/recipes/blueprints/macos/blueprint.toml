@@ -1,0 +1,29 @@
+# macos: the macOS family. Each macOS version's blueprint extends it: what
+# they share is here (how a macOS machine is made, its size, recoveryOS's steps); a version adds
+# its restore image (IPSW) and its Setup Assistant's typed answers (install/setup.toml).
+#
+# Not a machine of its own (abstract). A new macOS version: Make a layer… on this one, give
+# it the restore image's address, and install/setup.toml for its Setup Assistant (start from
+# the newest version's: most screens stay the same). README.md says more.
+format = 1
+
+[blueprint]
+name = "macos"
+version = "1"
+description = "macOS (the family: each version extends it)"
+abstract = true
+
+[source]
+kind = "ipsw"
+
+[access]
+kind = "unattended"
+
+[system]
+os = "macos"
+disk = "64G"
+memory = "8G"
+cpus = "4"
+
+[settings]
+min_free_gb = "80"            # the restore image (~17 GB) and the installed disk

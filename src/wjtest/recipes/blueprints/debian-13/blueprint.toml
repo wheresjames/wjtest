@@ -1,0 +1,55 @@
+# debian-13: a built-in blueprint, converted from recipes/catalog.toml.
+format = 1
+
+[blueprint]
+name = "debian-13"
+version = "2"
+description = "Debian 13"
+
+[source]
+kind = "cloud-image"
+url = "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2"
+
+# The arm64 image: what an arm64 machine (arch = "aarch64") starts from.
+[source.aarch64]
+url = "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-arm64.qcow2"
+
+[access]
+kind = "cloud-init"
+
+[system]
+family = "apt"
+disk = "32G"
+
+[desktops.xfce]
+description = "Debian 13, XFCE"
+packages = ["task-xfce-desktop"]
+dm = "lightdm"
+x11 = "xfce"
+default = "x11"
+
+[desktops.gnome]
+description = "Debian 13, GNOME 48"
+packages = ["task-gnome-desktop"]
+dm = "gdm3"
+x11 = "gnome-xorg"
+wayland = "gnome"
+default = "wayland"
+
+[desktops.kde]
+description = "Debian 13, KDE Plasma 6.3"
+packages = ["task-kde-desktop"]
+dm = "sddm"
+x11 = "plasmax11"
+wayland = "plasma"
+default = "wayland"
+
+[desktops.cinnamon]
+description = "Debian 13, Cinnamon"
+packages = ["task-cinnamon-desktop"]
+dm = "lightdm"
+x11 = "cinnamon"
+default = "x11"
+
+[verified]
+date = "2026-11-18"

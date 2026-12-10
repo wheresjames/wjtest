@@ -1,0 +1,67 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:shattered-pixel-dungeon` runs it from a terminal.
+description = "Shattered Pixel Dungeon: a roguelike dungeon crawler in Java; it builds the desktop game, one jar"
+git = "https://github.com/00-Evan/shattered-pixel-dungeon"
+ref = "v4.0.3"
+on = ["docker:debian-13-xfce"]
+timeout = "30m"
+# Every system: a JDK (21) and Gradle through its wrapper, which downloads Gradle and libGDX.
+# The jar holds the game and libGDX's native libraries for Linux, Windows and macOS: any machine
+# with Java 21 or newer runs it. Linux (Debian, Ubuntu): the distribution's JDK.
+packages = ["default-jdk-headless", "git", "ca-certificates"]
+
+# Its build, a step for each system: what it makes are the artifacts.
+
+[[steps]]
+name = "build"
+os = ["linux", "macos"]
+artifacts = ["desktop/build/libs/*.jar"]
+run = '''
+set -e
+chmod +x gradlew
+./gradlew --no-daemon desktop:release
+ls -la desktop/build/libs
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+artifacts = ["desktop/build/libs/*.jar"]
+run = '''
+.\gradlew.bat --no-daemon desktop:release
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Get-ChildItem desktop\build\libs
+'''
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "Shattered Pixel Dungeon"
+summary = "A traditional roguelike dungeon crawler: randomised levels and enemies, a hundred items, four heroes, pixel art (Java, Gradle, libGDX). One jar that runs anywhere Java does."
+home = "https://shatteredpixel.com"
+license = "GPL-3.0"
+makes = ["desktop/build/libs/desktop-4.0.3.jar, the game for Linux, Windows and macOS (java -jar desktop-4.0.3.jar)"]
+try = "On a machine with a desktop and Java 21 (Start › Open in a VM with a java environment), run java -jar on the jar from the run's artifacts. Click to move and attack; the hero picks things up as they go."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "under 1 min"
+tried = "2026-12-08: built the desktop jar (not started)"
+
+[[example.targets]]
+label = "Windows 11 (VM)"
+os = "windows"
+on = "java@vm:windows-11"
+time = "about 5 min"
+tried = "2026-12-08: built the desktop jar (not started)"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "java@vm:macos-26"
+time = "about 7 min"
+tried = "2026-12-08: built the desktop jar (not started) (on mac1)"

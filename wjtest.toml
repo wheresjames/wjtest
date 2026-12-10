@@ -1,0 +1,105 @@
+# wjtest checking itself: its guest side (the agent on windows the checks open, the progress
+# endpoint) on its own machines, with its own project layer. Windows first: a small
+# [prepare.windows] proves Windows project layers
+# build before a larger project's toolchain moves into one.
+#
+#     wjtest test windows11              # fresh lease, wjtest's layer, tests/guest/run.py
+#     wjtest prepare windows11           # just the layer
+
+[project]
+name = "wjtest"
+exclude = ["/.git/", "/.venv/", "/.wjtest/", "/dist/", "/build*/", "/tmp/", "node_modules/",
+           "test-results/", "playwright-report/", "__pycache__/"]
+
+[checks]
+dir = "tests/guest"            # run.py (G1-G9); wjtest adds its agent next to it
+
+[targets]                      # Linux machines later: the same checks, with their own drivers
+vms = ["windows11"]
+
+[prepare.windows]              # Python (images with a toolchain layer may have it already)
+script = "tests/guest/prepare-windows.ps1"
+
+[deploy.windows]               # nothing to build: the source goes in, the session is restarted if needed
+dest = "wjtest-src"
+
+[deploy.macos]                 # the same: the source in, nothing to build
+dest = "wjtest-src"
+
+[check.macos]                  # wjtest's macOS images have Python (uv's) with the agent's permissions
+args = ""
+
+[check.windows]
+require = 'if (-not (Get-Command python -ErrorAction SilentlyContinue)) { exit 1 }'
+require_message = "Python is not on {guest}'s PATH (wjtest's layer: wjtest prepare {guest})"
+# The checks open their own windows (a clean machine has none open); no music player.
+args = ""
+
+# Named builds: `wjtest run <name>` here; Start's "Suggest from the folder" offers them too.
+[runs.windows-installer]
+description = "wjtest's Windows setup program (tools/windows/build.py): dist/wjtest-<version>-windows-x64-setup.exe"
+on = ["installer-windows@msvc-cmake@vm:windows-11"]
+artifacts = ["dist/*setup.exe*"]
+timeout = "50m"
+
+[runs.windows-installer.on_os.windows]
+# PowerShell: uv when the machine hasn't got it, then the build (Python 3.12, by uv).
+command = '''
+if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+  powershell -NoProfile -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex" | Out-Null
+  $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+}
+uv run --no-project --python 3.12 python tools\windows\build.py
+exit $LASTEXITCODE
+'''
+
+# The test suite as GitHub runs it (the release workflow's tests job, ubuntu-latest), before
+# pushing: tools/release-check's tests stage. An Ubuntu 26.04 VM with no desktop, from Ubuntu's
+# server cloud image as GitHub's runner image is, with that image's apt packages, Docker and uv
+# (its list: github.com/actions/runner-images, images/ubuntu/Ubuntu2604-Readme.md), as a normal
+# user with sudo. Not there: the runner's SDKs and language toolchains (the tests use none) and
+# /dev/kvm. Once: wjtest machine add ubuntu-26.04 --desktop console
+[runs.release-tests]
+on = ["vm:ubuntu-26.04-console"]
+packages = [
+  "docker", "git", "python3", "python3-venv",
+  "7zip", "acl", "aria2", "autoconf", "automake", "bind9-dnsutils", "binutils", "bison", "brotli",
+  "bzip2", "coreutils", "curl", "dbus", "dpkg", "dpkg-dev", "fakeroot", "file", "findutils", "flex",
+  "fonts-noto-color-emoji", "ftp", "g++", "gcc", "gnupg2", "iproute2", "iputils-ping", "jq",
+  "libcrypt-dev", "libicu-dev", "libnss3-tools", "libsqlite3-dev", "libssl-dev", "libtool",
+  "libyaml-dev", "locales", "lz4", "m4", "make", "net-tools", "netcat-openbsd", "openssh-client",
+  "parallel", "patchelf", "pigz", "pkg-config", "python-is-python3", "rpm", "rsync", "shellcheck",
+  "sqlite3", "ssh", "sshpass", "sudo", "swig", "tar", "telnet", "texinfo", "time", "tree", "tzdata",
+  "unzip", "wget", "xvfb", "xz-utils", "zip", "zstd",
+]
+# uv, as the workflow's astral-sh/setup-uv puts it there (cached with the packages).
+setup = "curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh"
+command = "sh tools/release/tests.sh"
+timeout = "30m"
+
+# A release's checks before it's pushed: tools/release-check builds the release's files once,
+# from a clean clone, into its release/ folder, then runs these with that clone as the source
+# (wjtest run release-check-<os> --src <clone>). Each checks those exact files on a fresh
+# machine: tools/release/check-<os>.*. The published files are built again by CI from the tag.
+[runs.release-check-linux]
+description = "A release's source package and wheel on fresh Linux machines: install.sh, the wheel, the daemon"
+on = ["docker:debian-13-xfce", "docker:fedora-45-console"]
+packages = ["curl", "ca-certificates"]   # install.sh's README way is `curl ... | sh`: curl is there
+exclude = ["/release/*.exe", "/release/*.exe.sha256"]
+command = "sh tools/release/check-linux.sh"
+timeout = "20m"
+
+[runs.release-check-windows]
+description = "A release's setup program and source package on a fresh Windows: silent install, uninstall, install.ps1"
+on = ["vm:windows-11"]
+timeout = "40m"
+
+[runs.release-check-windows.on_os.windows]
+command = 'powershell -NoProfile -ExecutionPolicy Bypass -File tools\release\check-windows.ps1; exit $LASTEXITCODE'
+
+[runs.release-check-macos]
+description = "A release's source package on a fresh Mac: install.sh, then Homebrew's formula (install, test, audit, agents, uninstall)"
+on = ["vm:macos-15"]          # on another computer's Mac: --on vm:<node>/macos-15
+exclude = ["/release/*.exe", "/release/*.exe.sha256"]
+command = "sh tools/release/check-macos.sh"
+timeout = "60m"

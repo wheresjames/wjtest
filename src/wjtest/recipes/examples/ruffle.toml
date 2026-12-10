@@ -1,0 +1,92 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:ruffle` runs it from a terminal.
+description = "Ruffle: a Flash Player emulator in Rust; it builds the desktop player"
+git = "https://github.com/ruffle-rs/ruffle"
+ref = "v0.8.0"
+on = ["docker:debian-13-xfce"]
+timeout = "90m"
+# Linux (Debian, Ubuntu): rustup's Rust, put in the run's home (Ruffle wants the latest stable),
+# a JDK (its build compiles Flash's built-in ActionScript classes with Java), and what its
+# window, sound and fonts build against. Windows and macOS: wjtest's Rust and Java. Fontconfig is
+# opened where it runs, if it's there, as in its releases: nothing to build against on macOS or
+# Windows. (Without its releases' JPEG XR, whose build needs libclang.)
+packages = ["g++", "libc6-dev", "pkg-config", "curl", "ca-certificates", "git", "default-jre-headless",
+            "libasound2-dev", "libudev-dev", "libfontconfig-dev", "libfreetype-dev", "libssl-dev",
+            "libxkbcommon-dev", "libwayland-dev", "libx11-dev"]
+
+# Its build, a step for each system: what it makes are the artifacts.
+
+[[steps]]
+name = "build"
+os = ["linux", "macos"]
+artifacts = ["bin/*"]
+run = '''
+set -e
+if [ "$(uname)" = Linux ]; then
+  export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup" PATH="$HOME/.cargo/bin:$PATH"
+  command -v rustup >/dev/null || curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+fi
+cargo build --release --package ruffle_desktop --features fontconfig-dlopen
+mkdir -p bin
+cp target/release/ruffle_desktop bin/ruffle
+ls -la bin
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+artifacts = ["bin/*"]
+run = '''
+$env:RUSTFLAGS = '-C target-feature=+crt-static'   # Microsoft's C runtime linked in: a fresh Windows hasn't its DLL
+cargo build --release --package ruffle_desktop --features fontconfig-dlopen
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+New-Item -ItemType Directory -Force bin | Out-Null
+Copy-Item target\release\ruffle_desktop.exe bin\ruffle.exe
+Get-ChildItem bin
+'''
+
+# Tried on a fresh machine of each system after the build (wjtest's try stage): what it made,
+# unpacked or copied in, started in its own folder, and still running after the wait; a screenshot.
+[install]
+linux = "bin/ruffle"
+macos = "bin/ruffle"
+windows = "bin/ruffle.exe"
+
+[try]
+wait = "20s"
+
+[stages]
+try = ["vm:debian-13-xfce", "vm:windows-11", "vm:macos-26"]
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "Ruffle"
+summary = "A Flash Player emulator written in Rust: old Flash games and animations play again, safely (Cargo, with Java for its ActionScript classes, wgpu). A long build."
+home = "https://ruffle.rs"
+license = "MIT OR Apache-2.0"
+makes = ["bin/ruffle, the desktop player, one program (Linux, macOS; ruffle.exe on Windows)"]
+try = "Open bin/ruffle from the run's artifacts on a machine with a desktop (Start › File) and give it a .swf: File › Open, or a URL. The Internet Archive's Flash collection has thousands: https://archive.org/details/softwarelibrary_flash"
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 4 min"
+tried = "2026-12-09: built; in a plain Debian 13 XFCE desktop every library it links is found; started from it on a fresh Debian 13 XFCE VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "Windows 11 (VM): Rust and Java with Microsoft's C++ Build Tools"
+os = "windows"
+on = "rust+java+msvc-cmake@vm:windows-11"
+time = "about 17 min"
+tried = "2026-12-09: built; it imports only Windows' own DLLs; started from it on a fresh Windows 11 VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "rust+java@vm:macos-26"
+time = "about 4 min"
+tried = "2026-12-09: built; it links only macOS's own libraries; started from it on a fresh macOS 26 VM, still running after 20 s (try stage) (on mac1)"

@@ -1,0 +1,195 @@
+"""The lease rules with a fake clock."""
+
+import pytest
+
+from wjtest.daemon.leases import ACTIVE, GRACE_S, IDLE_S, MAX_S, QUEUED, RELEASED, WARN_S, LeaseError, Leases
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def kinds(events):
+    return [(e.kind, e.lease.id) for e in events]
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+def test_grant_until_memory_runs_out_then_fifo(clock):
+    ls = Leases(capacity_mb=16000, clock=clock, per_user=10)
+    a, _ = ls.request("qemu:ubuntu-gnome", "alice", mem_mb=6000)
+    b, _ = ls.request("qemu:fedora-kde", "bob", mem_mb=6000)
+    c, ev = ls.request("qemu:windows11", "carol", mem_mb=8000)
+    assert (a.state, b.state, c.state) == (ACTIVE, ACTIVE, QUEUED)
+    assert ("queued", c.id) in kinds(ev) and ("granted", c.id) not in kinds(ev)
+    d, _ = ls.request("qemu:windows11", "dave", mem_mb=2000)  # fits, but carol asked first
+    assert d.state == QUEUED and ls.position(d) == 2
+    e, _ = ls.request("qemu:debian-xfce", "erin", mem_mb=2000)  # another target, fits: granted
+    assert e.state == ACTIVE
+    ev = ls.release(a)
+    assert ("granted", c.id) in kinds(ev) and d.state == QUEUED
+
+
+def test_default_instance_is_exclusive_and_idempotent(clock):
+    ls = Leases(capacity_mb=64000, clock=clock)
+    a, _ = ls.request("qemu:ubuntu-gnome", "alice", instance="default", kept=True, mem_mb=6000)
+    again, ev = ls.request("qemu:ubuntu-gnome", "alice", instance="default", kept=True, mem_mb=6000)
+    assert again is a and ev == []
+    b, _ = ls.request("qemu:ubuntu-gnome", "bob", instance="default", kept=True, mem_mb=6000)
+    assert b.state == QUEUED
+    # Fresh instances of the same guest are independent of the default one.
+    c, _ = ls.request("qemu:ubuntu-gnome", "carol", mem_mb=6000)
+    assert c.state == ACTIVE and c.instance == c.id and c.ref == f"ubuntu-gnome/{c.id}"
+    ls.release(a)
+    assert b.state == ACTIVE
+
+
+def test_idle_and_max_with_warnings_and_touch(clock):
+    ls = Leases(capacity_mb=64000, clock=clock)
+    a, _ = ls.request("qemu:fedora-kde", "alice", mem_mb=6000)
+    clock.t += IDLE_S - WARN_S + 1
+    assert ("warning", a.id) in kinds(ls.tick())
+    assert ls.tick() == []  # warned once
+    ls.touch(a)
+    clock.t += IDLE_S - 1
+    assert a.state == ACTIVE and ("expired", a.id) not in kinds(ls.tick())
+    # Keep it busy until the maximum.
+    while clock.t < a.granted + MAX_S + 1:
+        ls.touch(a)
+        clock.t += 600
+        ls.tick()
+    assert a.state == RELEASED and a.reason == "maximum time reached"
+
+
+def test_extend_once_and_not_when_someone_waits(clock):
+    ls = Leases(capacity_mb=6000, clock=clock)
+    a, _ = ls.request("qemu:fedora-kde", "alice", mem_mb=6000)
+    ls.extend(a)
+    assert a.max_s == 2 * MAX_S
+    with pytest.raises(LeaseError, match="once"):
+        ls.extend(a)
+
+    ls2 = Leases(capacity_mb=6000, clock=clock)
+    x, _ = ls2.request("qemu:fedora-kde", "alice", mem_mb=6000)
+    y, _ = ls2.request("qemu:fedora-kde", "bob", mem_mb=6000)
+    assert y.state == QUEUED
+    with pytest.raises(LeaseError, match="waiting"):
+        ls2.extend(x)
+
+
+def test_heartbeat_grace(clock):
+    ls = Leases(capacity_mb=64000, clock=clock)
+    a, _ = ls.request("qemu:fedora-kde", "alice", mem_mb=6000, heartbeat=True)
+    clock.t += GRACE_S - 10
+    ls.heartbeat(a)
+    ls.touch(a)
+    clock.t += GRACE_S - 10
+    ls.touch(a)
+    assert a.state == ACTIVE
+    clock.t += 20
+    ls.tick()
+    assert a.state == RELEASED and "heartbeat" in a.reason
+
+
+def test_kept_has_no_timers_and_per_user_limit(clock):
+    ls = Leases(capacity_mb=640000, clock=clock, per_user=2)
+    k, _ = ls.request("qemu:windows11", "alice", instance="default", kept=True, mem_mb=8000)
+    clock.t += 10 * MAX_S
+    ls.tick()
+    assert k.state == ACTIVE and k.ends() == {}
+    ls.request("qemu:fedora-kde", "alice", mem_mb=6000)
+    ls.request("qemu:fedora-kde", "alice", mem_mb=6000)
+    with pytest.raises(LeaseError, match="limit"):
+        ls.request("qemu:fedora-kde", "alice", mem_mb=6000)
+    # Containers of a test run don't count.
+    ls.request("container:xfce", "alice", mem_mb=1536)
+    # A limit of its own (a paired computer's) instead of per_user; 0: none.
+    ls.request("qemu:fedora-kde", "alice", mem_mb=6000, limit=3)
+    for _ in range(3):
+        ls.request("qemu:fedora-kde", "bob", mem_mb=6000, limit=0)
+    ls.request("qemu:fedora-kde", "carol", mem_mb=6000, limit=1)
+    with pytest.raises(LeaseError, match="1 leased VMs"):
+        ls.request("qemu:fedora-kde", "carol", mem_mb=6000, limit=1)
+
+
+def test_too_big_for_node(clock):
+    ls = Leases(capacity_mb=4000, clock=clock)
+    with pytest.raises(LeaseError, match="needs"):
+        ls.request("qemu:windows11", "alice", mem_mb=8192)
+
+
+def test_macos_slots_two_at_once_the_third_waits(clock):
+    """Two macOS VMs per Mac: a third macOS lease queues, other VMs don't."""
+    slot_of = lambda t: "macos" if t.startswith("qemu:macos") else ""   # noqa: E731
+    ls = Leases(capacity_mb=64000, clock=clock, per_user=10, slots={"macos": 2}, slot_of=slot_of)
+    a, _ = ls.request("qemu:macos-15", "alice", mem_mb=8000)
+    b, _ = ls.request("qemu:macos-15", "bob", mem_mb=8000)
+    c, _ = ls.request("qemu:macos-14", "carol", mem_mb=8000)
+    d, _ = ls.request("qemu:ubuntu-gnome", "dave", mem_mb=6000)      # no slot: memory only
+    assert (a.state, b.state, c.state, d.state) == (ACTIVE, ACTIVE, QUEUED, ACTIVE)
+    assert c.slot == "macos" and d.slot == ""
+    ev = ls.release(a)
+    assert ("granted", c.id) in kinds(ev)
+
+
+def test_a_macos_vm_shutting_down_keeps_its_slot(clock):
+    """A released lease's VM still stopping holds its slot: a third VM started meanwhile is one
+    more than a Mac runs (VZErrorDomain 6). It's granted once the VM has stopped."""
+    slot_of = lambda t: "macos" if t.startswith("qemu:macos") else ""   # noqa: E731
+    ls = Leases(capacity_mb=64000, clock=clock, per_user=10, slots={"macos": 2}, slot_of=slot_of)
+    up = set()
+    ls.still_up = lambda lease: lease.id in up
+    a, _ = ls.request("qemu:macos-26", "alice", mem_mb=8000)
+    b, _ = ls.request("qemu:macos-26", "bob", mem_mb=8000)
+    c, _ = ls.request("qemu:macos-26", "carol", mem_mb=8000)
+    up |= {a.id, b.id}
+    assert ("granted", c.id) not in kinds(ls.release(a))       # a's VM is still shutting down
+    assert c.state == QUEUED
+    up.discard(a.id)
+    assert ("granted", c.id) in kinds(ls.tick())
+    up.add(c.id)
+    d, _ = ls.request("qemu:macos-26", "dave", mem_mb=8000)
+    ls.release(b)                                              # never stopped (a hung VM): not forever
+    clock.t += 11 * 60
+    assert ("granted", d.id) in kinds(ls.tick())
+
+
+def test_stored_leases_get_their_slot_back(clock):
+    ls = Leases(capacity_mb=64000, clock=clock, slots={"macos": 2}, slot_of=lambda t: "macos")
+    a, _ = ls.request("qemu:macos-15", "alice")
+    a.slot = ""                         # as stored before slots existed
+    ls2 = Leases(capacity_mb=64000, clock=clock, slots={"macos": 2}, slot_of=lambda t: "macos")
+    ls2.load(a)
+    assert ls2.all[a.id].slot == "macos"
+
+
+def test_a_lease_is_found_by_its_ref_with_a_slash():
+    """`wjtest release <node>/<machine>/<lease>` (the ref `lease` prints): the /leases/{id}
+    route takes no slash, so a ref is found among the current leases (it was a bare 404)."""
+    import pytest
+    from wjtest.cli import clientcmds
+    from wjtest.client import DaemonError
+
+    class C:
+        def __init__(self):
+            self.paths = []
+
+        def request(self, method, path, **kw):
+            self.paths.append(path)
+            if path.endswith("/leases"):
+                return [{"id": "l-1", "ref": "debian-console/l-1"}, {"id": "l-2", "ref": "debian-xfce/l-2"}]
+            return {"id": path.rsplit("/", 1)[1], "ref": "x"}
+
+    c = C()
+    assert clientcmds.get_lease(c, "/nodes/winwsl", "debian-xfce/l-2")["id"] == "l-2"
+    assert c.paths == ["/nodes/winwsl/leases"]
+    assert clientcmds.get_lease(c, "", "l-7")["id"] == "l-7"          # an id: asked directly
+    with pytest.raises(DaemonError):
+        clientcmds.get_lease(c, "", "debian-xfce/l-9")

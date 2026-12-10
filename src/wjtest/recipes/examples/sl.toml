@@ -1,0 +1,42 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:sl` runs it from a terminal.
+description = "sl: a steam locomotive crosses the terminal, for whoever mistypes ls"
+git = "https://github.com/mtoyoda/sl"
+ref = "5.02"
+on = ["docker:debian-13-xfce"]
+timeout = "10m"
+# Linux (Debian, Ubuntu): a C compiler, Make and ncurses. macOS has them all.
+packages = ["gcc", "make", "libncurses-dev"]
+
+# Its build, a step for each system: what it makes are the artifacts.
+
+[[steps]]
+name = "build"
+artifacts = ["sl"]
+run = '''
+set -e
+make
+ls -la sl
+'''
+
+[example]
+title = "sl"
+summary = "A steam locomotive that crosses the terminal when sl is typed instead of ls (C, Make, ncurses). Builds in seconds: the quickest way to see a run work end to end."
+home = "https://github.com/mtoyoda/sl"
+license = "sl's own: free to use, copy and change"
+makes = ["sl, a program for the terminal (Linux and macOS)"]
+try = "Start › Open in a terminal with this repository, then: make && ./sl. Also ./sl -a (an accident), ./sl -l (a little one), ./sl -F (it flies)."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 10 s"
+tried = "2026-12-08: built"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = "about 4 min the first time (its tools layer), seconds after"
+tried = "2026-12-08: built (on mac1)"

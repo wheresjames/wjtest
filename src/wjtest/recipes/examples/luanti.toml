@@ -1,0 +1,161 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:luanti` runs it from a terminal.
+description = "Luanti (Minetest, as it was): a voxel game engine; it builds it to run in place, packed to play"
+git = "https://github.com/luanti-org/luanti"
+ref = "5.18.1"
+on = ["docker:debian-13-xfce"]
+timeout = "60m"
+# Linux (Debian, Ubuntu): CMake and the libraries its doc/compiling/linux.md lists (SDL2, LuaJIT,
+# OpenAL, Vorbis, FreeType, curl, SQLite...). macOS: the same from Homebrew. Built to run in
+# place (RUN_IN_PLACE): its folder holds the program, its Lua, textures, fonts and the
+# Development Test game; other games install from its content browser. On Linux it links libGL
+# (OpenGL_GL_PREFERENCE=LEGACY), which every desktop has, rather than GLVND's libOpenGL.
+[packages]
+apt = ["g++", "make", "libc6-dev", "cmake", "libpng-dev", "libjpeg-dev", "libgl1-mesa-dev", "libsqlite3-dev", "libogg-dev",
+       "libvorbis-dev", "libopenal-dev", "libcurl4-gnutls-dev", "libfreetype-dev", "zlib1g-dev", "libgmp-dev",
+       "libjsoncpp-dev", "libzstd-dev", "libluajit-5.1-dev", "gettext", "libsdl2-dev", "libzip-dev", "patchelf"]
+brew = ["freetype", "gettext", "gmp", "jpeg-turbo", "jsoncpp", "libogg", "libpng", "libvorbis", "luajit", "zstd",
+        "sdl2", "openal-soft", "libzip", "dylibbundler"]
+
+# Its parts, a tick each in Start's Plan: build, then package
+# (what a machine without the build's tools runs: the artifacts).
+
+[[steps]]
+name = "build"
+os = "linux"
+run = '''
+set -e
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DRUN_IN_PLACE=TRUE -DENABLE_GETTEXT=TRUE -DOpenGL_GL_PREFERENCE=LEGACY
+cmake --build build
+'''
+
+[[steps]]
+name = "package"
+os = "linux"
+artifacts = ["luanti-linux.tar.gz"]
+run = '''
+set -e
+rm -rf luanti && mkdir luanti
+cp -R bin builtin client clientmods fonts games locale textures luanti/ 2>/dev/null || true
+cp -R doc README.md LICENSE.txt minetest.conf.example luanti/ 2>/dev/null || true
+rm -rf luanti/bin/lib && wjtest-bundle luanti/bin/luanti
+tar czf luanti-linux.tar.gz luanti
+ls -la luanti-linux.tar.gz
+'''
+
+# macOS: built to run in place as on Linux, without link-time optimisation (linking so takes
+# more memory than a VM has, for half an hour and more), its libraries from Homebrew packed in beside the
+# program (SDL3 too, which Homebrew's SDL2 opens by name).
+[[steps]]
+name = "build"
+os = "macos"
+run = '''
+set -e
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DRUN_IN_PLACE=TRUE -DENABLE_GETTEXT=TRUE -DCMAKE_FIND_FRAMEWORK=LAST -DENABLE_LTO=OFF
+cmake --build build
+'''
+
+[[steps]]
+name = "package"
+os = "macos"
+artifacts = ["luanti-macos.tar.gz"]
+run = '''
+set -e
+rm -rf luanti && mkdir luanti
+cp -R bin builtin client clientmods fonts games locale textures luanti/ 2>/dev/null || true
+cp -R doc README.md LICENSE.txt minetest.conf.example luanti/ 2>/dev/null || true
+cd luanti/bin
+wjtest-bundle luanti
+cd ../..
+tar czf luanti-macos.tar.gz luanti
+ls -la luanti-macos.tar.gz
+'''
+
+# Windows (PowerShell): MSYS2's clang (UCRT64) and its libraries, rather than vcpkg's long first
+# build, without link-time optimisation as on macOS; the folder gets the DLLs it needs. No double
+# quotes in msys2's command.
+[[steps]]
+name = "MSYS2 tools"
+os = "windows"
+cache = "layer"
+run = '''
+& C:\tools\msys2\msys2.cmd 'pacman -S --needed --noconfirm --noprogressbar mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-luajit mingw-w64-ucrt-x86_64-openal mingw-w64-ucrt-x86_64-libvorbis mingw-w64-ucrt-x86_64-freetype mingw-w64-ucrt-x86_64-curl mingw-w64-ucrt-x86_64-sqlite3 mingw-w64-ucrt-x86_64-zstd mingw-w64-ucrt-x86_64-gmp mingw-w64-ucrt-x86_64-jsoncpp mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-gettext mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libzip'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+run = '''
+# clang, not GCC: Luanti refuses MinGW's GCC, whose thread-local storage is broken (its main.cpp).
+# Linked by lld, which takes its libraries in any order (GNU ld wants LuaJIT after the Lua
+# libraries of its own that use it).
+msys2 'CC=clang CXX=clang++ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRUN_IN_PLACE=TRUE -DENABLE_GETTEXT=TRUE -DENABLE_LTO=OFF -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld && cmake --build build'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "package"
+os = "windows"
+artifacts = ["luanti-windows.zip"]
+run = '''
+if (Test-Path luanti) { Remove-Item -Recurse -Force luanti }
+New-Item -ItemType Directory -Force luanti | Out-Null
+foreach ($d in 'bin', 'builtin', 'client', 'clientmods', 'fonts', 'games', 'locale', 'textures', 'doc', 'README.md', 'LICENSE.txt', 'minetest.conf.example') {
+  if (Test-Path $d) { Copy-Item -Recurse $d luanti\ }
+}
+wjtest-bundle luanti
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Compress-Archive -Path luanti -DestinationPath luanti-windows.zip -Force
+Get-ChildItem luanti-windows.zip
+'''
+
+# Tried on a fresh machine of each system after the build (wjtest's try stage): what it made,
+# unpacked or copied in, started in its own folder, and still running after the wait; a screenshot.
+[install]
+linux = "luanti-linux.tar.gz"
+macos = "luanti-macos.tar.gz"
+windows = "luanti-windows.zip"
+
+[try]
+app = { linux = "~/Applications/luanti-linux/luanti/bin/luanti", macos = "~/Applications/luanti-macos/luanti/bin/luanti", windows = "~/AppData/Local/Programs/luanti-windows/luanti/bin/luanti.exe" }
+wait = "20s"
+
+[stages]
+try = ["vm:debian-13-xfce", "vm:windows-11", "vm:macos-26"]
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "Luanti"
+summary = "A voxel game engine (Minetest, as it was): a world of blocks to build in, games and mods in Lua from its content browser (C++, CMake, SDL2, LuaJIT, OpenAL). Built to run where it's unpacked."
+home = "https://www.luanti.org"
+license = "LGPL-2.1"
+makes = [
+  "Linux: luanti-linux.tar.gz; macOS: luanti-macos.tar.gz: the engine, its data and libraries (bin/luanti)",
+  "Windows: luanti-windows.zip, with the DLLs it needs (bin\\luanti.exe)",
+]
+try = "Unpack it on a machine with a desktop (Start › File, from the run's artifacts) and start bin/luanti. Its Development Test game is there; Content › Browse online content installs others (Mineclonia, VoxeLibre) with an internet connection."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 5 min"
+tried = "2026-12-09: built and packed with its libraries; in a plain Debian 13 XFCE desktop every library each program links is found; started from it on a fresh Debian 13 XFCE VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "Windows 11 (VM): MSYS2"
+os = "windows"
+on = "msys2-cmake@vm:windows-11"
+time = "about 9 min"
+tried = "2026-12-09: built and packed with the DLLs it needs; every DLL its programs import is Windows' own or in the package; started from it on a fresh Windows 11 VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "macOS 26 (VM): with its libraries"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = "about 2 min"
+tried = "2026-12-09: built and packed with its libraries; it links nothing outside macOS and its package; started from it on a fresh macOS 26 VM, still running after 20 s (try stage) (on mac1)"

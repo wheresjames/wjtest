@@ -1,0 +1,24 @@
+# arch-xfce: a container target: xfce's desktop on another family's image,
+# for projects that package for it (their [prepare] lists for pacman). A clean install of the
+# desktop, nothing of wjtest's; wjtest's setup (docker/common/setup.Dockerfile) goes on it.
+format = 1
+
+[blueprint]
+version = "1"
+extra = true                     # listed under "More": a less common need
+description = "Arch Linux with xfwm4 and its compositor, X11: the xfce target on the pacman family."
+author = "wjtest"
+
+[source]
+kind = "container"
+image = "archlinux:latest"
+
+[system]
+family = "pacman"
+distro = "arch"
+
+[desktops.xfce]
+description = "Xfce's window manager (xfwm4), X11, on Arch Linux"
+packages = ["xfwm4", "xfconf", "xfce4-settings"]
+wm = "desktops/xfce/wm.sh"       # how wjtest's session starts it (sourced: start_wm)
+driver = "x11"                   # the checks' window-system driver

@@ -1,0 +1,57 @@
+# ubuntu-24.04: a built-in blueprint, converted from recipes/catalog.toml.
+format = 1
+
+[blueprint]
+name = "ubuntu-24.04"
+version = "2"
+description = "Ubuntu 24.04 LTS"
+
+[source]
+kind = "cloud-image"
+url = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
+
+# The arm64 image: what an arm64 machine (arch = "aarch64") starts from.
+[source.aarch64]
+url = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-arm64.img"
+
+[access]
+kind = "cloud-init"
+
+[system]
+family = "apt"
+disk = "32G"
+
+[desktops.gnome]
+description = "Ubuntu 24.04 LTS, GNOME 46"
+packages = ["ubuntu-desktop-minimal", "gnome-shell-extension-appindicator"]
+dm = "gdm3"
+x11 = "ubuntu-xorg"
+wayland = "ubuntu-wayland"
+default = "x11"
+
+[desktops.kde]
+description = "Ubuntu 24.04 LTS, KDE Plasma 5.27"
+packages = ["kde-plasma-desktop"]
+dm = "sddm"
+x11 = "plasma"
+wayland = "plasmawayland"
+default = "x11"
+
+[desktops.xfce]
+description = "Ubuntu 24.04 LTS, XFCE"
+packages = ["xubuntu-core"]
+dm = "lightdm"
+x11 = "xfce"
+default = "x11"
+
+# Cinnamon as Linux Mint 22 has it (Mint is built on 24.04): Muffin, X11, LightDM with
+# Slick Greeter. Mint itself has no unattended install; this is what its users run.
+[desktops.cinnamon]
+description = "Ubuntu 24.04 LTS, Cinnamon (as Linux Mint 22)"
+packages = ["cinnamon-core", "lightdm", "slick-greeter"]
+dm = "lightdm"
+x11 = "cinnamon"
+default = "x11"
+
+[verified]
+date = "2026-11-18"

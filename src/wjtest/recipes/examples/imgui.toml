@@ -1,0 +1,127 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:imgui` runs it from a terminal.
+description = "Dear ImGui: a C++ GUI library; it builds its demo, every widget it has in one window"
+git = "https://github.com/ocornut/imgui"
+ref = "v1.93.1"
+on = ["docker:debian-13-xfce"]
+timeout = "15m"
+# Linux (Debian, Ubuntu): its GLFW + OpenGL 3 example, with Make; GLFW goes with it in lib/ (a
+# desktop may not have it), found there through the program's RPATH. macOS: its GLFW + Metal
+# example (Apple's own graphics; a Mac VM has no OpenGL to give), GLFW from Homebrew packed in
+# beside it. Windows: its DirectX 11 example, which needs only
+# Microsoft's compiler.
+[packages]
+apt = ["g++", "make", "pkg-config", "libglfw3-dev", "libgl-dev", "patchelf"]
+brew = ["glfw", "dylibbundler"]
+
+# Its parts, a tick each in Start's Plan: build, then package
+# (what a machine without the build's tools runs: the artifacts).
+
+[[steps]]
+name = "build"
+os = "linux"
+run = '''
+set -e
+make -C examples/example_glfw_opengl3 -j"$(nproc)" CXXFLAGS_EXTRA=-O2
+'''
+
+[[steps]]
+name = "package"
+os = "linux"
+artifacts = ["imgui-demo-*.tar.gz"]
+run = '''
+set -e
+rm -rf imgui-demo && mkdir -p imgui-demo/lib
+cp examples/example_glfw_opengl3/example_glfw_opengl3 imgui-demo/imgui-demo
+cp -L "$(ldd imgui-demo/imgui-demo | awk '$1 ~ /^libglfw/ {print $3}')" imgui-demo/lib/
+patchelf --force-rpath --set-rpath '$ORIGIN/lib' imgui-demo/imgui-demo
+tar czf imgui-demo-linux.tar.gz imgui-demo
+ls -la imgui-demo/* imgui-demo-linux.tar.gz
+'''
+
+[[steps]]
+name = "build"
+os = "macos"
+run = '''
+set -e
+make -C examples/example_glfw_metal -j"$(sysctl -n hw.ncpu)"
+'''
+
+[[steps]]
+name = "package"
+os = "macos"
+artifacts = ["imgui-demo-*.tar.gz"]
+run = '''
+set -e
+rm -rf imgui-demo && mkdir -p imgui-demo
+cp examples/example_glfw_metal/example_glfw_metal imgui-demo/imgui-demo
+cd imgui-demo
+wjtest-bundle imgui-demo
+cd ..
+tar czf imgui-demo-macos.tar.gz imgui-demo
+ls -la imgui-demo-macos.tar.gz
+'''
+
+# Windows (PowerShell): the DirectX 11 example compiled by cl through vsdev (the compiler's
+# environment), optimised and with the C runtime linked in (/MT): one .exe that runs anywhere.
+[[steps]]
+name = "build"
+os = "windows"
+artifacts = ["bin/*.exe"]
+run = '''
+New-Item -ItemType Directory -Force bin | Out-Null
+Set-Location examples\example_win32_directx11
+vsdev cl /nologo /O2 /MT /utf-8 /EHsc /I..\.. /I..\..\backends /D UNICODE /D _UNICODE main.cpp ..\..\backends\imgui_impl_dx11.cpp ..\..\backends\imgui_impl_win32.cpp ..\..\imgui.cpp ..\..\imgui_demo.cpp ..\..\imgui_draw.cpp ..\..\imgui_tables.cpp ..\..\imgui_widgets.cpp /Fe..\..\bin\imgui-demo-dx11.exe /link d3d11.lib d3dcompiler.lib
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Get-ChildItem ..\..\bin
+'''
+
+# Tried on a fresh machine of each system after the build (wjtest's try stage): what it made,
+# unpacked or copied in, started in its own folder, and still running after the wait; a screenshot.
+[install]
+linux = "imgui-demo-linux.tar.gz"
+macos = "imgui-demo-macos.tar.gz"
+windows = "bin/imgui-demo-dx11.exe"
+
+[try]
+app = { linux = "~/Applications/imgui-demo-linux/imgui-demo/imgui-demo", macos = "~/Applications/imgui-demo-macos/imgui-demo/imgui-demo" }
+wait = "20s"
+
+[stages]
+try = ["vm:debian-13-xfce", "vm:windows-11", "vm:macos-26"]
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "Dear ImGui"
+summary = "A bloat-free immediate-mode GUI library for C++, and its demo window: every widget, tables, plots, a style editor, all live (Make, GLFW and OpenGL 3; DirectX 11 on Windows)."
+home = "https://github.com/ocornut/imgui"
+license = "MIT"
+makes = [
+  "Linux: imgui-demo-linux.tar.gz; macOS: imgui-demo-macos.tar.gz: the demo with GLFW beside it (./imgui-demo)",
+  "Windows: bin/imgui-demo-dx11.exe, one program",
+]
+try = "Open it from the run's artifacts on a machine with a desktop (Start › File): unpack and start ./imgui-demo, or imgui-demo-dx11.exe on Windows. Every section of the demo window opens; Tools › Style Editor restyles it all."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "under 1 min"
+tried = "2026-12-09: built and packed with its libraries; in a plain Debian 13 XFCE desktop every library each program links is found; started from it on a fresh Debian 13 XFCE VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "Windows 11 (VM): Microsoft's C++ Build Tools"
+os = "windows"
+on = "msvc-cmake@vm:windows-11"
+time = "about 3 min"
+tried = "2026-12-09: built; it imports only Windows' own DLLs; started from it on a fresh Windows 11 VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = "about 2 min"
+tried = "2026-12-09: built and packed with its libraries; it links nothing outside macOS and its package; started from it on a fresh macOS 26 VM, still running after 20 s (try stage) (on mac1)"

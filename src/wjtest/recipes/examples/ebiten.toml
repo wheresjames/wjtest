@@ -1,0 +1,87 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:ebiten` runs it from a terminal.
+description = "Ebitengine: Go's 2D game engine; it builds its examples and keeps six games and demos"
+git = "https://github.com/hajimehoshi/ebiten"
+ref = "v2.10.7"
+on = ["docker:debian-13-xfce"]
+timeout = "30m"
+# Linux (Debian, Ubuntu): Go through cgo, with GL, X11 and ALSA's headers; the distribution's Go
+# fetches the newer one ebiten's go.mod asks for (GOTOOLCHAIN=auto). Windows and macOS: wjtest's
+# Go, and no C compiler (Ebitengine calls the system's libraries without cgo there).
+packages = ["golang-go", "git", "ca-certificates", "gcc", "pkg-config", "libc6-dev", "libgl1-mesa-dev",
+            "libxcursor-dev", "libxi-dev", "libxinerama-dev", "libxrandr-dev", "libxxf86vm-dev", "libasound2-dev"]
+
+# Its build, a step for each system: what it makes are the artifacts.
+
+[[steps]]
+name = "build"
+os = ["linux", "macos"]
+artifacts = ["bin/*"]
+run = '''
+set -e
+export GOTOOLCHAIN=auto
+go build ./examples/...
+go build -o bin/ ./examples/flappy ./examples/2048 ./examples/blocks ./examples/platformer ./examples/raycasting ./examples/particles
+ls -la bin
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+artifacts = ["bin/*"]
+run = '''
+$env:GOTOOLCHAIN = 'auto'
+go build ./examples/...
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+go build -o bin\ ./examples/flappy ./examples/2048 ./examples/blocks ./examples/platformer ./examples/raycasting ./examples/particles
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Get-ChildItem bin
+'''
+
+# Tried on a fresh machine of each system after the build (wjtest's try stage): what it made,
+# unpacked or copied in, started in its own folder, and still running after the wait; a screenshot.
+[install]
+linux = "bin/flappy"
+macos = "bin/flappy"
+windows = "bin/flappy.exe"
+
+[try]
+wait = "20s"
+
+# Not on macOS: a Mac VM has no sound output, and flappy stops when it can't start its audio
+# ("oto: AudioQueueStart failed"). A real Mac has one; there it runs.
+[stages]
+try = ["vm:debian-13-xfce", "vm:windows-11"]
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "Ebitengine"
+summary = "A dead simple 2D game engine for Go, and its 90 examples: a Flappy Bird, 2048, a falling-block puzzle, a platformer, a ray caster (Go modules). Every example is built; six are kept."
+home = "https://ebitengine.org"
+license = "Apache-2.0"
+makes = ["bin/: flappy, 2048, blocks, platformer, raycasting and particles, each a game or demo in one file (Linux, macOS; .exe on Windows)"]
+try = "Open one from the run's artifacts on a machine with a desktop (Start › File): bin/flappy, or flappy.exe on Windows. Space or a click flaps; in blocks the arrow keys move and Space turns."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 1 min"
+tried = "2026-12-09: built; in a plain Debian 13 XFCE desktop every library it links is found; started from it on a fresh Debian 13 XFCE VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "Windows 11 (VM)"
+os = "windows"
+on = "go@vm:windows-11"
+time = "about 7 min"
+tried = "2026-12-09: built; it imports only Windows' own DLLs; started from it on a fresh Windows 11 VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "go@vm:macos-26"
+time = "about 6 min"
+tried = "2026-12-08: built; it links only macOS's own libraries (not started: a Mac VM has no sound output, which it needs) (on mac1)"

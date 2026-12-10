@@ -1,0 +1,99 @@
+# macOS 27 Setup Assistant, typed over VNC (keyseq.py): macOS 15's steps, to be
+# checked against 27 (each step waits for the screen it answers; a step that finds another one fails with its screens kept).
+# The sequence follows what the open-source Packer templates for macOS VMs type, checked against
+# 15.6.1 on Virtualization.framework.
+
+[[step]]
+name = "Hello"
+# The greeting animates: wait for a picture at all, then a moment, then Space.
+keys = "<screen 600><wait 10><space>"
+
+[[step]]
+name = "Language"
+# The list starts on the host's language; typing "english" from it can land on English (UK):
+# another language first, then "english" picks the first English, which is US English.
+keys = "<change>italiano<esc>english<enter>"
+
+[[step]]
+name = "Country or Region"
+keys = "<change>united states<s-tab><space>"
+
+[[step]]
+name = "Transfer Your Data"
+# "Set up as new", then Continue: clicked (the radio group doesn't always have the keyboard,
+# and Continue isn't the default button). Setup Assistant's dialog is 800x600 in the middle of
+# the 1920x1200 screen.
+keys = "<change><click 824 729><wait 1><click 1306 870>"
+
+# From here on, Continue is Shift-Tab (Setup Assistant's buttons take the keyboard focus, the
+# last one first) and Space: Return only works where Continue is the default button.
+
+[[step]]
+name = "Written and Spoken Languages"
+keys = "<change><s-tab><space>"
+
+[[step]]
+name = "Accessibility"
+keys = "<change><s-tab><space>"
+
+[[step]]
+name = "Data & Privacy"
+keys = "<change><s-tab><space>"
+
+[[step]]
+name = "Create a Mac Account"
+# Full name (the account name follows it), password twice, past the hint; the "reset with your
+# Apple Account" box unticked; Back, then Continue.
+keys = "<change>{full_name}<tab><tab>{password}<tab>{password}<tab><tab><space><tab><tab><space>"
+
+[[step]]
+name = "Sign In to Your Apple Account"
+# "Set Up Later" (a link at the bottom left), and Skip (the default) in the sheet it opens.
+keys = "<change 300><click 620 871><change 30><enter>"
+
+[[step]]
+name = "Terms and Conditions"
+# Agree, and Agree in the sheet (neither is a default button).
+keys = "<change><click 1306 871><change 30><click 1019 675>"
+
+[[step]]
+name = "Enable Location Services"
+# Left off; Continue, and "Don't Use" (the default) in the sheet.
+keys = "<change 120><click 1306 871><change 30><enter>"
+
+[[step]]
+name = "Select Your Time Zone"
+# As it is (setup/macos.sh sets UTC).
+keys = "<change><click 1306 871>"
+
+[[step]]
+name = "Analytics"
+# "Share Mac Analytics with Apple" unticked; Continue.
+keys = "<change><click 808 576><wait 1><click 1306 871>"
+
+[[step]]
+name = "Screen Time"
+keys = "<change><click 620 871>"
+
+[[step]]
+name = "Choose Your Look"
+# Light, as it is (a VM gets no Siri page before this one).
+keys = "<change><click 1306 871>"
+
+[[step]]
+name = "Update Mac Automatically"
+# "Only Download Automatically" (setup/macos.sh turns updates off altogether).
+keys = "<change><click 670 871>"
+
+[[step]]
+name = "Welcome to Mac"
+keys = "<change 120><click 960 1081>"
+
+[[step]]
+name = "Terminal: wjtest's way in"
+# Spotlight (Command-Space), Terminal, and recipes/macos/bootstrap.sh run as root ({bootstrap}:
+# gzipped, base64; nothing in it a keyboard or this file's syntax could get wrong). sudo asks
+# for the password once. Everything after this is setup/macos.sh, over SSH.
+keys = """<change 120><settle 60><cmd-space><wait 2>terminal<wait 2><enter><wait 8>\
+echo {bootstrap} | base64 -D | gunzip > /tmp/wjtest-bootstrap.sh && sudo sh /tmp/wjtest-bootstrap.sh\
+<enter><wait 3>{password}<enter><wait 5>"""

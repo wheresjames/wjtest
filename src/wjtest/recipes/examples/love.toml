@@ -1,0 +1,229 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:love` runs it from a terminal.
+description = "LÖVE: a framework for 2D games in Lua; it builds LÖVE 11.5 and packs it with a small game"
+git = "https://github.com/love2d/love"
+ref = "11.5"
+on = ["docker:debian-13-xfce"]
+timeout = "30m"
+# Linux (Debian, Ubuntu): CMake with the system's libraries (SDL2, LuaJIT, OpenAL, FreeType,
+# ModPlug, mpg123, Theora, Vorbis); 11.5 is LÖVE's last on SDL2. macOS: the same from Homebrew, with
+# CMake rather than its Xcode project, and LuaJIT as elsewhere (LOVE_JIT: off by default on
+# Apple, for Lua 5.1, which Homebrew no longer has). Its folder gets demo/main.lua, a few lines of a game.
+[packages]
+apt = ["g++", "make", "cmake", "pkg-config", "libsdl2-dev", "libluajit-5.1-dev", "libopenal-dev", "libfreetype-dev",
+       "libmodplug-dev", "libmpg123-dev", "libtheora-dev", "libvorbis-dev", "libogg-dev", "zlib1g-dev", "libgl-dev", "patchelf"]
+brew = ["sdl2", "luajit", "openal-soft", "freetype", "libmodplug", "mpg123", "theora", "libvorbis", "libogg", "dylibbundler"]
+
+# Its parts, a tick each in Start's Plan: build, then package
+# (what a machine without the build's tools runs: the artifacts).
+
+[[steps]]
+name = "build"
+os = "linux"
+run = '''
+set -e
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+'''
+
+[[steps]]
+name = "package"
+os = "linux"
+artifacts = ["love-linux.tar.gz"]
+run = '''
+set -e
+rm -rf love-11.5 && mkdir -p love-11.5/demo
+cp build/love love-11.5/
+cp license.txt love-11.5/
+cat > love-11.5/demo/main.lua <<'LUA'
+-- A few lines of a LOVE game: click to drop a ball; they bounce off the floor and walls.
+local balls = {}
+function love.mousepressed(x, y)
+  table.insert(balls, {x = x, y = y, vx = love.math.random(-200, 200), vy = 0,
+                       r = love.math.random(8, 24), hue = love.math.random()})
+end
+function love.update(dt)
+  local w, h = love.graphics.getDimensions()
+  for _, b in ipairs(balls) do
+    b.vy = b.vy + 900 * dt
+    b.x, b.y = b.x + b.vx * dt, b.y + b.vy * dt
+    if b.y + b.r > h then b.y, b.vy = h - b.r, -b.vy * 0.8 end
+    if b.x - b.r < 0 or b.x + b.r > w then b.vx = -b.vx end
+  end
+end
+function love.draw()
+  love.graphics.print("Click to drop a ball (" .. #balls .. ")", 10, 10)
+  for _, b in ipairs(balls) do
+    love.graphics.setColor(0.5 + b.hue / 2, 0.4, 1 - b.hue / 2)
+    love.graphics.circle("fill", b.x, b.y, b.r)
+  end
+  love.graphics.setColor(1, 1, 1)
+end
+LUA
+wjtest-bundle love-11.5/love
+tar czf love-linux.tar.gz love-11.5
+ls -la love-linux.tar.gz
+'''
+
+[[steps]]
+name = "build"
+os = "macos"
+run = '''
+set -e
+export PKG_CONFIG_PATH="$(brew --prefix openal-soft)/lib/pkgconfig:$(brew --prefix luajit)/lib/pkgconfig"
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DLOVE_JIT=TRUE -DCMAKE_PREFIX_PATH="$(brew --prefix openal-soft);$(brew --prefix)"
+cmake --build build
+'''
+
+[[steps]]
+name = "package"
+os = "macos"
+artifacts = ["love-macos.tar.gz"]
+run = '''
+set -e
+rm -rf love-11.5 && mkdir -p love-11.5/demo
+cp build/love love-11.5/
+cp license.txt love-11.5/
+cat > love-11.5/demo/main.lua <<'LUA'
+-- A few lines of a LOVE game: click to drop a ball; they bounce off the floor and walls.
+local balls = {}
+function love.mousepressed(x, y)
+  table.insert(balls, {x = x, y = y, vx = love.math.random(-200, 200), vy = 0,
+                       r = love.math.random(8, 24), hue = love.math.random()})
+end
+function love.update(dt)
+  local w, h = love.graphics.getDimensions()
+  for _, b in ipairs(balls) do
+    b.vy = b.vy + 900 * dt
+    b.x, b.y = b.x + b.vx * dt, b.y + b.vy * dt
+    if b.y + b.r > h then b.y, b.vy = h - b.r, -b.vy * 0.8 end
+    if b.x - b.r < 0 or b.x + b.r > w then b.vx = -b.vx end
+  end
+end
+function love.draw()
+  love.graphics.print("Click to drop a ball (" .. #balls .. ")", 10, 10)
+  for _, b in ipairs(balls) do
+    love.graphics.setColor(0.5 + b.hue / 2, 0.4, 1 - b.hue / 2)
+    love.graphics.circle("fill", b.x, b.y, b.r)
+  end
+  love.graphics.setColor(1, 1, 1)
+end
+LUA
+cd love-11.5
+# Its own library (libliblove, an @rpath name) is in build/: -s looks there too.
+wjtest-bundle -s ../build love
+cd ..
+tar czf love-macos.tar.gz love-11.5
+ls -la love-macos.tar.gz
+'''
+
+# Windows (PowerShell): built in MSYS2's shell (UCRT64) with its libraries, rather than
+# megasource's MSVC build; the folder gets the DLLs it needs, SDL3's too (MSYS2's SDL2 is
+# sdl2-compat). No double quotes in msys2's command.
+[[steps]]
+name = "MSYS2 tools"
+os = "windows"
+cache = "layer"
+run = '''
+& C:\tools\msys2\msys2.cmd 'pacman -S --needed --noconfirm --noprogressbar mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-luajit mingw-w64-ucrt-x86_64-openal mingw-w64-ucrt-x86_64-freetype mingw-w64-ucrt-x86_64-libmodplug mingw-w64-ucrt-x86_64-mpg123 mingw-w64-ucrt-x86_64-libtheora mingw-w64-ucrt-x86_64-libvorbis mingw-w64-ucrt-x86_64-zlib'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+run = '''
+msys2 'cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "package"
+os = "windows"
+artifacts = ["love-windows.zip"]
+run = '''
+New-Item -ItemType Directory -Force love-11.5\demo | Out-Null
+Copy-Item build\love.exe, license.txt love-11.5\
+if (Test-Path build\lovec.exe) { Copy-Item build\lovec.exe love-11.5\ }
+Get-ChildItem build -Filter *.dll | Copy-Item -Destination love-11.5\
+wjtest-bundle love-11.5
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Set-Content -Encoding ascii love-11.5\demo\main.lua @'
+-- A few lines of a LOVE game: click to drop a ball; they bounce off the floor and walls.
+local balls = {}
+function love.mousepressed(x, y)
+  table.insert(balls, {x = x, y = y, vx = love.math.random(-200, 200), vy = 0,
+                       r = love.math.random(8, 24), hue = love.math.random()})
+end
+function love.update(dt)
+  local w, h = love.graphics.getDimensions()
+  for _, b in ipairs(balls) do
+    b.vy = b.vy + 900 * dt
+    b.x, b.y = b.x + b.vx * dt, b.y + b.vy * dt
+    if b.y + b.r > h then b.y, b.vy = h - b.r, -b.vy * 0.8 end
+    if b.x - b.r < 0 or b.x + b.r > w then b.vx = -b.vx end
+  end
+end
+function love.draw()
+  love.graphics.print("Click to drop a ball (" .. #balls .. ")", 10, 10)
+  for _, b in ipairs(balls) do
+    love.graphics.setColor(0.5 + b.hue / 2, 0.4, 1 - b.hue / 2)
+    love.graphics.circle("fill", b.x, b.y, b.r)
+  end
+  love.graphics.setColor(1, 1, 1)
+end
+'@
+Compress-Archive -Path love-11.5 -DestinationPath love-windows.zip -Force
+Get-ChildItem love-windows.zip
+'''
+
+# Tried on a fresh machine of each system after the build (wjtest's try stage): what it made,
+# unpacked or copied in, started in its own folder, and still running after the wait; a screenshot.
+[install]
+linux = "love-linux.tar.gz"
+macos = "love-macos.tar.gz"
+windows = "love-windows.zip"
+
+[try]
+app = { linux = "~/Applications/love-linux/love-11.5/love", macos = "~/Applications/love-macos/love-11.5/love", windows = "~/AppData/Local/Programs/love-windows/love-11.5/love.exe" }
+args = ["demo"]
+wait = "20s"
+
+[stages]
+try = ["vm:debian-13-xfce", "vm:windows-11", "vm:macos-26"]
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "LÖVE"
+summary = "A framework for making 2D games in Lua (C++, CMake, SDL2, LuaJIT, OpenAL): its no-game screen, and demo/, a few lines of a game to change and run again."
+home = "https://love2d.org"
+license = "Zlib"
+makes = [
+  "Linux: love-linux.tar.gz; macOS: love-macos.tar.gz: LÖVE with its libraries, and demo/main.lua (./love demo)",
+  "Windows: love-windows.zip, with the DLLs it needs (love.exe demo)",
+]
+try = "Unpack it on a machine with a desktop (Start › File, from the run's artifacts). ./love alone shows its no-game screen; ./love demo runs demo/main.lua (love.exe demo on Windows): click to drop balls. Edit main.lua and run it again."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 5 min"
+tried = "2026-12-09: built and packed with its libraries; in a plain Debian 13 XFCE desktop every library each program links is found; started from it on a fresh Debian 13 XFCE VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "Windows 11 (VM): MSYS2"
+os = "windows"
+on = "msys2-cmake@vm:windows-11"
+time = "about 3 min"
+tried = "2026-12-09: built and packed with the DLLs it needs; every DLL its programs import is Windows' own or in the package; started from it on a fresh Windows 11 VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "macOS 26 (VM): with its libraries"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = "about 1 min"
+tried = "2026-12-09: built and packed with its libraries; it links nothing outside macOS and its package; started from it on a fresh macOS 26 VM, still running after 20 s (try stage) (on mac1)"

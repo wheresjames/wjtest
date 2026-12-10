@@ -1,0 +1,16 @@
+# A Rust program: tests, then a release build.
+schema = 2
+description = "A Rust program: test and build"
+toolsets = ["rust", "c", "git"]
+artifacts = ["target/release/*"]
+
+[on_os.windows]
+toolsets = ["rust", "msvc2022", "git"]
+
+[[steps]]
+name = "test"
+run = "cargo test --locked"
+
+[[steps]]
+name = "build"
+run = "cargo build --release --locked"

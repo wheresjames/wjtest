@@ -1,0 +1,36 @@
+# opensuse-leap-16.0: openSUSE Leap 16.0, its KDE Plasma (openSUSE's main desktop) and GNOME,
+# both on Wayland.
+format = 1
+
+[blueprint]
+name = "opensuse-leap-16.0"
+version = "2"
+description = "openSUSE Leap 16.0"
+
+[source]
+kind = "cloud-image"
+url = "https://download.opensuse.org/distribution/leap/16.0/appliances/Leap-16.0-Minimal-VM.x86_64-Cloud.qcow2"
+
+[source.aarch64]
+url = "https://download.opensuse.org/distribution/leap/16.0/appliances/Leap-16.0-Minimal-VM.aarch64-Cloud.qcow2"
+
+[access]
+kind = "cloud-init"
+
+[system]
+family = "zypper"
+disk = "32G"
+
+[desktops.kde]
+description = "openSUSE Leap 16.0, KDE Plasma 6"
+packages = ["patterns-kde-kde_plasma", "sddm"]
+dm = "sddm"
+wayland = "plasma"
+default = "wayland"
+
+[desktops.gnome]
+description = "openSUSE Leap 16.0, GNOME"
+packages = ["patterns-gnome-gnome_basic", "gdm"]
+dm = "gdm"
+wayland = "gnome"
+default = "wayland"

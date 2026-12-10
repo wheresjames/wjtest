@@ -1,0 +1,9 @@
+# Scripts and recipes run in Linux containers and VMs: Unix line ends even in a Windows checkout
+# (git's core.autocrlf would make them CRLF, and sh fails on them).
+*.sh        text eol=lf
+*.py        text eol=lf
+*.toml      text eol=lf
+*.yaml      text eol=lf
+*.yml       text eol=lf
+Dockerfile  text eol=lf
+src/wjtest/recipes/**  text eol=lf

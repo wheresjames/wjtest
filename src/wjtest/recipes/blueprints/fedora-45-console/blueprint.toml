@@ -1,0 +1,15 @@
+# fedora-45-console: Fedora 45 with no desktop: to run things in (wjtest run) and get a shell (wjtest term).
+format = 1
+
+[blueprint]
+version = "1"
+description = "Fedora 45, no desktop."
+author = "wjtest"
+
+[source]
+kind = "container"
+image = "fedora:45"
+
+[system]
+family = "dnf"
+distro = "fedora-45"                # for a project's per-distribution package lists

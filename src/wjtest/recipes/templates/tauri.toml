@@ -1,0 +1,25 @@
+# A Tauri app: its front end's packages, then `tauri build` (the bundles per system).
+schema = 2
+description = "A Tauri app: install and bundle"
+toolsets = ["node", "rust", "c", "git"]
+artifacts = ["src-tauri/target/release/bundle/**/*", "target/release/bundle/**/*"]
+
+[on_os.linux]
+packages = { apt = ["libwebkit2gtk-4.1-dev", "libgtk-3-dev", "librsvg2-dev", "libayatana-appindicator3-dev", "patchelf"], dnf = ["webkit2gtk4.1-devel", "gtk3-devel", "librsvg2-devel", "libappindicator-gtk3-devel", "patchelf"] }
+
+[on_os.windows]
+toolsets = ["node", "rust", "msvc2022", "git"]
+
+[[steps]]
+name = "install"
+run = "corepack enable 2>/dev/null || true; if [ -f pnpm-lock.yaml ]; then pnpm install; elif [ -f yarn.lock ]; then yarn install; else npm ci || npm install; fi"
+os = ["linux", "macos"]
+
+[[steps]]
+name = "install"
+run = "corepack enable\nif (Test-Path pnpm-lock.yaml) { pnpm install } elseif (Test-Path yarn.lock) { yarn install } else { npm ci }"
+os = "windows"
+
+[[steps]]
+name = "package"
+run = "npx --yes @tauri-apps/cli build"

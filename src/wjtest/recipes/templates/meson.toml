@@ -1,0 +1,38 @@
+# A Meson project: setup, compile, test.
+schema = 2
+description = "A Meson project: setup, compile, test"
+toolsets = ["c", "meson", "ninja", "pkg-config", "git"]
+reports = ["build/meson-logs/testlog.junit.xml"]
+
+[params]
+options = ""
+
+[on_os.windows]
+toolsets = ["msvc2022", "meson", "ninja", "git"]
+
+[[steps]]
+name = "setup"
+run = "meson setup build {options}"
+os = ["linux", "macos"]
+
+[[steps]]
+name = "setup"
+run = "meson setup build {options}"
+shell = "vsdev"
+os = "windows"
+
+[[steps]]
+name = "build"
+run = "meson compile -C build"
+os = ["linux", "macos"]
+
+[[steps]]
+name = "build"
+run = "meson compile -C build"
+shell = "vsdev"
+os = "windows"
+
+[[steps]]
+name = "test"
+run = "meson test -C build"
+continue = true

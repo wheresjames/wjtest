@@ -1,0 +1,27 @@
+# debian-13-kde-wayland: a container target: a clean install of the desktop, nothing
+# of wjtest's. wjtest generates its base Dockerfile from this (FROM the image, the packages,
+# the fixes, the environment); wjtest's setup (docker/common/setup.Dockerfile) goes on it.
+format = 1
+
+[blueprint]
+version = "1"
+description = "Debian 13 with kwin_wayland (Plasma 6.3), nested in Xvfb so screenshots and input work as for the X11 targets; Xwayland for X11 apps."
+author = "wjtest"
+
+[source]
+kind = "container"
+image = "debian:13"
+
+[system]
+family = "apt"
+distro = "debian-13"               # for a project's per-distribution package lists
+
+[desktops.kde]
+description = "Plasma 6.3's kwin_wayland, Wayland"
+packages = ["kwin-wayland", "kwin-style-breeze", "xwayland", "qt6-wayland", "libcap2-bin"]
+wm = "desktops/kde/wm.sh"       # how wjtest's session starts it (sourced: start_wm)
+driver = "kwin"                 # the checks' window-system driver
+# kwin_wayland carries cap_sys_nice (realtime scheduling), outside a container's capability
+# bounding set: exec would fail with EPERM. wjtest does not need it.
+fixes = ["setcap -r /usr/bin/kwin_wayland"]
+env = { XDG_CURRENT_DESKTOP = "KDE", KDE_SESSION_VERSION = "6", XDG_SESSION_TYPE = "wayland" }

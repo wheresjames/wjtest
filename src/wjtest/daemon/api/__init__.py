@@ -1,0 +1,29 @@
+"""wjtestd's HTTP API, by section: each module's add(r, d, h) puts its routes on r (make_app in
+daemon/server.py calls them in the order of SECTIONS, which is the order they match in)."""
+
+from . import (
+    agents,
+    blueprints,
+    container_layers,
+    containers,
+    disks,
+    errors,
+    general,
+    images,
+    instances,
+    lan,
+    leases,
+    named_containers,
+    network,
+    node,
+    nodes,
+    paired,
+    remote_cli,
+    runs,
+    settings,
+    start,
+    terminal,
+    workbench,
+)
+
+SECTIONS = (general, agents, leases, runs, instances, images, blueprints, containers, errors, named_containers, container_layers, terminal, node, remote_cli, lan, workbench, start, disks, network, paired, settings, nodes,)

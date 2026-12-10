@@ -1,0 +1,105 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:lite-xl` runs it from a terminal.
+description = "Lite XL, a small code editor: build it, and make its portable builds and installers"
+git = "https://github.com/lite-xl/lite-xl"
+ref = "v2.1.8"
+on = ["docker:debian-13-xfce"]
+timeout = "45m"
+# Linux (Debian, Ubuntu): what SDL3 is built against. SDL3 and Lua are built from source
+# (--forcefallback), so the app needs none of these where it runs, only libc.
+packages = ["gcc", "g++", "meson", "ninja-build", "cmake", "pkg-config", "git", "curl", "ca-certificates",
+            "libx11-dev", "libxext-dev", "libxrandr-dev", "libxcursor-dev", "libxi-dev", "libxfixes-dev",
+            "libxss-dev", "libxkbcommon-dev", "libwayland-dev", "wayland-protocols", "libegl-dev",
+            "libdecor-0-dev", "libpulse-dev", "libpipewire-0.3-dev", "libasound2-dev", "libdbus-1-dev"]
+# Linux and macOS. macOS: Apple's compiler and CMake from the environment, Meson and dmgbuild
+# from pip.
+
+# Its build, a step for each system: what it makes are the artifacts.
+
+[[steps]]
+name = "build"
+os = ["linux", "macos"]
+artifacts = ["lite-xl-*.tar.gz", "*.dmg"]
+run = '''
+set -e
+case "$(uname)" in
+Darwin)
+  python3 -m pip install --user --quiet meson ninja dmgbuild
+  export PATH="$(python3 -m site --user-base)/bin:$PATH"
+  bash scripts/build.sh --bundle --forcefallback -b build
+  bash scripts/package.sh --version v2.1.8 -b build --binary --dmg --release
+  ;;
+*)
+  bash scripts/build.sh --portable --forcefallback -b build
+  bash scripts/package.sh --version v2.1.8 -b build --binary --release
+  ;;
+esac
+ls -la lite-xl-* *.dmg 2>/dev/null || true
+'''
+
+# Windows (PowerShell): built in MSYS2's shell, then Inno Setup makes the installer. Lite XL's
+# own innosetup.sh looks for Inno Setup 6 in Program Files; wjtest's is on PATH, so ISCC is
+# called here instead.
+[[steps]]
+name = "MSYS2 tools"
+os = "windows"
+cache = "layer"
+run = '''
+& C:\tools\msys2\msys2.cmd 'pacman -S --needed --noconfirm --noprogressbar mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-pkgconf zip patch'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+artifacts = ["lite-xl-*.zip", "LiteXL-*.exe"]
+run = '''
+msys2 'bash scripts/build.sh --portable --forcefallback -b build && bash scripts/package.sh --version v2.1.8 -b build --binary --release'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+ISCC /Qp /DArch=x64compatible build/scripts/innosetup.iss
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Move-Item build/scripts/LiteXL-*.exe .
+Get-ChildItem lite-xl-*, LiteXL-*.exe
+'''
+
+[example]
+title = "Lite XL"
+summary = "A small, fast code editor (C and Lua, MIT). It draws its own window, so it needs no GPU."
+home = "https://github.com/lite-xl/lite-xl"
+license = "MIT"
+makes = [
+  "Linux: lite-xl-v2.1.8-linux-x86_64-portable.tar.gz, a folder that runs where it's unpacked",
+  "Windows: LiteXL-2.1.8-x86_64-setup.exe (Inno Setup) and a portable .zip",
+  "macOS: a .dmg with Lite XL.app",
+]
+try = "Unpack or install what it made on a fresh machine, then open a file in it: Start › Installer or File, from the run's artifacts."
+
+# Where it runs. on: as --on takes it; only built-in environments. tried: when it was built
+# and its app opened, or empty when it hasn't been yet.
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "under 1 min"
+tried = "2026-12-07: built; the app opened on a clean desktop"
+
+[[example.targets]]
+label = "Ubuntu 24.04 (VM)"
+os = "linux"
+on = "vm:ubuntu-24.04-gnome"
+time = "about 3 min"
+tried = "2026-12-07: built; the app opened on GNOME, and on Debian 13 XFCE"
+
+[[example.targets]]
+label = "Windows 11 (VM): MSYS2 and Inno Setup"
+os = "windows"
+on = "msys2-cmake+installer-windows@vm:windows-11"
+time = "about 5 min; the first time, about 6 min more for its tools' layer"
+tried = "2026-12-07: built (the installer and the .zip); the installer, on a fresh VM: installed silently, the app opened"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = ""
+tried = ""

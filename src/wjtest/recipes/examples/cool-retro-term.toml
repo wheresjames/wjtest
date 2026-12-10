@@ -1,0 +1,130 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:cool-retro-term` runs it from a terminal.
+description = "cool-retro-term: a terminal that looks like an old CRT; it builds its 1.2.0 release with Qt 5"
+git = "https://github.com/Swordfish90/cool-retro-term"
+ref = "1.2.0"
+on = ["docker:debian-13-xfce"]
+timeout = "30m"
+# 1.2.0, its last release, is built with Qt 5 (newer commits want Qt 6.10, newer than Debian 13's).
+# Linux (Debian, Ubuntu): qmake and Qt 5's QML modules; its terminal widget is a submodule.
+# macOS: Qt 5 from Homebrew, and macdeployqt puts Qt in the app. No Windows: it's a Unix terminal.
+[packages]
+apt = ["g++", "make", "qtbase5-dev", "qtdeclarative5-dev", "qtquickcontrols2-5-dev", "qml-module-qtquick-controls", "qml-module-qtquick-controls2",
+       "qml-module-qtgraphicaleffects", "qml-module-qtquick-dialogs", "qml-module-qtquick-localstorage",
+       "qml-module-qtquick-window2", "qml-module-qt-labs-settings", "qml-module-qt-labs-folderlistmodel", "libgl-dev"]
+brew = ["qt@5"]
+
+# Its parts, a tick each in Start's Plan: build, then package
+# (what a machine without the build's tools runs: the artifacts).
+
+# Linux: the program, its QML and the terminal widget's QML plugin, run from where it's unpacked
+# with Qt 5's QML modules from the distribution (the apt list above, less -dev).
+[[steps]]
+name = "build"
+os = "linux"
+run = '''
+set -e
+qmake CONFIG+=release
+make -j"$(nproc)"
+'''
+
+[[steps]]
+name = "package"
+os = "linux"
+artifacts = ["cool-retro-term-linux.tar.gz"]
+run = '''
+set -e
+rm -rf cool-retro-term-1.2.0 && mkdir -p cool-retro-term-1.2.0/qml
+cp cool-retro-term cool-retro-term-1.2.0/
+cp -R qmltermwidget/QMLTermWidget cool-retro-term-1.2.0/qml/
+printf '#!/bin/sh\n# Needs Qt 5 QML modules: qml-module-qtquick-controls(2), -qtgraphicaleffects, -qtquick-dialogs,\n# -qtquick-localstorage, -qt-labs-settings, -qt-labs-folderlistmodel\nhere=$(cd "$(dirname "$0")" && pwd)\nQML2_IMPORT_PATH="$here/qml${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}" exec "$here/cool-retro-term" "$@"\n' > cool-retro-term-1.2.0/run.sh
+chmod +x cool-retro-term-1.2.0/run.sh
+tar czf cool-retro-term-linux.tar.gz cool-retro-term-1.2.0
+ls -la cool-retro-term-linux.tar.gz
+'''
+
+# macOS: the app with its terminal widget in PlugIns (as its build notes say), then Qt and the
+# QML modules it uses put in by macdeployqt, and signed for this Mac's kind (ad hoc).
+[[steps]]
+name = "build"
+os = "macos"
+run = '''
+set -e
+qt="$(brew --prefix qt@5)"
+export PATH="$qt/bin:$PATH"
+qmake CONFIG+=release
+make -j"$(sysctl -n hw.ncpu)"
+'''
+
+[[steps]]
+name = "package"
+os = "macos"
+artifacts = ["cool-retro-term-macos.dmg"]
+run = '''
+set -e
+qt="$(brew --prefix qt@5)"
+export PATH="$qt/bin:$PATH"
+mkdir -p cool-retro-term.app/Contents/PlugIns
+cp -R qmltermwidget/QMLTermWidget cool-retro-term.app/Contents/PlugIns/
+macdeployqt cool-retro-term.app -qmldir=app/qml -qmldir=qmltermwidget -always-overwrite
+# macdeployqt (Qt 5) leaves out what Homebrew's libraries load through @rpath (libbrotlicommon,
+# libsharpyuv): without them QtGui doesn't load, nor then Qt's cocoa plugin, and it aborts. Copied
+# in from Homebrew, found through the program's rpath (@executable_path/../Frameworks).
+fw=cool-retro-term.app/Contents/Frameworks
+while :; do
+  added=0
+  for l in $(otool -L "$fw"/*.dylib | awk '$1 ~ /^@rpath\// { sub("@rpath/", "", $1); print $1 }' | sort -u); do
+    if [ ! -e "$fw/$l" ]; then
+      cp "$(brew --prefix)/lib/$l" "$fw/"
+      chmod u+w "$fw/$l"
+      added=1
+    fi
+  done
+  [ "$added" = 1 ] || break
+done
+codesign --force --deep -s - cool-retro-term.app
+hdiutil create -volname cool-retro-term -srcfolder cool-retro-term.app -ov -format UDZO cool-retro-term-macos.dmg
+ls -la cool-retro-term-macos.dmg
+'''
+
+# Tried on a fresh Mac after the build (wjtest's try stage): the app from the .dmg into
+# /Applications, started, still running after the wait. Not on Linux, where Qt 5's QML modules
+# come from the distribution: a fresh machine hasn't them.
+[install]
+macos = "cool-retro-term-macos.dmg"
+
+[try]
+wait = "20s"
+
+[stages]
+try = ["vm:macos-26"]
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+ignore = ["libQt5*"]                 # Qt 5 and its QML modules: the distribution's (run.sh says which)
+
+[example]
+title = "cool-retro-term"
+summary = "A terminal emulator that looks like the monitors of old: glow, scan lines, curvature, flicker, burn-in, in amber or green (C++, qmake, Qt 5 Quick). Its terminal works; the look is configurable."
+home = "https://github.com/Swordfish90/cool-retro-term"
+license = "GPL-3.0"
+makes = [
+  "Linux: cool-retro-term-linux.tar.gz, the program and its terminal widget (./run.sh; Qt 5's QML modules from the distribution)",
+  "macOS: cool-retro-term-macos.dmg, the app with Qt in it",
+]
+try = "Unpack it on a Linux desktop and start run.sh (it needs the Qt 5 QML packages its recipe lists), or open the .dmg on a Mac (Start › File, from the run's artifacts). Right-click › Settings changes the look: Default Amber, Apple ][, IBM DOS."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 5 min"
+tried = "2026-12-08: built and packed; it needs the distribution's Qt 5 QML packages where it runs (not started)"
+
+[[example.targets]]
+label = "macOS 26 (VM): Qt 5 from Homebrew"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = "about 7 min"
+tried = "2026-12-09: built the app with Qt in it (macdeployqt, and the Homebrew libraries it leaves out) and its dmg; installed from it on a fresh macOS 26 VM, still running after 20 s (try stage) (on mac1)"

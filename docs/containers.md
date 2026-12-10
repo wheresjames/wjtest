@@ -1,0 +1,551 @@
+# Containers
+
+Containers are wjtest's fastest targets. Each one is a Linux desktop in a container image: a
+virtual display, a window manager, a sound sink and wjtest's tools. `wjtest test` builds
+your project in each, starts it in the desktop session, runs your checks, and collects a
+report, for several desktops in parallel and in a minute or two.
+
+Use them for quick, repeatable checks across desktops. Use [VMs](vms.md) when you need a
+real installed system, a real login session, GPU acceleration or Windows and macOS.
+
+```
+              containers                               VMs
+  start       seconds                                  a moment (from a layer), minutes (cold)
+  desktops    Linux, X11 and nested Wayland            Linux, Windows, macOS; real sessions
+  many        side by side                             as memory allows
+  good for    quick checks on every push               the real thing, a screen to watch
+```
+
+## What you need
+
+Docker or Podman, usable by your user. wjtest uses Docker when both are there;
+`WJTEST_ENGINE=podman` picks Podman. On macOS, Docker runs in Colima (see
+[macOS](macos.md#containers-on-colima)).
+
+## Container targets
+
+The built-in targets:
+
+| Target | Desktop | Display | Driver |
+|---|---|---|---|
+| `debian-13-xfce` | Xfce's window manager (xfwm4): the simplest X11 desktop | X11 | `x11` |
+| `debian-13-i3` | i3: a tiling window manager | X11 | `x11` |
+| `ubuntu-24.04-cinnamon` | Muffin: Cinnamon's window manager, as on Linux Mint 22 | X11 | `x11` |
+| `debian-13-gnome-wayland` | GNOME Shell (Mutter) as a Wayland compositor | Wayland | `gnome` |
+| `debian-13-kde-wayland` | KWin as a Wayland compositor | Wayland | `kwin` |
+| `debian-13-sway` | sway: wlroots, the compositor labwc, Wayfire and others build on | Wayland | `labwc` |
+| `fedora-45-xfce` | xfwm4 | X11 | `x11` |
+| `arch-xfce` | xfwm4 | X11 | `x11` |
+| `opensuse-leap-16.0-xfce` | xfwm4 | X11 | `x11` |
+| `alpine-3.23-xfce` | xfwm4 | X11 | `x11` |
+
+Each target is named `<distribution>-<desktop>`, as a machine is. You can give one a short name (an
+alias) that works wherever it's named, on the Docker page (the box on its SETUP row) or here:
+
+```sh
+wjtest container aliases                       # each target and its aliases
+wjtest container alias debian-13-xfce deb      # another one
+wjtest container unalias deb                   # taken away
+```
+
+They're kept in `config.toml`'s `[aliases]`, shared with the machines' aliases
+([machines.md](machines.md#aliases)): a nickname means one thing. A target's or machine's own
+name wins over an alias. Where a name is both a target and a machine (Add machine's default
+for Debian 13 with Xfce is `debian-13-xfce` too), `wjtest run --on` asks which:
+`docker:<name>` or `vm:<name>`.
+
+The first six cover the window systems apps meet: plain X11, a tiling one, Cinnamon, and
+each of the three Wayland codebases (Mutter, KWin, wlroots). The `xfce-*` targets are the
+same desktop on the other package families, for projects that package for them. On `debian-13-sway`,
+the checks see windows through wlroots' protocols, which don't tell where a window is or
+let it be moved: checks that need a window's position are skipped there.
+
+A target can also have **no desktop**: an image to run things in and get a shell in, with
+only Python, rsync and procps added by wjtest. **Add image** offers it first. `wjtest run`
+and `wjtest term` work on it, as does a shell from the Docker page; `wjtest test` needs
+a desktop, and leaves it out when no target is named.
+
+Each target is a [container blueprint](blueprints.md#container-blueprints), so you can add
+your own: a copy of a built-in with other packages, another distribution, another window
+manager. **Your own image** (on Add image), or **New…** on the Blueprints page, takes any image of the
+[families wjtest knows](blueprints.md#package-families) (Debian, Ubuntu, Fedora and EL,
+openSUSE, Arch, Alpine), with a built-in's desktop or none. The Xfce desktop is known to work on
+all of them. The built-ins with no desktop (`debian-13-console`, `ros-jazzy`…) are for `wjtest run`
+and `term` ([ROS](blueprints.md#ros)).
+
+**Add image** then puts it together: a blueprint, an [environment](#this-computers-environments)
+(none, one of yours, or a new one from the [tools](#toolsets)), and an alias if you want one.
+Yours appear beside the built-ins everywhere: in `wjtest test`, in the Machines page's Docker section, and in
+`wjtest container list`.
+
+Wayland targets run their compositor nested inside the container's X display, so their
+screen can be watched over VNC like the X11 ones.
+
+Each target can have a theme and a background colour for its containers: the Docker page,
+an image's **Details…** › **Settings**, or in `config.toml`:
+
+```toml
+[containers.theme]
+xfce = "dark"
+[containers.background]
+xfce = "#1e1e2e"
+```
+
+They apply from the next container started. The images have a window manager only, so the
+background is the screen behind the windows (except `debian-13-kde-wayland`: KWin on its own draws
+none), and dark is GTK's and libadwaita's, for the apps the session starts.
+
+## A terminal in a container
+
+```
+  ~/myproject  ◄═══ mounted at the same path ═══►  container (you, not root)
+                                                    ├─ your shell
+                                                    └─ a desktop too, with --desktop
+```
+
+```sh
+cd ~/myproject
+wjtest term --on debian-13-xfce                 # a shell in the xfce image, this folder mapped in
+wjtest term --on fedora:45            # any image (image:fedora:45 too)
+wjtest term --on ubuntu-24.04-cinnamon --desktop   # its desktop too: apps you start open there
+wjtest term --on debian-13-xfce -- make test    # a command instead of a shell
+```
+
+The current folder is mounted at the same path inside, and you work in it as yourself, so the
+files you make there are yours. The shell is bash where the image has it, else sh. A target's
+image is built first if it's missing.
+
+The container is named after the target and the folder. Running `wjtest term` again in the same
+folder comes back to it: a second terminal joins the first, and the container goes when the
+last one leaves.
+
+| Option | What it does |
+|---|---|
+| `--keep` | The container stays when you leave; the next `wjtest term` here goes back into it. |
+| `--desktop` | A target's desktop runs in it too, as the Docker page's **Start** does. Its screen is on the Docker page, and the shell's display (or Wayland socket) and bus are that desktop's. |
+| `--copy` | Work on a copy of the folder at `/work/<name>`: nothing you do reaches yours. |
+| `--root` | As root, not as you. |
+| `--shell PATH` | Another shell. |
+
+The target's network and appearance settings apply, as for its other containers.
+
+## Checks in containers: wjtest test
+
+```sh
+wjtest test --containers        # [targets] containers, in parallel
+wjtest test debian-13-kde-wayland debian-13-xfce   # these two (each built first if missing)
+wjtest test debian-13-kde-wayland --watch  # with a VNC viewer on it; keeps running after the checks
+wjtest test --containers --only C1,C4      # some checks only
+wjtest test --containers --rebuild         # rebuild the images without the cache first
+```
+
+`wjtest test` runs a project's checks on its targets, the ones you pick from its list (`--all`:
+every one): the containers first, side by side, then the machines ([Projects](projects.md#targets)).
+`--containers` takes all the containers, without asking.
+Without names it uses `[targets] containers`; a project with no `[targets]` at all gets the
+targets built here (from the Machines page's Docker section or `wjtest container build`). A
+named target is built when it's missing. `--watch` is for containers alone: they keep running
+until Ctrl+C, so machines after them would never start.
+
+### What happens
+
+```
+  target image ─► project image ─► container ─► files, build ─► session ─► hooks ─► app ─► checks
+   (cached)        ([prepare])      (/src ro,     ([deploy.      (Xvfb,                     (run.py,
+                                     /build,       container])    WM, sound)                  /out)
+                                     /out)
+         network capture runs beside it the whole time ─────────────────────────────────────►
+```
+
+For each target:
+
+1. **Images.** The target's image is built if it's missing, then your project's image on
+   it, if your project has `[prepare]` packages (see [Project images](#project-images)).
+   Images build one after another, since they share layers.
+2. **A container** starts from it, as your own user id (so the files it writes in `/build`
+   and `/out` are yours). It has these mounts:
+
+   | Path | What |
+   |---|---|
+   | `/src` | Your project, read-only. |
+   | `/build` | A build tree kept between runs: `.wjtest/build/<target>/`. |
+   | `/out` | This target's results: `.wjtest/runs/<run>/<target>/`. |
+   | `/checks` | The check bundle (your checks and wjtest's agent), read-only. |
+   | `/fixtures` | `[checks] fixtures`, read-only, when you have one. |
+
+3. **Files, then build.** `[deploy] files` and `[deploy.container] files` are copied in (`~/` is
+   the session's home). `[deploy.container] command` runs in `/src`, with `CCACHE_DIR=/build/ccache`. Install under
+   `$HOME/.local`. Its output is `logs/build.log`; a failure ends the target as "build
+   failed".
+4. **The session.** A D-Bus session, the display (Xvfb at `:99`), the sound sink, the
+   window manager or compositor, a system tray.
+5. **Session hooks.** Every `/etc/wjtest/session.d/*.sh` in the image runs, in order, with
+   `WJTEST_CONTAINER=1`. Your project image adds `[prepare] session_hooks`.
+6. **Your application.** `[check.container] app` starts in the session, its output in `logs/app.log`.
+   The agent's `app` module can stop and start it from the checks.
+7. **Checks.** `python3 /checks/run.py --target <target> --out /out <[check.container] args>`, with
+   `--only` when given.
+8. With `--watch`, a VNC server and a viewer open on it, and the container keeps running
+   after the checks until Ctrl+C.
+
+Unless the target is offline, wjtest watches each container's network the whole time (see
+[Network](#network)).
+
+At the end, `wjtest test` prints each target's result and check counts, writes
+`.wjtest/runs/<run>/summary.md` with a row per target (containers and machines), and makes one
+[report](reports.md) for all of them: `wjtest-report.pdf` and `.html`.
+
+While it runs, `wjtest test` takes a container lease per target from wjtestd, so the UI's Docker
+page shows what's running and memory is accounted for. Each target's progress shows there
+too.
+
+### Per-target logs
+
+`.wjtest/runs/<run>/<target>/logs/`:
+
+| File | What |
+|---|---|
+| `image.log` | Building the target's image (when it was built in this run). |
+| `project-image.log` | Building your project's image on it. |
+| `build.log` | `[deploy.container] command`. |
+| `session.log` | Everything else: the session starting, the checks' output. |
+| `app.log` | Your application's output. |
+
+`network.json`, beside the results, is everything the container did on the network.
+
+## The target's images
+
+A target is two images, plus tools layers and one per project:
+
+```
+wjtest-<target>:base               a clean desktop from the target's blueprint: the
+                                   distribution's image, its packages, its fixes
+  └─ wjtest-<target>               wjtest's setup on it: the session script, VNC, a sound
+                                   sink, the checks' tools, the agent's driver
+       └─ wjtest-tools:<key>       toolsets and packages (see Layers and environments)
+            └─ a saved layer       a container saved as it was (a tweak)
+       └─ wjtest-<target>:<project>-<hash>   a project's packages (from [prepare])
+```
+
+Each image carries labels saying what built it (the blueprint, its version and hash, and a
+hash of wjtest's recipe), so the Machines page can say when a base or setup is outdated.
+
+```sh
+wjtest container list                       # the targets, built or not
+wjtest container build [target...]          # build what's missing (quick when cached)
+wjtest container setup <target>             # wjtest's setup again, on the base there is
+wjtest container update <target>            # both again, with the distribution's image pulled afresh
+wjtest container rm <target>                # remove the target's images, with its project images
+wjtest container tree [target...]           # each target's bases, setups and project images (ids)
+wjtest container make-current <target> <setup-id>   # an older setup and its base become current again
+wjtest container rm-image <target> <id>     # remove an older base or setup, with what's on it
+```
+
+A custom target is pinned to its image's digest when it's added (`FROM <image>@sha256:…`),
+so a tag that moves in its registry doesn't change the target by itself. `update` resolves
+the tag again; when it has moved, it says old → new, writes the new digest into the
+target's blueprint, and rebuilds.
+
+`build`, `setup` and `update` are jobs in wjtestd: they show on the Activity page, take their
+turn in the [build queue](daemon.md#the-build-queue), and can be cancelled. An older base or
+setup stays (untagged) after an update until you remove it, so you can go back with
+`make-current`.
+
+## Project images
+
+If your project needs packages to build or run, it gets its own image on each target:
+
+```toml
+[prepare.container]
+packages = { apt = ["cmake", "g++", "qt6-base-dev"] }
+script = "wjtest/prepare-container.sh"     # optional, run as root
+files = ["wjtest/test-config.toml"]        # optional, copied in for the script
+session_hooks = ["wjtest/session/player.sh"]   # optional, run in each session before the checks
+```
+
+- **Packages** are `[prepare.container] packages` when given, else `[prepare.linux]`'s. A
+  plain list is used as it is. A table is looked up by the target's distribution
+  (`"debian-13"`), then by its package family (`apt`).
+- **The script** runs only from `[prepare.container]`, as root, with `WJTEST_FAMILY` and
+  `WJTEST_CONTAINER=1`. `[prepare.linux] script` doesn't run in containers: it is written for
+  a VM's user and session.
+- The image's tag is `<project>-<12 hex digits>`, a hash of the section, its files and the
+  target image's id. `wjtest test` builds it when it's missing and removes the project's older
+  images on that target.
+- **Session hooks** are `[prepare.container] session_hooks` when given, else
+  `[prepare.linux]`'s: installed as `/etc/wjtest/session.d/<project>-<file name>`.
+- A project without packages, a script or session hooks runs on the target's image directly.
+- **`toolsets`** in `[prepare.container]` (or `[prepare.linux]`) go in a shared tools layer on
+  what the project runs on, not in the project's own image: `toolsets = ["c", "cmake", "qt6"]`
+  instead of package names per family.
+- A project image goes on whatever the name resolves to (a tools layer, a saved layer), and its
+  key is its contents and that image: a name that moves gets a fresh project image.
+
+## Layers and environments
+
+Build tools don't go in a target's base: they're a **tools layer** on its setup image,
+`wjtest-tools:<key>`, made from a list of [toolsets](#toolsets) and packages. The
+key is a hash of the image it's on and of what's asked for (resolved for its distribution:
+the packages, each installer's version and checksum), never of who asked. Two projects, an
+alias and Add image asking for "C/C++, CMake, Qt 6" on the same setup get one layer.
+
+```sh
+wjtest container tools debian-13-xfce c cmake qt6 --env qt           # an environment qt, and its layer
+wjtest container tools debian-13-xfce c cmake --env cdev             # kept as [envs.cdev], named cdev
+wjtest container tools --list                                        # the layers here: key, tools, users, state
+wjtest container save <container> --alias mybuild                    # a container saved as a layer
+```
+
+A new tools layer is checked once built: each tool's own check (`cmake --version`), and
+wjtest's session check (its desktop starts; without a desktop, its Python runs). A layer that
+breaks wjtest's session isn't kept. wjtest's session and checks run their own Python
+(`/wjtest/python`), never one a layer put first on PATH.
+
+What a layer actually got (its packages and versions) is recorded beside its key, as a
+contents fingerprint, and reports show it: the same key built a month later can have newer
+packages, and two runs on it can be told apart.
+
+### Names
+
+A **name** is what test, run and term are given. Each resolves to an image:
+
+| Name | Runs on |
+|---|---|
+| `debian-13-xfce`, `xfce` | the target's setup image (no tools) |
+| `qt-dev@debian-13-xfce` | the tools layer of environment `qt-dev` on the target: a project's `[envs.qt-dev]` (wjtest.toml), else this computer's (`config.toml`) |
+| an alias: `mybuild` | what it names (below) |
+
+A name (an alias) means an image, and an environment if you want tools:
+
+```toml
+[aliases]                                  # config.toml
+xfce = "debian-13-xfce"                    # an image
+mybuild = "env:qt-dev@debian-13-xfce"      # an environment on it: runs whatever its tools are now
+tweaked = "image:sha256:9b1c..."           # a container saved by hand: never moves
+```
+
+An environment has one alias on each image, and needs none (`qt-dev@debian-13-xfce` runs it). An
+alias typed somewhere else moves there. It never points at a tools layer itself.
+Moving an alias moves what everything using it runs on, from its next run; every change is
+kept (`wjtest alias log`). An alias is this computer's: a project that names one works here,
+and elsewhere says it's an alias of another computer. A project stays portable with `[envs]`
+([Projects](projects.md#envs-environments)); an alias of the same name stands in for it here.
+
+### This computer's environments
+
+The **Environments** page (top menu) has two tabs. **Built in** lists wjtest's own
+environments (`recipes/envs.toml`): `git-python`, `node`, `go`, `rust`, `java`, `c-cmake`,
+`c-clang`, `c-autotools`, `c-debug`, `msvc-cmake`, `msys2-cmake`, `qt6`, `qt6-msvc`, `poco`, `poco-msvc`, `gtk`,
+`packaging-linux` and `installer-windows`. Each is one list of tools for every system, and the
+page says which systems it goes on: it can't be put on an image or VM where one of its tools
+can't go (`c-cmake` on Windows, say). Their tools aren't edited; **Copy…** makes one of your
+own from one. Where a built-in one is put is this computer's (`[envs.<name>] on = [...]` in
+`config.toml`).
+
+**Custom** lists your own, the `[envs]` of this computer's `config.toml`: make one, change its
+tools and packages (for every Linux, or a list for one kind), put it on an image or VM, remove
+it. Their names can't be a built-in one's. An environment isn't for one image: you choose where
+it goes after making it. Or from a terminal:
+
+```sh
+wjtest env list
+wjtest env set qt-dev cmake ninja --packages "jq" --on debian-13-xfce
+wjtest env on qt-dev fedora-45-xfce                 # on another image
+wjtest alias set qt env:qt-dev@debian-13-xfce       # a short name
+wjtest env rename qt-dev gui
+wjtest env rm gui
+```
+
+One can go on a Linux or Windows VM too (`--on vm:debian-13`): [Environments on VMs](machines.md#environments-on-vms).
+On the Docker page each has a row under the image's setup: **+ Add environment** adds one, built or
+not. **Build** makes its image; **Delete image** removes only that. After a change to its tools, or
+a rebuilt setup, the row says *out of date* until it's rebuilt, or next run (which builds it first).
+Building it replaces the image it had. Two with the same tools share one. Removing an environment
+removes its rows and aliases; its images stay until **Clean up** offers them.
+
+### Combining environments
+
+Two ways to have several environments' tools together, without writing one that repeats them.
+They work the same on Docker images and on VMs.
+
+| Name | Means |
+|---|---|
+| `msvc-cmake+installer-windows@vm:windows-11` | **merged**: both environments' tools in one layer |
+| `installer-windows@msvc-cmake@vm:windows-11` | **stacked**: `installer-windows` in a layer of its own, on `msvc-cmake`'s |
+| `a+b@c@vm:m` | `a` and `b` merged, on `c` (`+` goes first) |
+
+- **Merged** (`a+b`): the order doesn't matter, and it's the same layer as one environment with
+  those tools. For tools that belong together and are quick to build.
+- **Stacked** (`a@b`, read "a on b"): `b`'s layer is the one `b` alone has, and `a`'s goes on it,
+  so only `a`'s tools are built. For a base that's slow to build and shared by several, such as
+  MSVC's Build Tools. The order counts: `a@b` and `b@a` are two layers.
+- **Built on** (`base`): an environment can name what it's built on, so one short name is the
+  stack. `wjtest env set msvc-installers inno nsis --base msvc-cmake`, or **Built on** when you
+  edit one on the Environments page. It can be an environment, a merge or a stack.
+
+  ```toml
+  [envs.msvc-installers]
+  base = "msvc-cmake"
+  toolsets = ["inno", "nsis"]
+  ```
+- **Checked as one:** what can't be together is refused before anything is built, wherever it
+  is in the stack (`msvc2022` with `msvc2026`, two versions of one tool, vcpkg libraries in two
+  levels). A tool that needs another (Qt for MSVC needs MSVC) finds it below; a tool asked for
+  again higher up isn't installed again.
+- **Packages** of merged environments go together. MSYS2's and Homebrew's go in the level that
+  has `msys2` or `homebrew`.
+- **Changes** below build everything above again at its next use: each layer is keyed by the one
+  under it. An environment built on another can't be removed until that's changed; renaming it
+  renames it where it's used.
+- **Aliases** may name a combination: `wjtest alias set winpkg env:installer-windows@msvc-cmake@vm:windows-11`.
+
+A layer's **Remove** is refused only for what can't be had again: an alias naming its image, a
+container saved on it (or a layer on it kept that way), or a container made from it (remove that
+first). Everything else is said in its question and goes along or is built again: the
+environments it's the image of (built again when next run), the project images and tools layers
+on it, and the runs that used it (they keep their results).
+
+### Keeping layers current
+
+- **Update** (its menu, or `wjtest container tools --update KEY`): built again with fresh
+  package indexes, under the same key.
+- **Outdated:** older than `[containers] tools_max_age` days (30; `"none"`: never).
+- **On an old setup:** its target's setup was rebuilt since. Nothing moves by
+  itself: what names it keeps running on it. **Rebuild on the current setup** builds its tools
+  on the new setup (a new key), and can move the aliases that named the old one.
+- **Superseded:** the same tools resolve differently today (the catalog points at a newer installer).
+- A setup image records its protocol (`wjtest.setup_protocol`); wjtest refuses a layer whose
+  setup is older than it can drive, saying to rebuild it.
+
+Installer downloads can go through a mirror (an air-gapped lab), their checksums still checked:
+
+```toml
+[toolsets.mirrors]                          # config.toml
+"https://github.com/" = "https://mirror.lab/github/"
+```
+
+### Toolsets
+
+`toolsets` names groups of packages by what they're for, and wjtest installs each under the
+image's family's own names (`c` is `build-essential` on apt, `base-devel` on pacman,
+`build-base` on apk). They go in a tools layer on wjtest's setup, never in the base. A tool a family doesn't package (uv on Debian, conda anywhere) is installed by wjtest's own installer
+instead: a pinned release, its sha256 checked before it's used, under `/opt/<tool>` with its
+`bin` on PATH. One that can't be had on the image is refused, saying why (an Arch makepkg setup
+on Debian; conda on Alpine, which isn't glibc). A tool that needs others brings them (Spack:
+C/C++, Fortran, Python, Git). Each tool's check (`cmake --version`, say) runs at the end of the
+layer's build, and a failing one fails the build, naming the tool. The list is [`recipes/toolsets.toml`](../src/wjtest/recipes/toolsets.toml):
+
+| Group | Toolsets |
+|---|---|
+| Build tools | `c` (C/C++ compiler and make), `clang` (Clang, LLD), `clang-tools` (clang-format, clang-tidy), `mold`, `cmake`, `ninja`, `meson`, `autotools`, `pkg-config`, `ccache`, `git`, `mingw` (MinGW-w64: Windows binaries) |
+| Languages | `python` (pip, venv), `node` (Node.js, npm), `go`, `rust` (cargo), `java` (JDK, Maven), `fortran` (gfortran), `pipx` |
+| Environments | `uv`, `micromamba` (glibc only), `pixi`, `conda` (Miniforge, conda-forge's channel; glibc only), `spack` (glibc only) |
+| Debugging | `debug` (gdb, strace), `valgrind`, `cppcheck`, `coverage` (lcov, gcovr) |
+| Libraries | `qt6`, `gtk` (GTK 3 and 4), `sdl` (SDL2), `boost` (all of Boost), `poco` (the POCO C++ Libraries): development headers and libraries; `mpi` (Open MPI) |
+| Packaging and docs | `doxygen` (with Graphviz), `deb` (dpkg-dev, debhelper; dpkg-deb only off apt), `rpm` (rpm-build; rpmbuild only off dnf and zypper), `flatpak` (flatpak-builder: building needs a privileged container), `arch` (makepkg: pacman only), `apk` (abuild: Alpine only) |
+
+The environments' own files stay the user's: micromamba's and pixi's environments are under
+the home directory, conda's in `~/.conda`, as `/opt` isn't theirs to write. Spack installs into
+its own tree, which is writable by every user in the image.
+
+### Versions
+
+A tool or package can ask for a version, with `=` (`qt6=6.12.*`). Without
+one it's whatever its source has when the layer is built, and the layer keeps that.
+
+```toml
+[envs.old-qt]
+toolsets = ["c", "cmake=3.31.*", "qt6=6.10.3"]
+packages = { apt = ["libsdl2-dev=2.30.*"], dnf = ["SDL2-devel=2.30.*"] }
+```
+
+| Written | Means |
+|---|---|
+| `cmake` | any version: the source's when the layer is built |
+| `cmake=4.4.2` | exactly that one |
+| `cmake=4.4.*` | the newest 4.4 there is when the layer is built; it's installed as that exact version |
+
+- **A packaged tool or package** is installed at that version by the distribution's package
+  manager (apt, dnf, zypper, apk), if the distribution has it. When it doesn't, the build
+  fails and lists the versions there are. A tool of several packages (`java`) takes the version on
+  each package instead. Arch, MSYS2 and Homebrew have only today's packages, so they take none.
+- **A tool wjtest installs itself** (`uv`, and on Windows and macOS most of them) is fetched at that
+  version, its checksum taken from its publisher's own list; one without a checksum is refused.
+  Qt and Rust take any version (their installers check what they fetch).
+- **A wildcard is looked up once**, and the layer keeps what it found. `--force` or **Get newer
+  packages** looks again.
+- **In a terminal, quote a `*`:** `--packages 'jq=1.*'`.
+- **On Windows, vcpkg's libraries** can be built with the environment, so a project's builds take
+  them from vcpkg's cache: `vcpkg = { manifest = "vcpkg.json" }` (the project's own file, with its
+  baseline) or `vcpkg = { baseline = "<vcpkg commit>", packages = ["angle", "gtest=1.17.*"] }`.
+  The project's build reuses them only when it asks for the same versions with the same compiler,
+  so the manifest form is the one to use for a project's own libraries.
+
+## Network access
+
+A target's containers can be started with no network at all (`--network none`): **Network
+access…** in the target's menu on the Machines page (Docker), stored in `config.toml`:
+
+```toml
+[containers]
+offline = ["alpine-3.23-xfce"]   # these targets' containers get no network
+```
+
+That covers every container started from the target's images: `wjtest test`, `wjtest run`
+(as `--offline` does for one run) and the Machines page's Start. The images themselves are
+built with the network. Running containers keep what they started with.
+
+## Network
+
+`wjtest test` watches each container's network from outside, as wjtestd watches a VM's:
+
+- **Its packets.** A second container shares its network (`--network container:<name>`, as
+  root with `NET_RAW`, from the same image) and captures what goes in and out. The session
+  waits for it before the build, so nothing is missed.
+- **Which process.** The agent's `netprocs.py` samples the session's processes' sockets, so each
+  destination lists who connected. A connection that opens and closes within a tenth of a
+  second, or a name lookup, is seen on the wire without its process.
+- **For the checks.** The agent's `net` module reaches the watch on a socket mounted at
+  `/run/wjtest-net`, so `Results` records each check's own network use and `net.watch()`
+  works as in a VM.
+
+After the session, `network.json` is the whole run's activity and the `[network]` verdict
+([projects](projects.md#network)): a run whose processes broke it fails, and the summary's
+Network column says why. An offline target isn't watched (it has no network), nor is any with
+`WJTEST_CONTAINER_NETWATCH=0`.
+
+## Building for another CPU
+
+On an Apple silicon Mac (or any arm64 computer), images are built for arm64.
+`WJTEST_CONTAINER_PLATFORM=linux/amd64` builds them for amd64 instead (through emulation),
+named `wjtest-<target>-amd64` beside the native ones.
+
+## Registries
+
+Images come from any registry: Docker Hub, ghcr.io, Amazon ECR, Google's and Azure's, a
+company's own. wjtest pulls with your engine's own logins and never stores a registry's
+credentials. Public images need none; for a private one, log in in a terminal:
+
+```sh
+docker login ghcr.io                     # a GitHub token with read:packages as the password
+aws ecr get-login-password --region eu-west-1 | docker login --username AWS --password-stdin <id>.dkr.ecr.eu-west-1.amazonaws.com
+gcloud auth configure-docker europe-docker.pkg.dev
+```
+
+When a pull fails, wjtest says why in those terms: the login line for that registry, "no such
+image or tag", or Docker Hub's pull limit. References are stored in full
+(`docker.io/library/ubuntu:24.04` for `ubuntu:24.04`), so Docker and Podman read them alike.
+
+The Machines page's **Docker › Registries** lists the registries your engine is logged in to,
+and how: a login, or a credential helper. It reads only which registries those are, never a
+secret. In **Add image**, once you've entered a repository, its tags are offered to pick
+from: Docker Hub's, or any registry's when `skopeo` is installed. Nothing is sent while
+you're still typing.
+
+## In the UI
+
+The Machines page's **Docker** section shows each target as a tree: its base, the setup on it, and the project
+images on that, with sizes, ages and "outdated" marks. From there you can build, rebuild the
+setup or the base, make an older setup current, remove images, browse an image's files, and
+see the containers running now with their leases. **Add container** creates a container
+blueprint from a form.

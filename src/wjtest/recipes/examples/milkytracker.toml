@@ -1,0 +1,160 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:milkytracker` runs it from a terminal.
+description = "MilkyTracker: a music tracker in the manner of FastTracker II; it builds it and packs it with its songs"
+git = "https://github.com/milkytracker/MilkyTracker"
+ref = "v1.06"
+on = ["docker:debian-13-xfce"]
+timeout = "20m"
+# Linux (Debian, Ubuntu): CMake, SDL2 and ALSA. macOS: SDL2 from Homebrew, built as on Linux
+# (FORCESDL: its native macOS build needs Xcode's Interface Builder). Each is packed with the
+# five songs in its repository.
+[packages]
+apt = ["g++", "make", "cmake", "pkg-config", "libsdl2-dev", "libasound2-dev", "zlib1g-dev", "patchelf"]
+brew = ["sdl2", "dylibbundler"]
+
+# Its parts, a tick each in Start's Plan: build, then package
+# (what a machine without the build's tools runs: the artifacts).
+
+[[steps]]
+name = "build"
+os = "linux"
+run = '''
+set -e
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+'''
+
+[[steps]]
+name = "package"
+os = "linux"
+artifacts = ["milkytracker-linux.tar.gz"]
+run = '''
+set -e
+rm -rf milkytracker && mkdir -p milkytracker/songs
+cp build/src/tracker/milkytracker milkytracker/
+cp resources/music/*.xm milkytracker/songs/
+wjtest-bundle milkytracker/milkytracker
+tar czf milkytracker-linux.tar.gz milkytracker
+ls -la milkytracker-linux.tar.gz
+'''
+
+# macOS: wjtest-bundle puts Homebrew's libraries in libs/ (and SDL3, which Homebrew's SDL2,
+# sdl2-compat, opens by name), and signs everything again.
+[[steps]]
+name = "build"
+os = "macos"
+run = '''
+set -e
+# A workaround for SDL older than 2.0.5 sets a policy CMake 4 no longer has: that line goes.
+sed -i '' '/cmake_policy(SET CMP0004 OLD)/d' CMakeLists.txt
+# Apple's clang refuses its synths' narrowing initialisers, which GCC only warns about.
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DFORCESDL=ON -DBUILD_DMG=OFF -DCMAKE_CXX_FLAGS=-Wno-c++11-narrowing
+cmake --build build
+'''
+
+[[steps]]
+name = "package"
+os = "macos"
+artifacts = ["milkytracker-macos.tar.gz"]
+run = '''
+set -e
+rm -rf milkytracker && mkdir -p milkytracker/songs
+cp build/src/tracker/milkytracker milkytracker/
+cp resources/music/*.xm milkytracker/songs/
+cd milkytracker
+wjtest-bundle milkytracker
+cd ..
+tar czf milkytracker-macos.tar.gz milkytracker
+ls -la milkytracker-macos.tar.gz
+'''
+
+# Windows (PowerShell): its native Windows build (no SDL) with Microsoft's compiler through vsdev and Ninja,
+# as its own releases: its Windows build is written for MSVC (its zlib's name, the WIN32 macro,
+# zziplib's MSVC configuration). Microsoft's C runtime is linked in (/MT; its zlib, built as a
+# CMake project of its own, is given the same flags), so the program needs no DLLs.
+[[steps]]
+name = "build"
+os = "windows"
+run = '''
+# RtAudio (its Windows sound) sets a policy CMake 4 no longer has: that line goes.
+(Get-Content src\submodules\rtaudio\CMakeLists.txt) -replace '^\s*cmake_policy\(SET CMP0042 OLD\)', '' | Set-Content src\submodules\rtaudio\CMakeLists.txt
+# Its zlib library said to be what that zlib build makes, which Ninja wants to know of a dependency
+# (Visual Studio's generator, which its releases use, doesn't; a makefile one can't see it from
+# another directory).
+(Get-Content src\compression\CMakeLists.txt) -replace 'ExternalProject_Add\(zlib', 'ExternalProject_Add(zlib BUILD_BYPRODUCTS $${ZLIB_DESTDIR}/lib/zlibstatic.lib' | Set-Content src\compression\CMakeLists.txt
+# The policy minimum and build type as variables too, for its zlib. Quoted: PowerShell splits an argument that
+# starts with - at a dot in it.
+$env:CMAKE_BUILD_TYPE = 'Release'     # its zlib's too, which isn't given one
+vsdev cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_FLAGS_RELEASE=/MT /O2 /DNDEBUG" "-DCMAKE_CXX_FLAGS_RELEASE=/MT /O2 /DNDEBUG"
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+# Its zlib first: nothing orders the program's link after that build's install step.
+vsdev cmake --build build --target zlib
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+vsdev cmake --build build
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "package"
+os = "windows"
+artifacts = ["milkytracker-windows.zip"]
+run = '''
+New-Item -ItemType Directory -Force milkytracker\songs | Out-Null
+Copy-Item build\src\tracker\milkytracker.exe milkytracker\
+Copy-Item resources\music\*.xm milkytracker\songs\
+Compress-Archive -Path milkytracker -DestinationPath milkytracker-windows.zip -Force
+Get-ChildItem milkytracker, milkytracker-windows.zip
+'''
+
+# Tried on a fresh machine of each system after the build (wjtest's try stage): what it made,
+# unpacked or copied in, started in its own folder, and still running after the wait; a screenshot.
+[install]
+linux = "milkytracker-linux.tar.gz"
+macos = "milkytracker-macos.tar.gz"
+windows = "milkytracker-windows.zip"
+
+[try]
+app = { linux = "~/Applications/milkytracker-linux/milkytracker/milkytracker", macos = "~/Applications/milkytracker-macos/milkytracker/milkytracker", windows = "~/AppData/Local/Programs/milkytracker-windows/milkytracker/milkytracker.exe" }
+wait = "20s"
+# On macOS it draws with OpenGL, which a Mac VM can't give it (SDL: "Could not initialize
+# OpenGL"); NO_OPENGL=1 has it draw without. On a real Mac it runs as it is.
+env = { macos = { NO_OPENGL = "1" } }
+
+[stages]
+try = ["vm:debian-13-xfce", "vm:windows-11", "vm:macos-26"]
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "MilkyTracker"
+summary = "A music tracker, as FastTracker II was: patterns of notes scrolling as a song plays, samples and instruments to edit (C++, CMake, SDL2). Packed with five songs from its repository."
+home = "https://milkytracker.org"
+license = "GPL-3.0"
+makes = [
+  "Linux: milkytracker-linux.tar.gz; macOS: milkytracker-macos.tar.gz: the tracker, its libraries and songs/",
+  "Windows: milkytracker-windows.zip (milkytracker.exe) and songs\\",
+]
+try = "Unpack it on a machine with a desktop (Start › File, from the run's artifacts) and start milkytracker; Load a song from songs/ and press Play Song. The VMs have no sound to speak of, but the patterns still scroll."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 2 min"
+tried = "2026-12-09: built and packed with its libraries; in a plain Debian 13 XFCE desktop every library each program links is found; started from it on a fresh Debian 13 XFCE VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "Windows 11 (VM): MSVC"
+os = "windows"
+on = "msvc-cmake@vm:windows-11"
+time = "about 3 min"
+tried = "2026-12-09: built; it imports only Windows' own DLLs; started from it on a fresh Windows 11 VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "macOS 26 (VM): with its libraries"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = "under 1 min"
+tried = "2026-12-09: built and packed with its libraries; it links nothing outside macOS and its package; started from it on a fresh macOS 26 VM with NO_OPENGL=1 ([try] env), still running after 20 s and drawing (it says its sound driver failed: the VM has no audio device) (on mac1)"

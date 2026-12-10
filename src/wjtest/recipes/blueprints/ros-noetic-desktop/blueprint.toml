@@ -1,0 +1,24 @@
+# ros-noetic-desktop: a container target with no desktop of its own: the official osrf/ros:noetic-desktop image,
+# Ubuntu 20.04, as it is. ROS is an image, not a toolset: ROS's packages exist only for given
+# Ubuntu releases. A desktop goes on it from Add image like on any apt image.
+#
+# The image sources ROS's setup in its entrypoint, which wjtest's session replaces: [system]
+# profile does it for login shells instead (wjtest run and term, the desktop's terminals).
+#
+# ROS 1 Noetic reached its end of life in May 2025, with Ubuntu 20.04: offered for projects
+# that still need it, with no updates.
+format = 1
+
+[blueprint]
+version = "1"
+description = "ROS 1 Noetic on Ubuntu 20.04 (desktop: RViz, rqt), the official image. End of life since May 2025."
+author = "wjtest"
+
+[source]
+kind = "container"
+image = "osrf/ros:noetic-desktop"
+
+[system]
+family = "apt"
+distro = "ubuntu-20.04"            # for a project's per-distribution package lists
+profile = [". /opt/ros/noetic/setup.sh"]

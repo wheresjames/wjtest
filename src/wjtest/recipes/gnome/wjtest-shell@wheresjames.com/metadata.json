@@ -1,0 +1,7 @@
+{
+  "uuid": "wjtest-shell@wheresjames.com",
+  "name": "wjtest shell",
+  "description": "For wjtest's test machines only: window queries, screenshots and pointer input over D-Bus (org.wjtest.Shell). Do not install on a normal desktop.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "version-name": "1"
+}

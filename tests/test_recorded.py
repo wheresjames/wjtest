@@ -1,0 +1,125 @@
+"""deploy and check as runs of their own (run.core.recorded): what the block and the commands
+it starts write reaches the terminal, log.txt and the daemon's record, which ends with the
+block's result; Stop in the UI is Ctrl+C for it."""
+
+import json
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+from wjtest import config, ui
+from wjtest.run import core
+
+
+class FakeClient:
+    def __init__(self, stop_after: float | None = None):
+        self.calls = []
+        self.lock = threading.Lock()
+        self.t0 = time.time()
+        self.stop_after = stop_after
+
+    def ensure(self):
+        return self
+
+    def request(self, method, path, body=None, timeout=60):
+        with self.lock:
+            self.calls.append((method, path, body))
+        if self.stop_after is not None and time.time() - self.t0 > self.stop_after:
+            return {"stop": True}
+        return {}
+
+    def log(self) -> bytes:
+        return b"".join(b for m, p, b in self.calls if m == "POST" and p.endswith("/log") and b)
+
+    def created(self) -> dict:
+        return next(b for m, p, b in self.calls if (m, p) == ("POST", "/runs"))
+
+    def final(self) -> dict:
+        return [b for m, p, b in self.calls if m == "PATCH"][-1]
+
+
+def real_stdio(monkeypatch):
+    """As in the CLI: Python's own output written to file descriptors 1 and 2. pytest gives
+    sys.stdout and sys.stderr objects of its own (set again as each test starts, so this is
+    called in the test), which never reach them."""
+    monkeypatch.setattr(sys, "stdout", open(1, "w", closefd=False, buffering=1))
+    monkeypatch.setattr(sys, "stderr", open(2, "w", closefd=False, buffering=1))
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    def use(**kw):
+        c = FakeClient(**kw)
+        monkeypatch.setattr("wjtest.client.Client", lambda layout: c)
+        monkeypatch.setattr(core, "LOCAL", False)
+        return c
+    return use
+
+
+TARGET = {"kind": "physical", "name": "this-pi", "ref": "this-pi", "os": "linux"}
+
+
+def test_the_block_and_its_commands_are_recorded(fake, tmp_path, capfd, monkeypatch):
+    real_stdio(monkeypatch)
+    c = fake()
+    out = tmp_path / "out"
+    with core.recorded(config.Layout(tmp_path), "deploy", TARGET, out, label="myapp deploy", project="myapp") as r:
+        ui.log("copying the source")
+        subprocess.run([sys.executable, "-c", "import sys; print('from a command'); print('and its stderr', file=sys.stderr)"])
+        print("plain print", flush=True)
+    assert r.rc == 0
+    seen = capfd.readouterr()
+    shown = seen.out + seen.err          # the terminal: all of it, stdout and stderr
+    assert "copying the source" in shown and "from a command" in shown and "and its stderr" in shown
+    rec = c.created()
+    assert rec["target"] == TARGET and rec["label"] == "myapp deploy" and rec["project"] == "myapp"
+    assert rec["source"] == {"kind": "project", "name": "myapp"} and rec["state"] == "running"
+    for text in (b"copying the source", b"from a command", b"and its stderr", b"plain print"):
+        assert text in c.log()
+    assert c.final()["state"] == "done" and c.final()["rc"] == 0
+    log = (out / "log.txt").read_text()
+    assert "from a command" in log and "\x1b" not in log
+    assert json.loads((out / "run.json").read_text())["state"] == "done"
+
+
+def test_a_failure_ends_the_run_failed_with_its_error(fake, tmp_path):
+    c = fake()
+    with pytest.raises(ui.Fatal):
+        with core.recorded(config.Layout(tmp_path), "deploy", TARGET, tmp_path / "out"):
+            ui.die("install failed in this-pi")
+    assert c.final()["state"] == "failed" and c.final()["rc"] == 1
+    assert b"error: install failed in this-pi" in c.log()
+    assert "error: install failed" in (tmp_path / "out" / "log.txt").read_text()
+
+
+def test_a_check_s_exit_code_is_its_result(fake, tmp_path):
+    c = fake()
+    with core.recorded(config.Layout(tmp_path), "check", TARGET, tmp_path / "out") as r:
+        r.rc = 3
+    assert c.final()["state"] == "failed" and c.final()["rc"] == 3
+
+
+def test_stop_in_the_ui_is_ctrl_c_for_the_block(fake, tmp_path):
+    c = fake(stop_after=0.2)
+    with pytest.raises(KeyboardInterrupt):
+        with core.recorded(config.Layout(tmp_path), "check", TARGET, tmp_path / "out"):
+            # Stop arrives in the daemon's answer to the output (or the 15 s heartbeat when quiet).
+            subprocess.run([sys.executable, "-c", "import time\nfor _ in range(300): print('.', flush=True); time.sleep(0.1)"])
+    assert c.final()["state"] == "cancelled" and c.final()["rc"] == 130
+
+
+def test_inner_blocks_are_not_recorded_again_and_local_records_nothing(fake, tmp_path, monkeypatch):
+    real_stdio(monkeypatch)
+    c = fake()
+    with core.recorded(config.Layout(tmp_path), "test", TARGET, tmp_path / "a"):
+        with core.recorded(config.Layout(tmp_path), "check", TARGET, tmp_path / "b") as inner:
+            assert inner.id == ""
+    assert [p for m, p, b in c.calls if m == "POST" and p == "/runs"] == ["/runs"]
+    monkeypatch.setattr(core, "LOCAL", True)
+    c.calls.clear()
+    with core.recorded(config.Layout(tmp_path), "deploy", TARGET, tmp_path / "c"):
+        print("local")
+    assert c.calls == [] and "local" in (tmp_path / "c" / "log.txt").read_text()

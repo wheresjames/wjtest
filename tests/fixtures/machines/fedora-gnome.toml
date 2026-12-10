@@ -1,0 +1,3 @@
+# A test machine: Fedora Workstation with GNOME on Wayland (GNOME 49+ has no X11 session).
+from = "fedora-45"
+desktop = "gnome"

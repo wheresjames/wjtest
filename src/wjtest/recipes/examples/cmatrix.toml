@@ -1,0 +1,45 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:cmatrix` runs it from a terminal.
+description = "CMatrix: The Matrix's falling green code, in the terminal"
+git = "https://github.com/abishekvashok/cmatrix"
+ref = "v2.0"
+on = ["docker:debian-13-xfce"]
+timeout = "10m"
+# Linux (Debian, Ubuntu): a C compiler, CMake and ncurses. macOS: Apple's compiler and ncurses,
+# CMake from the environment.
+packages = ["gcc", "make", "cmake", "libncurses-dev"]
+
+# Its build, a step for each system: what it makes are the artifacts.
+
+[[steps]]
+name = "build"
+artifacts = ["build/cmatrix"]
+run = '''
+set -e
+# Its CMakeLists.txt asks for CMake 2.8: CMake 4 (macOS's toolset) wants 3.5 or newer, or this.
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+cmake --build build
+ls -la build/cmatrix
+'''
+
+[example]
+title = "CMatrix"
+summary = "The falling green code of The Matrix, in a terminal (C, CMake, ncurses). Builds in seconds."
+home = "https://github.com/abishekvashok/cmatrix"
+license = "GPL-3.0"
+makes = ["cmatrix, a program for the terminal (Linux and macOS)"]
+try = "Start › Open in a terminal with this repository, then: cmake -B build -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build && ./build/cmatrix. Also -r (rainbow), -b (bold), -s (a screensaver: any key ends it); q quits."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 20 s"
+tried = "2026-12-08: built"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = "under 1 min"
+tried = "2026-12-08: built (on mac1)"

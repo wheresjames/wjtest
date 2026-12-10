@@ -1,0 +1,26 @@
+# ubuntu-24.04-cinnamon: a container target: a clean install of the desktop, nothing
+# of wjtest's. wjtest generates its base Dockerfile from this (FROM the image, the packages,
+# the fixes, the environment); wjtest's setup (docker/common/setup.Dockerfile) goes on it.
+#
+# Ubuntu 24.04, as Linux Mint 22 is built on it: Mint's window manager, Muffin, on X11.
+format = 1
+
+[blueprint]
+version = "1"
+description = "Ubuntu 24.04 LTS with Muffin, Cinnamon's window manager (as Linux Mint 22), on X11."
+author = "wjtest"
+
+[source]
+kind = "container"
+image = "ubuntu:24.04"
+
+[system]
+family = "apt"
+distro = "ubuntu-24.04"            # for a project's per-distribution package lists
+
+[desktops.cinnamon]
+description = "Cinnamon's Muffin, X11"
+packages = ["muffin", "cinnamon-settings-daemon"]   # its settings schemas: muffin reads them at start
+wm = "desktops/cinnamon/wm.sh"   # how wjtest's session starts it (sourced: start_wm)
+driver = "x11"                   # the checks' window-system driver
+env = { XDG_CURRENT_DESKTOP = "X-Cinnamon", XDG_SESSION_TYPE = "x11" }

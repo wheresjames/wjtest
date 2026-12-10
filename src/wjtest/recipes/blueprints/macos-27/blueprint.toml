@@ -1,0 +1,22 @@
+# macos-27: macOS 27 as a test machine, on a Mac with Apple silicon that runs macOS 27 or
+# newer (Virtualization.framework installs only what its host can run).
+#
+# Extends the macOS family (macos). Its own: Apple's restore image (IPSW), pinned to 27.2.1
+# (26B131). On a macOS 27 Mac, Virtualization.framework makes the tester user at first boot
+# (provision: logged in automatically, Remote Login on), and install/provisioned.toml only lets
+# wjtest in; elsewhere Setup Assistant is answered by typing over VNC (install/setup.toml): the
+# tester user, no Apple Account, no analytics or location. Apple's licence allows macOS VMs on
+# Apple hardware, two at a time per Mac.
+format = 1
+
+[blueprint]
+name = "macos-27"
+version = "1"
+description = "macOS 27"
+extends = "macos"
+
+[source]
+url = "https://updates.cdn-apple.com/2026FallFCS/c202a724-db7e-4d56-917b-110aa0226507/UniversalMac_27.2.1_26B131_Restore.ipsw"
+
+[settings]
+provision = "1"                 # a macOS 27 Mac makes the user itself (wjtest-vz --provision-user)

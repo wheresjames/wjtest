@@ -1,0 +1,4 @@
+# A test machine: Debian 13 with XFCE on X11.
+from = "debian-13"
+desktop = "xfce"
+disk = "24G"

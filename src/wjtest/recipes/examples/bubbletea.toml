@@ -1,0 +1,68 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:bubbletea` runs it from a terminal.
+description = "Bubble Tea: Go's framework for terminal apps; it builds all its examples and keeps eight"
+git = "https://github.com/charmbracelet/bubbletea"
+ref = "v2.2.0"
+on = ["docker:debian-13-xfce"]
+timeout = "20m"
+# Linux (Debian, Ubuntu): the distribution's Go, which fetches the newer Go the examples ask for
+# (GOTOOLCHAIN=auto; the examples' go.mod names it). Windows and macOS: wjtest's Go 1.27.
+packages = ["golang-go", "git", "ca-certificates"]
+
+# Its build, a step for each system: what it makes are the artifacts.
+
+[[steps]]
+name = "build"
+os = ["linux", "macos"]
+artifacts = ["bin/*"]
+run = '''
+set -e
+export GOTOOLCHAIN=auto
+cd examples
+go build ./...
+go build -o ../bin/ ./doom-fire ./spinners ./list-fancy ./package-manager ./progress-animated ./eyes ./splash ./textarea
+ls -la ../bin
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+artifacts = ["bin/*"]
+run = '''
+$env:GOTOOLCHAIN = 'auto'
+Set-Location examples
+go build ./...
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+go build -o ..\bin\ ./doom-fire ./spinners ./list-fancy ./package-manager ./progress-animated ./eyes ./splash ./textarea
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Get-ChildItem ..\bin
+'''
+
+[example]
+title = "Bubble Tea"
+summary = "Charm's Go framework for terminal apps, and its 70 examples: a Doom fire, spinners, lists, progress bars, a text editor (Go modules). Every example is built; eight are kept."
+home = "https://github.com/charmbracelet/bubbletea"
+license = "MIT"
+makes = ["bin/: doom-fire, spinners, list-fancy, package-manager, progress-animated, eyes, splash and textarea (Linux, macOS; .exe on Windows)"]
+try = "Start › Open in a terminal with this repository, then: cd examples && go run ./doom-fire (or any folder there: ./spinners, ./package-manager, ./eyes). Ctrl+C or q ends one."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "under 1 min"
+tried = "2026-12-08: built, all its examples; eight kept"
+
+[[example.targets]]
+label = "Windows 11 (VM)"
+os = "windows"
+on = "go@vm:windows-11"
+time = "about 5 min"
+tried = "2026-12-08: built, all its examples; eight kept (.exe)"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "go@vm:macos-26"
+time = "about 5 min the first time (its tools layer)"
+tried = "2026-12-08: built, all its examples; eight kept (on mac1)"

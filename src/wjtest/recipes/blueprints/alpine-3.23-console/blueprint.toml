@@ -1,0 +1,15 @@
+# alpine-3.23-console: Alpine 3.23 with no desktop: to run things in (wjtest run) and get a shell (wjtest term).
+format = 1
+
+[blueprint]
+version = "1"
+description = "Alpine 3.23, no desktop."
+author = "wjtest"
+
+[source]
+kind = "container"
+image = "alpine:3.23"
+
+[system]
+family = "apk"
+distro = "alpine-3.23"                # for a project's per-distribution package lists

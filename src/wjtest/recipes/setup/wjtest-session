@@ -1,0 +1,19 @@
+#!/bin/sh
+# wjtest's part of a machine's desktop session (started by /etc/xdg/autostart at login):
+# records the session environment for wjtest check, and runs the projects' session hooks
+# (/etc/wjtest/session.d/*.sh, from their layers), which start whatever their tests need.
+wjtest=$HOME/.cache/wjtest
+mkdir -p "$wjtest"
+
+# For `wjtest check`, which comes in over SSH and needs this session's display and bus.
+env | grep -E '^(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_SESSION_TYPE|XDG_CURRENT_DESKTOP|XDG_CONFIG_HOME|QT_QPA_PLATFORM)=' |
+  sed "s/'/'\\\\''/g; s/^\([A-Z_]*\)=\(.*\)$/export \1='\2'/" >"$wjtest/session.env"
+
+sleep 3  # let the desktop settle (panels, the AppIndicator host)
+
+# Projects add to the session with hooks in /etc/wjtest/session.d/*.sh (from their
+# [prepare]), e.g. to start the application once their deploy has installed it.
+for hook in /etc/wjtest/session.d/*.sh; do
+  [ -r "$hook" ] && sh "$hook" >>"$wjtest/session-hooks.log" 2>&1 &
+done
+wait

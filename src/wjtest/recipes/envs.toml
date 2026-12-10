@@ -1,0 +1,90 @@
+# Built-in environments: lists of toolsets (recipes/toolsets.toml) with a name, to put on a
+# Docker image or a VM (envs.builtin_envs). Each is one list for every system:
+# where one of its tools can't be had (a family, Windows, macOS), it can't be put there, and
+# says why. Tools a toolset requires come with it on each system (rust brings a C compiler
+# where it needs one).
+#
+# Where each is put is this computer's ([envs.<name>] on = [...] in config.toml); its tools
+# aren't edited there: Copy to my environments makes one of the user's own from it.
+#
+#   description = "..."   said beside it
+#   toolsets = [...]      as an environment's in config.toml
+#   packages = [...]      other packages (or a table per package family), as there
+
+# ---- general purpose: Linux, Windows and macOS -----------------------------------------------
+
+[git-python]
+description = "Git and Python, with uv for projects and their packages"
+toolsets = ["git", "python", "uv"]
+
+[node]
+description = "Git and Node.js with npm"
+toolsets = ["git", "node"]
+
+[go]
+description = "Git and Go"
+toolsets = ["git", "go"]
+
+[rust]
+description = "Git and Rust (cargo), with the C toolchain it links with"
+toolsets = ["git", "rust"]
+
+[java]
+description = "Git, a JDK and Maven"
+toolsets = ["git", "java"]
+
+# ---- C and C++ ---------------------------------------------------------------------------------
+
+[c-cmake]
+description = "C/C++ compiler, CMake and Ninja: the usual native build (Linux and macOS)"
+toolsets = ["c", "cmake", "ninja", "git"]
+
+[c-clang]
+description = "Clang and LLD with clang-format and clang-tidy, CMake and Ninja"
+toolsets = ["c", "clang", "clang-tools", "cmake", "ninja", "git"]
+
+[c-autotools]
+description = "C/C++ compiler and Autotools: ./configure && make"
+toolsets = ["c", "autotools", "pkg-config", "git"]
+
+[c-debug]
+description = "A C/C++ build with gdb, strace, Valgrind, coverage and cppcheck"
+toolsets = ["c", "cmake", "ninja", "git", "debug", "valgrind", "coverage", "cppcheck"]
+
+[msvc-cmake]
+description = "Microsoft's C++ Build Tools 2022 with CMake, Ninja and vcpkg"
+toolsets = ["msvc2022", "cmake", "ninja", "git", "vcpkg"]
+
+[msys2-cmake]
+description = "GCC for Windows (MSYS2, UCRT64) with CMake and Ninja"
+toolsets = ["msys2", "cmake", "ninja", "git"]
+
+[qt6]
+description = "Qt 6 development with a C++ compiler, CMake and Ninja"
+toolsets = ["c", "qt6", "cmake", "ninja", "git"]
+
+[qt6-msvc]
+description = "Qt 6 development on Windows, with Microsoft's C++ Build Tools 2022"
+toolsets = ["msvc2022", "qt6", "cmake", "ninja", "git"]
+
+[poco]
+description = "The POCO C++ Libraries with a C++ compiler, CMake and Ninja (Linux and macOS)"
+toolsets = ["c", "poco", "cmake", "ninja", "git"]
+
+[poco-msvc]
+description = "The POCO C++ Libraries on Windows, with Microsoft's C++ Build Tools 2022"
+toolsets = ["msvc2022", "poco", "cmake", "ninja", "git"]
+
+[gtk]
+description = "GTK 3 and 4 development with Meson and Ninja"
+toolsets = ["c", "gtk", "meson", "ninja", "pkg-config", "git"]
+
+# ---- packaging -----------------------------------------------------------------------------
+
+[packaging-linux]
+description = "Building .deb and .rpm packages from a CMake project"
+toolsets = ["c", "cmake", "deb", "rpm"]
+
+[installer-windows]
+description = "Windows installers: NSIS and Inno Setup, with PowerShell 7"
+toolsets = ["nsis", "inno", "powershell"]

@@ -1,0 +1,49 @@
+# An Electron app: node's steps, then electron-builder's package per system (unsigned).
+# params: build_script (the package.json script that runs electron-builder; "" runs it directly).
+schema = 2
+description = "An Electron app: install, build, package"
+toolsets = ["node", "git"]
+artifacts = ["dist/*.AppImage", "dist/*.deb", "dist/*.rpm", "dist/*.exe", "dist/*.msi", "dist/*.dmg", "dist/*.zip"]
+
+[params]
+build_script = ""
+
+[env]
+CSC_IDENTITY_AUTO_DISCOVERY = "false"     # no signing identity looked for on macOS
+
+[on_os.linux]
+packages = { apt = ["rpm", "libarchive-tools"], dnf = ["rpm-build"] }
+
+[[steps]]
+name = "install"
+run = '''
+corepack enable 2>/dev/null || true
+if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile
+elif [ -f yarn.lock ]; then yarn install --frozen-lockfile || yarn install --immutable
+else npm ci || npm install; fi
+'''
+os = ["linux", "macos"]
+
+[[steps]]
+name = "install"
+run = '''
+corepack enable
+if (Test-Path pnpm-lock.yaml) { pnpm install --frozen-lockfile }
+elseif (Test-Path yarn.lock) { yarn install --frozen-lockfile }
+else { npm ci }
+'''
+os = "windows"
+
+[[steps]]
+name = "package"
+run = '''
+if [ -n "{build_script}" ]; then npm run {build_script}; else npx --yes electron-builder --publish never; fi
+'''
+os = ["linux", "macos"]
+
+[[steps]]
+name = "package"
+run = '''
+if ("{build_script}") { npm run {build_script} } else { npx --yes electron-builder --publish never }
+'''
+os = "windows"

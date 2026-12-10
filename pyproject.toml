@@ -1,0 +1,82 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wjtest"
+dynamic = ["version"]      # from PROJECT.txt, the one place it's kept ([tool.hatch.version])
+description = "Run and check desktop applications on other desktops: containers, VMs and shared test machines"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Robert Umbehant" }]
+requires-python = ">=3.11"
+keywords = ["testing", "gui testing", "virtual machines", "qemu", "docker", "containers", "ci", "desktop"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
+    "Topic :: System :: Emulators",
+]
+dependencies = [
+    "aiohttp>=3.9",
+    "cryptography>=41",
+]
+
+[project.urls]
+Homepage = "https://github.com/wheresjames/wjtest"
+Documentation = "https://github.com/wheresjames/wjtest/blob/master/docs/README.md"
+Repository = "https://github.com/wheresjames/wjtest"
+Issues = "https://github.com/wheresjames/wjtest/issues"
+
+[project.scripts]
+wjtest = "wjtest.cli:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5"]
+tray = ["PySide6-Essentials>=6.5"]   # or the distribution's python3-pyqt6 / PySide6 (wjtest tray finds it)
+pdf = ["weasyprint>=60"]   # reports' PDFs (or the distribution's weasyprint, or a Chromium browser)
+
+[tool.hatch.version]
+path = "PROJECT.txt"
+pattern = "(?m)^version\\s+(?P<version>\\S+)"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wjtest"]
+# A node update leaves the package's own PROJECT.txt in a checkout's src/wjtest
+# (sharing/nodeupdate.py): the root's, forced in below, is the one that counts.
+exclude = ["src/wjtest/PROJECT.txt"]
+
+# wjtest.__version__ reads it at run time: an installed copy has it in the package.
+[tool.hatch.build.targets.wheel.force-include]
+"PROJECT.txt" = "wjtest/PROJECT.txt"
+
+# The source package (PyPI's .tar.gz): the package, its tests and what the build reads; never
+# a checkout's local folders (build/, .wjtest/, dist/, dev/), which hatch would otherwise pick up.
+[tool.hatch.build.targets.sdist]
+only-include = ["src/wjtest", "tests", "README.md", "LICENSE", "PROJECT.txt", "pyproject.toml"]
+exclude = ["__pycache__", "*.pyc"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+# Files that run inside guests and containers are kept byte-identical to their origin.
+extend-exclude = ["src/wjtest/recipes", "src/wjtest/agent"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP"]
+ignore = ["E501"]

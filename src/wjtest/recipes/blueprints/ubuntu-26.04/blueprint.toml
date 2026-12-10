@@ -1,0 +1,45 @@
+# ubuntu-26.04: Ubuntu 26.04 LTS (Resolute Raccoon), the current LTS: Ubuntu's own GNOME
+# (Wayland only: GNOME 50 has no X11 session), Kubuntu's Plasma and Xubuntu's Xfce.
+format = 1
+
+[blueprint]
+name = "ubuntu-26.04"
+version = "1"
+description = "Ubuntu 26.04 LTS"
+
+[source]
+kind = "cloud-image"
+url = "https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img"
+
+# The arm64 image: what an arm64 machine (arch = "aarch64") starts from.
+[source.aarch64]
+url = "https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-arm64.img"
+
+[access]
+kind = "cloud-init"
+
+[system]
+family = "apt"
+disk = "32G"
+
+[desktops.gnome]
+description = "Ubuntu 26.04 LTS, GNOME"
+packages = ["ubuntu-desktop-minimal", "gnome-shell-extension-appindicator"]
+dm = "gdm3"
+wayland = "ubuntu"
+default = "wayland"
+
+[desktops.kde]
+description = "Ubuntu 26.04 LTS, KDE Plasma 6"
+packages = ["kde-plasma-desktop", "plasma-session-x11"]
+dm = "sddm"
+x11 = "plasmax11"
+wayland = "plasma"
+default = "wayland"
+
+[desktops.xfce]
+description = "Ubuntu 26.04 LTS, XFCE"
+packages = ["xubuntu-core"]
+dm = "lightdm"
+x11 = "xfce"
+default = "x11"

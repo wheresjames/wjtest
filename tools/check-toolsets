@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Checks the toolset catalog (src/wjtest/recipes/toolsets.toml) against the real thing,
+in throwaway containers of each family's preset image (needs Docker and the
+network):
+
+  tools/check-toolsets                  every packaged toolset's names exist in each family's
+                                        repositories (a lookup per name, nothing installed)
+  tools/check-toolsets --build [ID...]  each toolset (all, or these) really installed: an image
+                                        built per family it claims, its check run, then removed
+  tools/check-toolsets --together       every toolset a family has, in one image per family (the
+                                        cheap way to run every check; slower to say which failed)
+  --family apt,dnf                      only these families
+
+Exit status 1 when anything is missing or fails."""
+
+import argparse
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from wjtest import toolsets  # noqa: E402
+from wjtest.catalog import blueprints  # noqa: E402
+from wjtest.containers import envs  # noqa: E402
+from wjtest.providers import container as cp  # noqa: E402
+
+# A lookup per name, after the family's index is fetched; "MISSING <name>" for each not there.
+LOOKUP = {
+    "apt": 'apt-get update -qq >/dev/null 2>&1; for p in $PK; do apt-cache show "$p" >/dev/null 2>&1 || echo "MISSING $p"; done',
+    "dnf": 'dnf -q makecache >/dev/null 2>&1; for p in $PK; do [ -n "$(dnf -q repoquery --whatprovides "$p" 2>/dev/null)" ] || echo "MISSING $p"; done',
+    "zypper": 'zypper -q --non-interactive --gpg-auto-import-keys refresh >/dev/null 2>&1; '
+              'for p in $PK; do zypper -q --non-interactive what-provides "$p" 2>/dev/null | grep -q "|" || echo "MISSING $p"; done',
+    "pacman": 'pacman -Sy >/dev/null 2>&1; for p in $PK; do pacman -Si "$p" >/dev/null 2>&1 || pacman -Sg "$p" >/dev/null 2>&1 || echo "MISSING $p"; done',
+    "apk": 'apk update -q >/dev/null 2>&1; for p in $PK; do [ -n "$(apk search -x -q "$p")" ] || echo "MISSING $p"; done',
+}
+
+
+def preset_images() -> dict[str, str]:
+    """{family: image}: the first built-in container blueprint of each family."""
+    out: dict[str, str] = {}
+    for t in cp.TARGETS:
+        bp = blueprints.load(t)
+        fam = bp.manifest.get("system", {}).get("family")
+        if bp.builtin and fam not in out:
+            out[fam] = bp.manifest["source"]["image"]
+    return out
+
+
+def lookup(fam: str, image: str) -> tuple[str, list[str], str]:
+    names = sorted({p for t in toolsets.catalog() for p in toolsets.packages(t, fam, packaged_only=True) or []})
+    r = subprocess.run(["docker", "run", "--rm", "-e", "PK=" + " ".join(names), image, "sh", "-c", LOOKUP[fam] + "; echo DONE"],
+                       capture_output=True, text=True)
+    missing = [ln.split(None, 1)[1] for ln in r.stdout.splitlines() if ln.startswith("MISSING ")]
+    return fam, missing, "" if "DONE" in r.stdout else (r.stderr.strip().splitlines() or ["no output"])[-1]
+
+
+def build(fam: str, image: str, tid: str | list[str]) -> tuple[str, str, str]:
+    """A tools layer of only this toolset (or these) on this family's preset image, as wjtest builds
+    one (envs.dockerfile): its check runs in the build."""
+    ids = tid if isinstance(tid, list) else [tid]
+    tid = tid if isinstance(tid, str) else "all"
+    own = {"blueprint": {"version": "1", "description": f"check {tid}"}, "source": {"kind": "container", "image": image},
+           "system": {"family": fam}}
+    try:
+        bp = blueprints.unsaved(f"check-{tid}", own)
+        arch = toolsets.build_arch()
+        tp = toolsets.plan(ids, fam, "", arch)
+        layer = envs.dockerfile("base", envs.spec({"toolsets": ids}, fam, "", arch), tp).split("FROM base\n", 1)[1]
+        df = cp.base_dockerfile(f"check-{tid}", bp) + "\n" + layer
+    except Exception as e:                         # not available there: nothing to build
+        return fam, tid, f"skipped: {e}"
+    tag = f"wjtest-check-toolset:{fam}-{tid}"
+    with tempfile.TemporaryDirectory() as d:
+        ctx = cp.copy_toolsets(Path(d), tp)
+        (ctx / "Dockerfile").write_text(df)
+        r = subprocess.run(["docker", "build", "-q", "-t", tag, str(ctx)], capture_output=True, text=True)
+    subprocess.run(["docker", "rmi", "-f", tag], capture_output=True)
+    return fam, tid, "ok" if r.returncode == 0 else "FAILED: " + "\n    ".join((r.stderr or r.stdout).strip().splitlines()[-25:])
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--build", nargs="*", metavar="ID", help="build each toolset (all, or these) and run its check")
+    ap.add_argument("--together", action="store_true", help="every toolset a family has, in one image per family")
+    ap.add_argument("--family", default="", help="only these families, comma separated")
+    a = ap.parse_args()
+    images = preset_images()
+    fams = [f for f in toolsets.FAMILIES if f in images and (not a.family or f in a.family.split(","))]
+    bad = False
+    if a.together:
+        arch = toolsets.build_arch()
+        every = {f: [t for t in toolsets.catalog() if not toolsets.why_not(t, f, "", arch)] for f in fams}
+        with ThreadPoolExecutor(len(fams) or 1) as pool:
+            for fam, _, res in pool.map(lambda f: build(f, images[f], every[f]), fams):
+                bad |= res != "ok"
+                print(f"{fam:7} {len(every[fam])} toolsets: {res}")
+        return 1 if bad else 0
+    if a.build is None:
+        with ThreadPoolExecutor(len(fams) or 1) as pool:
+            for fam, missing, err in pool.map(lambda f: lookup(f, images[f]), fams):
+                if err:
+                    bad = True
+                    print(f"{fam} ({images[fam]}): could not check: {err}")
+                    continue
+                print(f"{fam} ({images[fam]}): " + ("all there" if not missing else "MISSING " + " ".join(missing)))
+                for p in missing:
+                    bad = True
+                    print(f"  {p}: in " + ", ".join(t for t in toolsets.catalog() if p in (toolsets.packages(t, fam) or [])))
+        return 1 if bad else 0
+    ids = a.build or list(toolsets.catalog())
+    jobs = [(f, t) for f in fams for t in ids]
+    with ThreadPoolExecutor(4) as pool:
+        for fam, tid, res in pool.map(lambda j: build(j[0], images[j[0]], j[1]), jobs):
+            if res.startswith("skipped"):
+                continue
+            bad |= res != "ok"
+            print(f"{fam:7} {tid:14} {res}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

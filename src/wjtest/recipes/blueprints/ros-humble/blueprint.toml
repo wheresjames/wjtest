@@ -1,0 +1,21 @@
+# ros-humble: a container target with no desktop of its own: the official ros:humble image,
+# Ubuntu 22.04, as it is. ROS is an image, not a toolset: ROS's packages exist only for given
+# Ubuntu releases. A desktop goes on it from Add image like on any apt image.
+#
+# The image sources ROS's setup in its entrypoint, which wjtest's session replaces: [system]
+# profile does it for login shells instead (wjtest run and term, the desktop's terminals).
+format = 1
+
+[blueprint]
+version = "1"
+description = "ROS 2 Humble on Ubuntu 22.04 (ros-base), the official image."
+author = "wjtest"
+
+[source]
+kind = "container"
+image = "ros:humble"
+
+[system]
+family = "apt"
+distro = "ubuntu-22.04"            # for a project's per-distribution package lists
+profile = [". /opt/ros/humble/setup.sh"]

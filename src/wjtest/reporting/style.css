@@ -1,0 +1,118 @@
+/* wjtest's report (reporting/render.py): one page on screen, paged when printed (PDF). The
+   accent colour is the brand's (--accent). */
+:root {
+  --accent: #2f6fdb; --bg: #fff; --ink: #1d2330; --muted: #6a7282; --line: #dfe3ea; --soft: #f5f7fa;
+  --fail-card: #fffafa; --fail-card-line: #efc2bc; --ln: #a3aab6;
+  --pass: #1f8a4c; --pass-bg: #e6f4ec; --fail: #c0392b; --fail-bg: #fbe9e7; --warn: #b7791f; --warn-bg: #fdf3e1;
+  --skip: #6a7282; --skip-bg: #eef0f3;
+}
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; color: var(--ink); background: var(--bg); font: 13px/1.5 "Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 1060px; margin: 0 auto; padding: 28px 32px 48px; }
+h1, h2, h3, h4 { line-height: 1.25; margin: 0; }
+a { color: var(--accent); }
+code, pre, .mono { font-family: "JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace; font-size: 11.5px; }
+code { background: var(--soft); border-radius: 3px; padding: 0 3px; }
+pre { background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; overflow-x: auto;
+      white-space: pre-wrap; word-break: break-word; margin: 6px 0; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; margin: 6px 0 10px; }
+th, td { text-align: left; vertical-align: top; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+img { max-width: 100%; }
+.muted { color: var(--muted); }
+.small { font-size: 11.5px; }
+
+/* The masthead: brand, title, the run's facts, the verdict. */
+.mast { display: flex; align-items: center; gap: 14px; border-bottom: 3px solid var(--accent); padding-bottom: 14px; }
+.mast .logo { height: 42px; width: auto; max-width: 180px; }
+.mast .titles { flex: 1; }
+.mast h1 { font-size: 22px; }
+.mast .sub { color: var(--muted); margin-top: 2px; }
+.facts { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 12px 0 0; color: var(--muted); font-size: 12px; }
+.facts b { color: var(--ink); font-weight: 600; }
+.verdict { display: flex; align-items: center; gap: 12px; margin: 18px 0 8px; padding: 12px 16px; border-radius: 8px;
+           border-left: 6px solid; font-size: 15px; }
+.verdict strong { font-size: 18px; text-transform: capitalize; }
+.v-passed { background: var(--pass-bg); border-color: var(--pass); }
+.v-failed, .v-error { background: var(--fail-bg); border-color: var(--fail); }
+.v-partial, .v-cancelled, .v-unknown { background: var(--warn-bg); border-color: var(--warn); }
+
+/* Badges: a result, a state. */
+.b { display: inline-block; padding: 0 7px; border-radius: 9px; font-size: 11px; font-weight: 600; line-height: 18px;
+     white-space: nowrap; background: var(--skip-bg); color: var(--skip); }
+.b.pass, .b.passed, .b.ok, .b.answered { background: var(--pass-bg); color: var(--pass); }
+.b.fail, .b.failed, .b.error, .b.bad { background: var(--fail-bg); color: var(--fail); }
+.b.warn, .b.partial, .b.cancelled, .b.new { background: var(--warn-bg); color: var(--warn); }
+.b.fixed { background: var(--pass-bg); color: var(--pass); }
+
+/* A target and its sections. */
+.target { margin-top: 30px; }
+.target > h2 { display: flex; align-items: baseline; gap: 10px; font-size: 18px; padding-bottom: 6px;
+               border-bottom: 1px solid var(--line); }
+.target > .vline { margin: 6px 0 2px; }
+.phases { color: var(--muted); font-size: 12px; margin: 2px 0 8px; }
+section { margin-top: 18px; }
+section > h3 { font-size: 14.5px; margin-bottom: 6px; display: flex; gap: 8px; align-items: baseline; }
+section > h3 .count { color: var(--muted); font-weight: 400; font-size: 12px; }
+.kv { width: auto; } .kv th { width: 130px; text-transform: none; letter-spacing: 0; font-size: 12px; }
+.check { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; break-inside: avoid; }
+.check.failed { border-color: var(--fail-card-line); background: var(--fail-card); }
+.check h4 { font-size: 13px; display: flex; gap: 8px; align-items: baseline; }
+.check ul { margin: 4px 0; padding-left: 18px; }
+.check li.ok::marker { content: "✓  "; color: var(--pass); }
+.check li.no::marker { content: "✗  "; color: var(--fail); }
+.evidence { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+figure { margin: 0; break-inside: avoid; }
+figure img { border: 1px solid var(--line); border-radius: 4px; display: block; }
+figcaption { color: var(--muted); font-size: 11px; margin-top: 2px; }
+.evidence figure img { max-height: 260px; }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.out { max-height: 520px; overflow: auto; font-size: 10.5px; line-height: 1.4; }
+.out .ln { color: var(--ln); user-select: none; display: inline-block; min-width: 38px; }
+.out .hit { background: var(--fail-bg); display: block; }
+.notes { border-left: 3px solid var(--line); padding-left: 12px; }
+.notes h1, .notes h2, .notes h3, .notes h4 { margin: 10px 0 4px; font-size: 13.5px; }
+.callout { padding: 8px 12px; border-radius: 6px; margin: 6px 0; }
+.callout.bad { background: var(--fail-bg); } .callout.ok { background: var(--pass-bg); } .callout.info { background: var(--soft); }
+footer.foot { margin-top: 40px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px;
+              display: flex; justify-content: space-between; }
+
+/* Dark: the theme's own (theme-dark), or the viewer's choice on screen (theme-auto; printed,
+   it stays light). */
+html.theme-dark {
+  --bg: #14171f; --ink: #e4e7ee; --muted: #9aa3b2; --line: #2c3240; --soft: #1c2130;
+  --pass: #5fd08f; --pass-bg: #163423; --fail: #ff8a7a; --fail-bg: #3a1d1b; --warn: #f0c060; --warn-bg: #3a2e14;
+  --skip: #9aa3b2; --skip-bg: #232937; --fail-card: #22181b; --fail-card-line: #5a2c2c; --ln: #5c6577;
+  color-scheme: dark;
+}
+@media screen and (prefers-color-scheme: dark) {
+  html.theme-auto {
+    --bg: #14171f; --ink: #e4e7ee; --muted: #9aa3b2; --line: #2c3240; --soft: #1c2130;
+    --pass: #5fd08f; --pass-bg: #163423; --fail: #ff8a7a; --fail-bg: #3a1d1b; --warn: #f0c060; --warn-bg: #3a2e14;
+    --skip: #9aa3b2; --skip-bg: #232937; --fail-card: #22181b; --fail-card-line: #5a2c2c; --ln: #5c6577;
+    color-scheme: dark;
+  }
+}
+html.theme-dark body, html.theme-auto body { background: var(--bg); }
+html.theme-dark figure img { border-color: #3a4152; }
+
+/* Paged: A4, the title and page numbers in the margins, a target per page. */
+@page {
+  size: A4; margin: 16mm 13mm 16mm 13mm;
+  /* @top-left, @top-right, @bottom-left: the report's own words, added by render.py */
+  @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 9px sans-serif; color: #6a7282; }
+}
+@page :first { @top-left { content: none; } @top-right { content: none; } }
+@media print {
+  main { max-width: none; padding: 0; }
+  .target { break-before: page; }
+  .target.alone { break-before: auto; }
+  .out { max-height: none; overflow: visible; }
+  a { color: inherit; text-decoration: none; }
+  footer.foot { display: none; }
+  section > h3, .target > h2 { break-after: avoid; }
+  tr, figure, .check { break-inside: avoid; }
+}

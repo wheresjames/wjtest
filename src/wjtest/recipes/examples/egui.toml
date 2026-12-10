@@ -1,0 +1,89 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:egui` runs it from a terminal.
+description = "egui: an immediate-mode GUI for Rust; it builds its demo app, a gallery of everything it draws"
+git = "https://github.com/emilk/egui"
+ref = "0.38.0"
+on = ["docker:debian-13-xfce"]
+timeout = "40m"
+# Linux (Debian, Ubuntu): rustup's Rust, put in the run's home (the distribution's is older than
+# egui asks for), and the headers its windowing needs (X11, Wayland, xkbcommon). It opens GL or
+# Vulkan where it runs, from the machine's own drivers. Windows and macOS: wjtest's Rust.
+packages = ["gcc", "libc6-dev", "pkg-config", "curl", "ca-certificates", "git", "libxkbcommon-dev", "libwayland-dev",
+            "libx11-dev", "libxcursor-dev", "libxrandr-dev", "libxi-dev", "libgl-dev"]
+
+# Its build, a step for each system: what it makes are the artifacts.
+
+[[steps]]
+name = "build"
+os = ["linux", "macos"]
+artifacts = ["bin/*"]
+run = '''
+set -e
+if [ "$(uname)" = Linux ]; then
+  export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup" PATH="$HOME/.cargo/bin:$PATH"
+  command -v rustup >/dev/null || curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+fi
+cargo build --release -p egui_demo_app
+mkdir -p bin
+cp target/release/egui_demo_app bin/
+ls -la bin
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+artifacts = ["bin/*"]
+run = '''
+$env:RUSTFLAGS = '-C target-feature=+crt-static'   # Microsoft's C runtime linked in: a fresh Windows hasn't its DLL
+cargo build --release -p egui_demo_app
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+New-Item -ItemType Directory -Force bin | Out-Null
+Copy-Item target\release\egui_demo_app.exe bin\
+Get-ChildItem bin
+'''
+
+# Tried on a fresh machine of each system after the build (wjtest's try stage): what it made,
+# unpacked or copied in, started in its own folder, and still running after the wait; a screenshot.
+[install]
+linux = "bin/egui_demo_app"
+macos = "bin/egui_demo_app"
+windows = "bin/egui_demo_app.exe"
+
+[try]
+wait = "20s"
+
+[stages]
+try = ["vm:debian-13-xfce", "vm:windows-11", "vm:macos-26"]
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "egui"
+summary = "An easy immediate-mode GUI in pure Rust, and its demo app: every widget, windows to drag about, a fractal clock, plots, a font book, a colour picker (Cargo, wgpu)."
+home = "https://www.egui.rs"
+license = "MIT OR Apache-2.0"
+makes = ["bin/egui_demo_app, one program with no files beside it (Linux, macOS; .exe on Windows)"]
+try = "Open bin/egui_demo_app from the run's artifacts on a machine with a desktop (Start › File); egui_demo_app.exe on Windows. Its menu on the left opens each demo. The same app runs in a browser at https://www.egui.rs"
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 4 min"
+tried = "2026-12-09: built; in a plain Debian 13 XFCE desktop every library it links is found; started from it on a fresh Debian 13 XFCE VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "Windows 11 (VM): Rust with Microsoft's C++ Build Tools"
+os = "windows"
+on = "rust+msvc-cmake@vm:windows-11"
+time = "about 5 min"
+tried = "2026-12-09: built; it imports only Windows' own DLLs; started from it on a fresh Windows 11 VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "rust@vm:macos-26"
+time = "about 2 min"
+tried = "2026-12-09: built; it links only macOS's own libraries; started from it on a fresh macOS 26 VM, still running after 20 s (try stage) (on mac1)"

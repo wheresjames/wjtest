@@ -1,0 +1,110 @@
+// Which process makes each connection in a Linux guest (wjtest's netwatch.py, the VM page's
+// Network tab). Run as root by wjtest over SSH; one tab-separated line per event:
+//
+//   N <tcp|udp> <pid> <comm> <4|6> <address> <port> <parent pid> <parent comm> <ancestors…>
+//   D <function> <pid> <comm> <name> <parent pid> <parent comm> <ancestors…>
+//
+// ancestors: the comms above the parent (grandparent first, five of them; past init they're
+// the kernel's swapper, which wjtest drops). N: a TCP connect (at the call, before routing:
+// one that fails inside the guest, as with no route, is seen too), or a UDP send (once per
+// process, address and port every ten seconds). D: a name looked up through the C library, by
+// the program that asked (the DNS query itself is the resolver's).
+
+kprobe:inet_stream_connect
+{
+  $sa = (struct sockaddr *)arg1;
+  $t = curtask->real_parent;
+  $a1 = $t->real_parent; $a2 = $a1->real_parent; $a3 = $a2->real_parent; $a4 = $a3->real_parent; $a5 = $a4->real_parent;
+  if ($sa->sa_family == 2) {
+    $s4 = (struct sockaddr_in *)arg1;
+    $p = $s4->sin_port;
+    printf("N\ttcp\t%d\t%s\t4\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", pid, comm, ntop(2, $s4->sin_addr.s_addr),
+           ($p >> 8) | (($p & 0xff) << 8), $t->tgid, $t->comm, $a1->comm, $a2->comm, $a3->comm, $a4->comm, $a5->comm);
+  } else if ($sa->sa_family == 10) {
+    $s6 = (struct sockaddr_in6 *)arg1;
+    $p = $s6->sin6_port;
+    printf("N\ttcp\t%d\t%s\t6\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", pid, comm, ntop(10, $s6->sin6_addr.in6_u.u6_addr8),
+           ($p >> 8) | (($p & 0xff) << 8), $t->tgid, $t->comm, $a1->comm, $a2->comm, $a3->comm, $a4->comm, $a5->comm);
+  }
+}
+
+// UDP: the address given with the send (sendto, sendmsg), else the connected socket's.
+kprobe:udp_sendmsg
+{
+  $sk = (struct sock *)arg0;
+  $m = (struct msghdr *)arg1;
+  $a = $sk->__sk_common.skc_daddr;
+  $p = $sk->__sk_common.skc_dport;
+  if ($m->msg_name != 0) {
+    $s4 = (struct sockaddr_in *)$m->msg_name;
+    if ($s4->sin_family == 2) {
+      $a = $s4->sin_addr.s_addr;
+      $p = $s4->sin_port;
+    }
+  }
+  if ($a != 0 && @u4[pid, $a, $p] == 0) {
+    @u4[pid, $a, $p] = 1;
+    $t = curtask->real_parent;
+    $a1 = $t->real_parent; $a2 = $a1->real_parent; $a3 = $a2->real_parent; $a4 = $a3->real_parent; $a5 = $a4->real_parent;
+    printf("N\tudp\t%d\t%s\t4\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", pid, comm, ntop(2, $a), ($p >> 8) | (($p & 0xff) << 8),
+           $t->tgid, $t->comm, $a1->comm, $a2->comm, $a3->comm, $a4->comm, $a5->comm);
+  }
+}
+
+kprobe:udpv6_sendmsg
+{
+  $sk = (struct sock *)arg0;
+  $m = (struct msghdr *)arg1;
+  $t = curtask->real_parent;
+  $a1 = $t->real_parent; $a2 = $a1->real_parent; $a3 = $a2->real_parent; $a4 = $a3->real_parent; $a5 = $a4->real_parent;
+  if ($m->msg_name != 0) {
+    $s6 = (struct sockaddr_in6 *)$m->msg_name;
+    $k = $s6->sin6_addr.in6_u.u6_addr32[0] ^ $s6->sin6_addr.in6_u.u6_addr32[3];
+    $p = $s6->sin6_port;
+    if ($s6->sin6_family == 10 && @u6[pid, $k, $p] == 0) {
+      @u6[pid, $k, $p] = 1;
+      printf("N\tudp\t%d\t%s\t6\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", pid, comm, ntop(10, $s6->sin6_addr.in6_u.u6_addr8),
+             ($p >> 8) | (($p & 0xff) << 8), $t->tgid, $t->comm, $a1->comm, $a2->comm, $a3->comm, $a4->comm, $a5->comm);
+    }
+  } else {
+    $d = $sk->__sk_common.skc_v6_daddr.in6_u.u6_addr8;
+    $k = $sk->__sk_common.skc_v6_daddr.in6_u.u6_addr32[0] ^ $sk->__sk_common.skc_v6_daddr.in6_u.u6_addr32[3];
+    $p = $sk->__sk_common.skc_dport;
+    if ($k != 0 && @u6[pid, $k, $p] == 0) {
+      @u6[pid, $k, $p] = 1;
+      printf("N\tudp\t%d\t%s\t6\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", pid, comm, ntop(10, $d), ($p >> 8) | (($p & 0xff) << 8),
+             $t->tgid, $t->comm, $a1->comm, $a2->comm, $a3->comm, $a4->comm, $a5->comm);
+    }
+  }
+}
+
+// The UDP sends' de-duplication starts again every ten seconds: the maps stay small (were one
+// to fill, every send would print), and a process still sending is seen again (which check).
+interval:s:10
+{
+  clear(@u4);
+  clear(@u6);
+}
+
+uprobe:libc:getaddrinfo
+{
+  $t = curtask->real_parent;
+  $a1 = $t->real_parent; $a2 = $a1->real_parent; $a3 = $a2->real_parent; $a4 = $a3->real_parent; $a5 = $a4->real_parent;
+  printf("D\tgetaddrinfo\t%d\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", pid, comm, str(arg0), $t->tgid, $t->comm,
+         $a1->comm, $a2->comm, $a3->comm, $a4->comm, $a5->comm);
+}
+
+uprobe:libc:gethostbyname,
+uprobe:libc:gethostbyname2
+{
+  $t = curtask->real_parent;
+  $a1 = $t->real_parent; $a2 = $a1->real_parent; $a3 = $a2->real_parent; $a4 = $a3->real_parent; $a5 = $a4->real_parent;
+  printf("D\tgethostbyname\t%d\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", pid, comm, str(arg0), $t->tgid, $t->comm,
+         $a1->comm, $a2->comm, $a3->comm, $a4->comm, $a5->comm);
+}
+
+END
+{
+  clear(@u4);
+  clear(@u6);
+}

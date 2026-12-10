@@ -1,0 +1,148 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:glslviewer` runs it from a terminal.
+description = "glslViewer: live GLSL shaders from the command line; it builds the viewer and packs it with a shader to edit"
+git = "https://github.com/patriciogonzalezvivo/glslViewer"
+ref = "ccd614081dee10a3a75fb447d8e52e0eb62482f0"     # its latest commit (2026-12-08): its last release is from 2022
+on = ["docker:debian-13-xfce"]
+timeout = "30m"
+# Linux (Debian, Ubuntu): CMake and X11's and GL's headers; GLFW comes in its vera submodule and
+# is linked in (its submodules are all there: no git for vera to fetch them with, which a run's
+# copy of the source couldn't do). Built without FFmpeg (optional: video in and out), so it needs
+# no libraries beyond the desktop's: it links libGL, which every desktop has, rather than GLVND's
+# libOpenGL, which not every one does. macOS: Apple's compiler and CMake from the environment.
+packages = ["g++", "make", "cmake", "pkg-config", "xorg-dev", "libglu1-mesa-dev", "libgl-dev"]
+
+# Its parts, a tick each in Start's Plan: build, then package
+# (what a machine without the build's tools runs: the artifacts).
+
+[[steps]]
+name = "build"
+os = ["linux", "macos"]
+run = '''
+set -e
+# vera asks for GLVND's GL on Linux; libGL (LEGACY) is what every desktop has.
+perl -pi -e 's/set\(OpenGL_GL_PREFERENCE GLVND\)/set(OpenGL_GL_PREFERENCE LEGACY)/' deps/vera/src/CMakeLists.txt
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_Git=TRUE
+cmake --build build
+'''
+
+[[steps]]
+name = "package"
+os = ["linux", "macos"]
+artifacts = ["glslviewer-linux.tar.gz", "glslviewer-macos.tar.gz"]
+run = '''
+set -e
+os=$(uname | tr A-Z a-z); [ "$os" = darwin ] && os=macos
+rm -rf glslviewer && mkdir glslviewer
+cp build/glslViewer glslviewer/
+cat > glslviewer/plasma.frag <<'FRAG'
+// A plasma: rings of colour drifting over time. Change a number and save; it redraws.
+#ifdef GL_ES
+precision mediump float;
+#endif
+uniform vec2 u_resolution;
+uniform float u_time;
+void main() {
+    vec2 p = (gl_FragCoord.xy * 2.0 - u_resolution) / min(u_resolution.x, u_resolution.y);
+    float v = sin(p.x * 3.0 + u_time) + sin(p.y * 4.0 - u_time * 1.3)
+            + sin(length(p) * 6.0 - u_time * 2.0);
+    vec3 col = 0.5 + 0.5 * cos(v + vec3(0.0, 2.1, 4.2));
+    gl_FragColor = vec4(col, 1.0);
+}
+FRAG
+tar czf glslviewer-$os.tar.gz glslviewer
+ls -la glslviewer-$os.tar.gz
+'''
+
+# Windows (PowerShell): NMake Makefiles with Microsoft's compiler through vsdev, as its own CI,
+# and Python, which its build runs.
+[[steps]]
+name = "build"
+os = "windows"
+run = '''
+# Quoted: PowerShell splits an argument that starts with - at a dot in it. /MT: Microsoft's C
+# runtime linked in, as a fresh Windows hasn't its DLL.
+vsdev cmake -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_Git=TRUE "-DCMAKE_C_FLAGS_RELEASE=/MT /O2 /DNDEBUG" "-DCMAKE_CXX_FLAGS_RELEASE=/MT /O2 /DNDEBUG"
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+vsdev cmake --build build
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "package"
+os = "windows"
+artifacts = ["glslviewer-windows.zip"]
+run = '''
+New-Item -ItemType Directory -Force glslviewer | Out-Null
+Copy-Item build\glslViewer.exe glslviewer\
+Set-Content -Encoding ascii glslviewer\plasma.frag @'
+// A plasma: rings of colour drifting over time. Change a number and save; it redraws.
+#ifdef GL_ES
+precision mediump float;
+#endif
+uniform vec2 u_resolution;
+uniform float u_time;
+void main() {
+    vec2 p = (gl_FragCoord.xy * 2.0 - u_resolution) / min(u_resolution.x, u_resolution.y);
+    float v = sin(p.x * 3.0 + u_time) + sin(p.y * 4.0 - u_time * 1.3)
+            + sin(length(p) * 6.0 - u_time * 2.0);
+    vec3 col = 0.5 + 0.5 * cos(v + vec3(0.0, 2.1, 4.2));
+    gl_FragColor = vec4(col, 1.0);
+}
+'@
+Compress-Archive -Path glslviewer -DestinationPath glslviewer-windows.zip -Force
+Get-ChildItem glslviewer-windows.zip
+'''
+
+# Tried on a fresh machine of each system after the build (wjtest's try stage): what it made,
+# unpacked or copied in, started in its own folder, and still running after the wait; a screenshot.
+[install]
+linux = "glslviewer-linux.tar.gz"
+macos = "glslviewer-macos.tar.gz"
+windows = "glslviewer-windows.zip"
+
+[try]
+app = { linux = "~/Applications/glslviewer-linux/glslviewer/glslViewer", macos = "~/Applications/glslviewer-macos/glslviewer/glslViewer", windows = "~/AppData/Local/Programs/glslviewer-windows/glslviewer/glslViewer.exe" }
+args = ["plasma.frag"]
+wait = "20s"
+
+# On Linux only: it draws with OpenGL 3, which a VM of the others can't give it (Windows with no
+# GPU driver has OpenGL 1.1, a Mac VM none), and it crashes without; on a real machine it runs.
+[stages]
+try = ["vm:debian-13-xfce"]
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "glslViewer"
+summary = "A console-based OpenGL sandbox for GLSL shaders: give it a .frag and it draws it, again each time the file is saved (C++, CMake, GLFW). Packed with plasma.frag, a shader to change while it runs."
+home = "https://github.com/patriciogonzalezvivo/glslViewer"
+license = "BSD-3-Clause"
+makes = [
+  "Linux: glslviewer-linux.tar.gz; macOS: glslviewer-macos.tar.gz: glslViewer and plasma.frag",
+  "Windows: glslviewer-windows.zip (glslViewer.exe and plasma.frag)",
+]
+try = "Unpack it on a machine with a desktop (Start › File, from the run's artifacts), then in its folder: ./glslViewer plasma.frag (glslViewer.exe plasma.frag on Windows). Edit plasma.frag and save: it redraws. Its console takes commands (help lists them)."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "under 1 min"
+tried = "2026-12-09: built; in a plain Debian 13 XFCE desktop every library it links is found; started from it on a fresh Debian 13 XFCE VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "Windows 11 (VM): Microsoft's C++ Build Tools"
+os = "windows"
+on = "git-python+msvc-cmake@vm:windows-11"
+time = "about 12 min"
+tried = "2026-12-08: built; it imports only Windows' own DLLs (not started: it needs OpenGL 3, and a Windows VM has 1.1)"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = "about 1 min"
+tried = "2026-12-08: built; it links only macOS's own libraries (not started: it needs OpenGL, which a Mac VM hasn't) (on mac1)"

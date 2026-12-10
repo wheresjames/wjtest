@@ -1,0 +1,8 @@
+name            wjtest
+version         1.0.0
+description     
+company         wheresjames
+author          Robert Umbehant
+email           wjtest@wheresjames.com
+url             https://github.com/wheresjames/wjtest
+license         MIT

@@ -1,0 +1,24 @@
+# macos-15: macOS 15 Sequoia as a test machine, on a Mac with Apple silicon.
+#
+# Extends the macOS family (macos: how a macOS machine is made, recoveryOS's steps). Its own:
+# Apple's restore image (IPSW), and Setup Assistant's typed answers (install/setup.toml): the
+# tester user, no Apple Account, no analytics or location. wjtest's bootstrap.sh lets wjtest in
+# (SSH over the VM's virtio socket); its setup/macos.sh does the rest (automatic login, no
+# sleep, screen lock or updates, uv's Python). The image is flat, like Windows': no setup layer.
+# Pinned to 15.6.1, the restore image its Setup Assistant steps were recorded on ("latest", the
+# newest this Mac runs, would be 26 or 27 on a newer Mac). Apple's licence allows macOS VMs on
+# Apple hardware, two at a time per Mac.
+format = 1
+
+[blueprint]
+name = "macos-15"
+version = "2"
+description = "macOS 15 Sequoia"
+extends = "macos"
+
+[source]
+url = "https://updates.cdn-apple.com/2025SummerFCS/fullrestores/093-10809/CFD6DD38-DAF0-40DA-854F-31AAD1294C6F/UniversalMac_15.6.1_24G90_Restore.ipsw"
+
+[verified]
+date = "2026-11-25"
+notes = "macOS 15.6.1 (24G90) on an M1 Max host on 15.8.3"

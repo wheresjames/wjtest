@@ -1,0 +1,136 @@
+#!/bin/sh
+# Upload a release's source package and wheel to PyPI: the files of its GitHub Release, the ones
+# CI built and attested from the tag (the same the Homebrew formula points at), never rebuilt here.
+#
+#   tools/pypi-upload                    PROJECT.txt's version: its Release's files to PyPI
+#   tools/pypi-upload 1.0.1              another version
+#   tools/pypi-upload --testpypi         to TestPyPI instead (a rehearsal)
+#   tools/pypi-upload --dry-run          everything but the upload
+#   tools/pypi-upload --files DIR        files from DIR instead of the Release (e.g. a
+#                                        tools/release-check build), with --dry-run or --testpypi
+#                                        only: PyPI gets the Release's files
+#   tools/pypi-upload --yes              no question before uploading
+#
+# What it does:
+#   1. the Release v<version> (gh release view): published, not a draft;
+#   2. downloads wjtest-<version>.tar.gz, wjtest-<version>-py3-none-any.whl and SHA256SUMS
+#      into dist/pypi-<version>/ (gh release download);
+#   3. checks them against SHA256SUMS, and their build provenance (gh attestation verify: made by
+#      this repository's workflow);
+#   4. twine check --strict; and that PyPI hasn't got this version already (it never takes a
+#      second, different file under a name it has);
+#   5. asks, then twine upload (your ~/.pypirc, or TWINE_USERNAME=__token__ and TWINE_PASSWORD);
+#   6. waits for PyPI to list the version.
+# Needs gh (signed in), uv, curl.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+version=""
+testpypi=0
+dry=0
+yes=0
+files=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --testpypi) testpypi=1; shift ;;
+    --dry-run) dry=1; shift ;;
+    --yes|-y) yes=1; shift ;;
+    --files) files=$2; shift 2 ;;
+    --files=*) files=${1#--files=}; shift ;;
+    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "pypi-upload: unknown option $1 (--help)" >&2; exit 2 ;;
+    *) version=$1; shift ;;
+  esac
+done
+die() { echo "pypi-upload: $*" >&2; exit 1; }
+ok() { echo "  ✓ $*"; }
+
+[ -n "$version" ] || version=$(sed -n 's/^version[[:space:]]\{1,\}\([^[:space:]]*\).*/\1/p' "$root/PROJECT.txt" | head -n 1)
+[ -n "$version" ] || die "no version (PROJECT.txt has none; give one)"
+# The repository from PROJECT.txt's url (https://github.com/<owner>/<name>).
+repo=$(sed -n 's|^url[[:space:]]\{1,\}https://github.com/\([^/[:space:]]*/[^/[:space:]]*\).*|\1|p' "$root/PROJECT.txt" | head -n 1)
+[ -n "$repo" ] || die "no GitHub url in PROJECT.txt"
+tag="v$version"
+sdist="wjtest-$version.tar.gz"
+whl="wjtest-$version-py3-none-any.whl"
+if [ "$testpypi" = 1 ]; then index=testpypi; host=test.pypi.org; else index=pypi; host=pypi.org; fi
+[ -z "$files" ] || [ "$dry" = 1 ] || [ "$testpypi" = 1 ] || die "--files is for --dry-run or --testpypi: PyPI gets the Release's files"
+command -v uv >/dev/null 2>&1 || die "needs uv (https://docs.astral.sh/uv)"
+command -v curl >/dev/null 2>&1 || die "needs curl"
+if command -v sha256sum >/dev/null 2>&1; then sha() { sha256sum "$1" | cut -d' ' -f1; }
+else sha() { shasum -a 256 "$1" | cut -d' ' -f1; }; fi
+
+echo "wjtest $version → $host$([ "$dry" = 1 ] && echo ' (dry run)')"
+
+# 1-2. The Release's files
+dir="$root/dist/pypi-$version"
+if [ -n "$files" ]; then
+  dir=$(cd "$files" && pwd)
+  echo "  ! files from $dir, not the Release (no provenance to check)"
+else
+  command -v gh >/dev/null 2>&1 || die "needs gh (https://cli.github.com), signed in"
+  draft=$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null) \
+    || die "no Release $tag in $repo (or gh isn't signed in): the release workflow makes it from the tag"
+  [ "$draft" = false ] || die "the Release $tag is still a draft: publish it first (its files are final then)"
+  ok "Release $tag (published)"
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  gh release download "$tag" --repo "$repo" --dir "$dir" -p "$sdist" -p "$whl" -p SHA256SUMS
+  ok "downloaded into $dir"
+fi
+for f in "$sdist" "$whl" SHA256SUMS; do [ -f "$dir/$f" ] || die "no $f in $dir"; done
+
+# 3. The checksums and the provenance
+for f in "$sdist" "$whl"; do
+  want=$(awk -v n="$f" '$2 == n { print $1 }' "$dir/SHA256SUMS")
+  [ -n "$want" ] || die "SHA256SUMS doesn't list $f"
+  [ "$(sha "$dir/$f")" = "$want" ] || die "$f isn't the file SHA256SUMS names"
+done
+ok "SHA256SUMS: both files match"
+if [ -z "$files" ]; then
+  for f in "$sdist" "$whl"; do
+    gh attestation verify "$dir/$f" --repo "$repo" >/dev/null 2>&1 \
+      || die "$f: no build provenance from $repo's workflow (gh attestation verify $dir/$f --repo $repo)"
+  done
+  ok "build provenance: both made by $repo's release workflow"
+fi
+
+# 4. What PyPI checks, and what it has
+uvx --quiet twine check --strict "$dir/$sdist" "$dir/$whl" >/dev/null 2>&1 \
+  || { uvx --quiet twine check --strict "$dir/$sdist" "$dir/$whl"; die "twine check failed"; }
+ok "twine check --strict"
+code=$(curl -s -o /dev/null -w '%{http_code}' "https://$host/pypi/wjtest/$version/json")
+case "$code" in
+  404) ok "$host hasn't got wjtest $version yet" ;;
+  200) die "$host has wjtest $version already: a change needs a new version" ;;
+  *) die "couldn't ask $host about wjtest $version (HTTP $code)" ;;
+esac
+
+if [ "$dry" = 1 ]; then
+  echo "dry run: would upload $sdist and $whl to $host (uvx twine upload --repository $index ...)"
+  exit 0
+fi
+
+# 5. Upload
+if [ "$yes" != 1 ]; then
+  printf "Upload %s and %s to %s? [y/N] " "$sdist" "$whl" "$host"
+  read -r answer </dev/tty || answer=""
+  case "$answer" in y|Y|yes|YES) ;; *) echo "not uploaded"; exit 1 ;; esac
+fi
+uvx twine upload --repository "$index" "$dir/$sdist" "$dir/$whl"
+
+# 6. Listed
+for _ in $(seq 1 24); do
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "https://$host/pypi/wjtest/$version/json")" = 200 ] && break
+  sleep 5
+done
+if [ "$(curl -s -o /dev/null -w '%{http_code}' "https://$host/pypi/wjtest/$version/json")" = 200 ]; then
+  ok "https://$host/project/wjtest/$version/"
+else
+  echo "  ! uploaded; $host doesn't list it yet (it can take a few minutes)"
+fi
+if [ "$testpypi" = 1 ]; then
+  echo "try it: uvx --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ --from 'wjtest==$version' wjtest --version"
+else
+  echo "try it: uvx --from 'wjtest==$version' wjtest --version"
+fi

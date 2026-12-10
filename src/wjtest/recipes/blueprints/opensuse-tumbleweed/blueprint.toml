@@ -1,0 +1,37 @@
+# opensuse-tumbleweed: openSUSE Tumbleweed (rolling): the newest Plasma and GNOME as
+# openSUSE ships them, a release ahead of Leap.
+format = 1
+
+[blueprint]
+name = "opensuse-tumbleweed"
+version = "1"
+extra = true                     # listed under "More": a less common need
+description = "openSUSE Tumbleweed (rolling)"
+
+[source]
+kind = "cloud-image"
+url = "https://download.opensuse.org/tumbleweed/appliances/openSUSE-Tumbleweed-Minimal-VM.x86_64-Cloud.qcow2"
+
+[source.aarch64]
+url = "https://download.opensuse.org/ports/aarch64/tumbleweed/appliances/openSUSE-Tumbleweed-Minimal-VM.aarch64-Cloud.qcow2"
+
+[access]
+kind = "cloud-init"
+
+[system]
+family = "zypper"
+disk = "32G"
+
+[desktops.kde]
+description = "openSUSE Tumbleweed, KDE Plasma 6"
+packages = ["patterns-kde-kde_plasma", "sddm"]
+dm = "sddm"
+wayland = "plasma"
+default = "wayland"
+
+[desktops.gnome]
+description = "openSUSE Tumbleweed, GNOME"
+packages = ["patterns-gnome-gnome_basic", "gdm"]
+dm = "gdm"
+wayland = "gnome"
+default = "wayland"

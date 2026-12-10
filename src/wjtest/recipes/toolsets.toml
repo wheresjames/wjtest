@@ -1,0 +1,852 @@
+# Toolsets: common build tools, languages, packaging and environments a container image can
+# have in a tools layer (an environment's toolsets = ["c", "cmake", ...]; docs/containers.md).
+# Each is a group of packages under each package family's own names, or
+# wjtest's installer where a family doesn't package it:
+#
+#   packages = [...]     the same names on every family
+#   apt = [...]          this family's names (instead of packages); [] or left out when
+#                        neither `packages` nor `script` is there: not available on that family
+#   note, note_<family>  said beside it (on that family): what it lacks there
+#   script = "x.sh"      recipes/toolsets/x.sh installs it where its family has no packages:
+#                        version, url, arch_names, sha256 (pinned; tools/update-toolsets),
+#                        deps (packages it needs first, as a {packages, <family>} table)
+#   requires = [...]     other toolsets chosen with it
+#   libc = "glibc"       not on Alpine (musl); arch = ["amd64"]; distros = ["ubuntu-24.04"]
+#   path, env, profile   what it adds to the image: PATH, variables, an /etc/profile.d line
+#   check = "x --version"  run after the build: failing fails it
+#   size = "about 1 GB"  a hint the list shows
+#   license = "https://..."   a license whoever picks it should check: a warning, with license_note
+#
+# On Windows and macOS VMs only [<id>.windows] and [<id>.macos] count: script, version, url,
+# arch_names, sha256, path, env, check, requires, note, size, license, license_note, restart (its script
+# may ask for a restart: msvc.ps1), conflicts (tools it can't be in one environment with),
+# needs_one_of (one of these must be in the environment too), and strip (how many outer folders
+# of the download to leave out). A tool without that table isn't available there. Scripts for
+# Windows are PowerShell (.ps1), and install into C:\tools\<id>; macOS's are mac-*.sh, into /opt/<id>.
+# One with no url fetches what it installs its own way (mac-apple.sh, vcpkg's git clone, aqtinstall).
+# extra = { NAME = "value" }: more for its script (a second download and its sha256).
+#
+# Listed in this order in the UI, under each `group` (a group's tools needn't be next to each other
+# here: this order is part of a layer's key, so moving one would build layers again).
+
+# ---- Build tools ---------------------------------------------------------------------------
+
+[c]
+label = "C/C++ compiler and make"
+group = "Build tools"
+apt = ["build-essential"]
+dnf = ["gcc", "gcc-c++", "make"]
+zypper = ["gcc", "gcc-c++", "make"]
+pacman = ["base-devel"]
+apk = ["build-base"]
+check = "cc --version"
+
+[c.macos]
+script = "mac-apple.sh"
+version = "newest"
+arch = ["arm64"]
+check = "clang++ --version && make --version && xcrun --show-sdk-path"
+size = "about 2 GB"
+note = "Apple's Command Line Tools: the newest, not fixed ones"
+
+[clang]
+label = "Clang and LLD"
+group = "Build tools"
+packages = ["clang", "lld"]
+check = "clang --version"
+
+[clang-tools]
+label = "clang-format, clang-tidy"
+group = "Build tools"
+apt = ["clang-format", "clang-tidy"]
+dnf = ["clang-tools-extra"]
+zypper = ["clang-tools"]
+pacman = ["clang"]
+apk = ["clang-extra-tools"]
+check = "clang-format --version"
+
+[mold]
+label = "mold linker"
+group = "Build tools"
+packages = ["mold"]
+check = "mold --version"
+
+[cmake]
+label = "CMake"
+group = "Build tools"
+packages = ["cmake"]
+check = "cmake --version"
+
+[cmake.windows]
+script = "unpack.ps1"
+version = "4.5.1"
+url = "https://github.com/Kitware/CMake/releases/download/v{version}/cmake-{version}-windows-{arch}.zip"
+arch_names = { amd64 = "x86_64", arm64 = "arm64" }
+sha256 = { amd64 = "bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c", arm64 = "6782f11382941bb85c406eb3bd32a702222d8956535ae9cec5ee77395be2cc78" }
+path = ['C:\tools\cmake\bin']
+check = "cmake --version"
+strip = 1
+
+[cmake.macos]
+script = "mac-unpack.sh"
+version = "4.5.1"
+url = "https://github.com/Kitware/CMake/releases/download/v{version}/cmake-{version}-macos-universal.tar.gz"
+arch = ["arm64"]
+sha256 = { arm64 = "e1fb288543e4eb2a410e385ecebc64323bda51f0205782f2b094ccd5d572ca2d" }
+path = ["/opt/cmake/CMake.app/Contents/bin"]
+check = "cmake --version"
+strip = 1
+
+[ninja]
+label = "Ninja"
+group = "Build tools"
+apt = ["ninja-build"]
+dnf = ["ninja-build"]
+zypper = ["ninja"]
+pacman = ["ninja"]
+apk = ["samurai"]
+check = "ninja --version"
+
+[ninja.windows]
+script = "unpack.ps1"
+version = "1.13.2"
+url = "https://github.com/ninja-build/ninja/releases/download/v{version}/ninja-{arch}.zip"
+arch_names = { amd64 = "win", arm64 = "winarm64" }
+sha256 = { amd64 = "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65", arm64 = "e52f0bdef9dfb1003229dbd6508a508c4073fd017247002adc66e5e806cb0391" }
+path = ['C:\tools\ninja']
+check = "ninja --version"
+
+[ninja.macos]
+script = "mac-unpack.sh"
+version = "1.13.2"
+url = "https://github.com/ninja-build/ninja/releases/download/v{version}/ninja-mac.zip"
+arch = ["arm64"]
+sha256 = { arm64 = "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b" }
+path = ["/opt/ninja"]
+check = "ninja --version"
+
+[meson]
+label = "Meson"
+group = "Build tools"
+packages = ["meson"]
+check = "meson --version"
+
+[autotools]
+label = "Autotools"
+group = "Build tools"
+packages = ["autoconf", "automake", "libtool"]
+check = "autoreconf --version"
+
+[pkg-config]
+label = "pkg-config"
+group = "Build tools"
+apt = ["pkg-config"]
+dnf = ["pkgconf-pkg-config"]
+zypper = ["pkgconf-pkg-config"]
+pacman = ["pkgconf"]
+apk = ["pkgconf"]
+check = "pkg-config --version"
+
+[ccache]
+label = "ccache"
+group = "Build tools"
+packages = ["ccache"]
+check = "ccache --version"
+
+[git]
+label = "Git"
+group = "Build tools"
+apt = ["git", "ca-certificates"]       # --no-install-recommends leaves out the certificates https needs
+dnf = ["git"]
+zypper = ["git"]
+pacman = ["git"]
+apk = ["git"]
+check = "git --version"
+
+[git.windows]
+script = "git.ps1"
+version = "2.56.1.2"
+url = "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/PortableGit-{version}-{arch}.7z.exe"
+arch_names = { amd64 = "64-bit", arm64 = "arm64" }
+sha256 = { amd64 = "61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391", arm64 = "6f417e0941afd7fb2db81ffea2984bb77b8df23e595cb183bc38fb3b6d43e30e" }
+path = ['C:\tools\git\cmd']
+check = "git --version"
+note = 'with Git Bash, at C:\tools\git\bin\bash.exe'
+
+[git.macos]
+script = "mac-apple.sh"
+version = "newest"
+arch = ["arm64"]
+requires = ["c"]
+check = "git --version"
+note = "comes with Apple's Command Line Tools"
+
+# ---- Languages -----------------------------------------------------------------------------
+
+[python]
+label = "Python (pip, venv)"
+group = "Languages"
+apt = ["python3", "python3-pip", "python3-venv"]
+dnf = ["python3", "python3-pip"]
+zypper = ["python3", "python3-pip"]
+pacman = ["python", "python-pip"]
+apk = ["python3", "py3-pip"]
+check = "python3 -m pip --version"
+
+[python.windows]
+script = "python.ps1"
+version = "3.14.10"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-{version}+20261201-{arch}-pc-windows-msvc-install_only.tar.gz"
+arch_names = { amd64 = "x86_64", arm64 = "aarch64" }
+sha256 = { amd64 = "f47ace812a8d49a9a81e833e1b53c7115bc64d9202c71ac8a72fb20e49a68517", arm64 = "b63d4c635af1555ac9df33d7064a7767e07d79b21d9b1949f7392852617f68a6" }
+path = ['C:\tools\python', 'C:\tools\python\Scripts']
+check = "python --version && python3 -m pip --version"
+strip = 1
+
+[python.macos]
+script = "mac-python.sh"
+version = "3.14.10"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-{version}+20261201-{arch}-apple-darwin-install_only.tar.gz"
+arch = ["arm64"]
+arch_names = { arm64 = "aarch64" }
+sha256 = { arm64 = "ade4bddbbe48904b26c1ac6fd2f54e68e6a33c90ff8dc3f2d45e441a8a950937" }
+path = ["/opt/python/bin"]
+check = "python --version && python3 -m pip --version && python3 -c 'import sys; assert sys.prefix == \"/opt/python\"'"
+strip = 1
+
+[node]
+label = "Node.js and npm"
+group = "Languages"
+apt = ["nodejs", "npm"]
+dnf = ["nodejs", "npm"]
+zypper = ["nodejs-default", "npm-default"]
+pacman = ["nodejs", "npm"]
+apk = ["nodejs", "npm"]
+check = "node --version && npm --version"
+
+[node.windows]
+script = "node.ps1"
+version = "26.14.0"
+url = "https://nodejs.org/dist/v{version}/node-v{version}-win-{arch}.zip"
+arch_names = { amd64 = "x64", arm64 = "arm64" }
+sha256 = { amd64 = "3a86e25cddbf8d669289f91130c59ba6b0d4a0f4726a5a1d85f26ea50806920c", arm64 = "0ac064b041fe012ca8f95ee97f021f1d9538bb01b891d069a26a1874d1a17c20" }
+path = ['C:\tools\node']
+check = "node --version && npm --version"
+strip = 1
+
+[node.macos]
+script = "mac-unpack.sh"
+version = "26.14.0"
+url = "https://nodejs.org/dist/v{version}/node-v{version}-darwin-{arch}.tar.gz"
+arch = ["arm64"]
+sha256 = { arm64 = "1c65aaa7d4f1a86e3448f09c536ea45f6e23e2ef472390eee080e9a8deb9a1fe" }
+path = ["/opt/node/bin"]
+check = "node --version && npm --version"
+strip = 1
+
+[go]
+label = "Go"
+group = "Languages"
+apt = ["golang-go"]
+dnf = ["golang"]
+zypper = ["go"]
+pacman = ["go"]
+apk = ["go"]
+check = "go version"
+
+[go.windows]
+script = "unpack.ps1"
+version = "1.27.4"
+url = "https://go.dev/dl/go{version}.windows-{arch}.zip"
+sha256 = { amd64 = "178ab98950ac69ab25069307dc6ade79f3816e414cce95b4da166a115cde1e7e", arm64 = "9e7a72565792b8ab370b37ac9ac109799237abacb39ff2f541c438b963c0cc64" }
+path = ['C:\tools\go\bin']
+check = "go version"
+strip = 1
+
+[go.macos]
+script = "mac-unpack.sh"
+version = "1.27.4"
+url = "https://go.dev/dl/go{version}.darwin-{arch}.tar.gz"
+arch = ["arm64"]
+sha256 = { arm64 = "91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4" }
+path = ["/opt/go/bin"]
+check = "go version"
+strip = 1
+
+[rust]
+label = "Rust (cargo)"
+group = "Languages"
+apt = ["cargo", "rustc"]
+dnf = ["cargo", "rust"]
+zypper = ["cargo", "rust"]
+pacman = ["rust"]
+apk = ["cargo", "rust"]
+check = "cargo --version"
+
+[rust.windows]
+script = "rust.ps1"
+version = "1.100.1"                     # the toolchain; the url is rustup's installer, 1.29.3
+url = "https://static.rust-lang.org/rustup/archive/1.29.3/{arch}/rustup-init.exe"
+arch_names = { amd64 = "x86_64-pc-windows-msvc", arm64 = "aarch64-pc-windows-msvc" }
+sha256 = { amd64 = "38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db", arm64 = "407e0d72f81d26a01f9d032b8317908cbb2917ba22765474b682b41390792ad9" }
+path = ['C:\tools\rust\cargo\bin']
+env = { RUSTUP_HOME = 'C:\tools\rust\rustup', CARGO_HOME = 'C:\tools\rust\cargo' }
+check = "cargo --version && rustc --version"
+note = "links with Microsoft's tools: add msvc2022 or msvc2026"
+
+[rust.macos]
+script = "mac-rust.sh"
+version = "1.100.1"
+url = "https://static.rust-lang.org/rustup/archive/1.29.3/{arch}/rustup-init"
+arch = ["arm64"]
+arch_names = { arm64 = "aarch64-apple-darwin" }
+sha256 = { arm64 = "63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f" }
+requires = ["c"]
+path = ["/opt/rust/cargo/bin"]
+env = { RUSTUP_HOME = "/opt/rust/rustup", CARGO_HOME = "/opt/rust/cargo" }
+check = "cargo --version && rustc --version"
+
+[java]
+label = "Java (JDK, Maven)"
+group = "Languages"
+apt = ["default-jdk-headless", "maven"]
+dnf = ["java-devel", "maven"]             # the distribution's default JDK
+zypper = ["java-21-openjdk-devel", "maven"]
+pacman = ["jdk-openjdk", "maven"]
+apk = ["openjdk21-jdk", "maven"]
+check = "javac -version && mvn -v"
+
+[java.windows]
+script = "java.ps1"
+version = "21.0.13.1+2"
+url = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip"
+arch = ["amd64"]
+sha256 = { amd64 = "bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2" }
+extra = { MAVEN_VERSION = "3.10.2", MAVEN_URL = "https://archive.apache.org/dist/maven/maven-3/3.10.2/binaries/apache-maven-3.10.2-bin.zip", MAVEN_SHA256 = "7d69999d218e025cf1c14691ba748a09706e47999bd505009403cef9d757c2df" }
+path = ['C:\tools\java\bin', 'C:\tools\java\maven\bin']
+env = { JAVA_HOME = 'C:\tools\java' }
+check = "javac -version && mvn -v"
+strip = 1
+note = "Eclipse Temurin 21, and Maven"
+
+[java.macos]
+script = "mac-java.sh"
+version = "21.0.13.1+2"
+url = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13.1_2.tar.gz"
+arch = ["arm64"]
+sha256 = { arm64 = "48067f2b7c958ed104a9d8a5749be7d25220b0a356b4d2d1bcfaab3e16ad0b14" }
+extra = { MAVEN_VERSION = "3.10.2", MAVEN_URL = "https://archive.apache.org/dist/maven/maven-3/3.10.2/binaries/apache-maven-3.10.2-bin.tar.gz", MAVEN_SHA256 = "8ba13121794243e604dbca50439f6ae649ce602675a167129556fd502947b249" }
+path = ["/opt/java/Contents/Home/bin", "/opt/java/maven/bin"]
+env = { JAVA_HOME = "/opt/java/Contents/Home" }
+check = "javac -version && mvn -v"
+strip = 1
+note = "Eclipse Temurin 21, and Maven"
+
+[fortran]
+label = "Fortran (gfortran)"
+group = "Languages"
+apt = ["gfortran"]
+dnf = ["gcc-gfortran"]
+zypper = ["gcc-fortran"]
+pacman = ["gcc-fortran"]
+apk = ["gfortran"]
+check = "gfortran --version"
+
+[pipx]
+label = "pipx"
+group = "Languages"
+apt = ["pipx"]
+dnf = ["pipx"]
+zypper = ["python3-pipx"]
+pacman = ["python-pipx"]
+apk = ["pipx"]
+check = "pipx --version"
+
+# ---- Environments --------------------------------------------------------------------------
+# Installed by wjtest's installer (recipes/toolsets/<script>) where a family doesn't package
+# them: a pinned release, its sha256 per architecture checked before it's used. `url` has
+# {version} and {arch} (arch_names: how the release names amd64 and arm64); `github` is where
+# tools/update-toolsets looks for a newer release (tag_prefix: what its tags put before the
+# version).
+
+[uv]
+label = "uv (Python packages and projects)"
+group = "Environments"
+dnf = ["uv"]
+pacman = ["uv"]
+apk = ["uv"]
+script = "uv.sh"
+github = "astral-sh/uv"
+version = "0.13.12"
+url = "https://github.com/astral-sh/uv/releases/download/{version}/uv-{arch}-unknown-linux-musl.tar.gz"
+arch_names = { amd64 = "x86_64", arm64 = "aarch64" }
+sha256 = { amd64 = "0161ae6528adaf5e9d4520bdbe8d55f88de35a3ee6e1ec2db6da9b0358e859f1", arm64 = "a7045ebd5c321a7682c7e4c0eb7e091ac5ce3596967323c5e408962197f34bfd" }
+path = ["/opt/uv/bin"]
+check = "uv --version"
+
+[uv.windows]
+script = "unpack.ps1"
+version = "0.13.12"
+url = "https://github.com/astral-sh/uv/releases/download/{version}/uv-{arch}-pc-windows-msvc.zip"
+arch_names = { amd64 = "x86_64", arm64 = "aarch64" }
+sha256 = { amd64 = "12c4aa5774d2924cbc8b9b7a6b351951f9dfc5d7f11995742ed558434114bd1d", arm64 = "7c824762c7e6b38f30b3284876b58aa891373e67b759f9b70e0dfc2b4d2e2765" }
+path = ['C:\tools\uv']
+check = "uv --version"
+
+[uv.macos]
+script = "mac-unpack.sh"
+version = "0.13.12"
+url = "https://github.com/astral-sh/uv/releases/download/{version}/uv-{arch}-apple-darwin.tar.gz"
+arch = ["arm64"]
+arch_names = { arm64 = "aarch64" }
+sha256 = { arm64 = "d905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c" }
+path = ["/opt/uv"]
+check = "uv --version"
+strip = 1
+
+[homebrew]
+label = "Homebrew (macOS packages)"
+group = "Environments"
+
+[homebrew.macos]
+script = "mac-homebrew.sh"
+version = "7.0.19"
+url = "https://github.com/Homebrew/brew/releases/download/{version}/Homebrew.pkg"
+arch = ["arm64"]
+sha256 = { arm64 = "d53ad2c9b14c3731d25c92c743062c4f336a542a203d2c6f41559e5ddc5cd3b4" }
+path = ["/opt/homebrew/bin"]
+check = "brew --version"
+note = "for custom packages; they're the newest, not fixed ones"
+
+[micromamba]
+label = "micromamba"
+group = "Environments"
+script = "micromamba.sh"
+libc = "glibc"                       # its release binary needs glibc's loader: not on Alpine
+github = "mamba-org/micromamba-releases"
+version = "2.10.0-0"
+url = "https://github.com/mamba-org/micromamba-releases/releases/download/{version}/micromamba-linux-{arch}"
+arch_names = { amd64 = "64", arm64 = "aarch64" }
+sha256 = { amd64 = "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd", arm64 = "3bb56786e21b9b24024f599fe9185b4a59dc3f9f59937a42311ee583adbbb23c" }
+path = ["/opt/micromamba/bin"]
+check = "micromamba --version"
+
+[pixi]
+label = "pixi"
+group = "Environments"
+pacman = ["pixi"]
+script = "pixi.sh"
+github = "prefix-dev/pixi"
+tag_prefix = "v"
+version = "0.85.0"
+url = "https://github.com/prefix-dev/pixi/releases/download/v{version}/pixi-{arch}-unknown-linux-musl.tar.gz"
+arch_names = { amd64 = "x86_64", arm64 = "aarch64" }
+sha256 = { amd64 = "e3c34f16cb634d5f20ffd4aa60a2844b3cacbdb16b0566c2dfe1d89619f13cab", arm64 = "053b714663e5721d1362290279d66df98d3389f07cc4bb2782a9afa5a94d7ab3" }
+path = ["/opt/pixi/bin"]
+check = "pixi --version"
+
+[conda]
+label = "conda (Miniforge)"
+group = "Environments"
+script = "conda.sh"
+libc = "glibc"
+github = "conda-forge/miniforge"
+version = "26.9.4-2"
+url = "https://github.com/conda-forge/miniforge/releases/download/{version}/Miniforge3-{version}-Linux-{arch}.sh"
+arch_names = { amd64 = "x86_64", arm64 = "aarch64" }
+sha256 = { amd64 = "bbaf16b3897da24c4be50315934ba74848f617b4495982841d6a0a60e0edbbdf", arm64 = "1adf18b530e4ffb00886ce6d5bd2eb1fa6311d2f14709b13bd154d8cd98d94c8" }
+path = ["/opt/conda/condabin"]
+profile = ". /opt/conda/etc/profile.d/conda.sh"
+check = "conda --version"
+size = "about 400 MB"
+note = "conda-forge's channel; environments go in ~/.conda"
+
+[spack]
+label = "Spack"
+group = "Environments"
+script = "spack.sh"
+libc = "glibc"
+requires = ["c", "fortran", "python", "git"]
+deps = { apt = ["patch", "unzip", "bzip2", "xz-utils", "file"], dnf = ["patch", "unzip", "bzip2", "xz", "file", "which"], zypper = ["patch", "unzip", "bzip2", "xz", "file", "which"], pacman = ["patch", "unzip", "bzip2", "xz", "file", "which"] }
+github = "spack/spack"
+tag_prefix = "v"
+version = "1.2.2"
+url = "https://github.com/spack/spack/releases/download/v{version}/spack-{version}.tar.gz"
+sha256 = "ed39d08bc295571cdec23a4566cbd8aa7ef4ebd582013d43874471a2b1257bf5"
+path = ["/opt/spack/bin"]
+profile = ". /opt/spack/share/spack/setup-env.sh"
+check = "spack --version"
+note = "builds what it installs: large and slow"
+
+# ---- Debugging -----------------------------------------------------------------------------
+
+[debug]
+label = "gdb, strace"
+group = "Debugging"
+packages = ["gdb", "strace"]
+check = "gdb --version && strace -V"
+
+[valgrind]
+label = "Valgrind"
+group = "Debugging"
+packages = ["valgrind"]
+check = "valgrind --version"
+
+[cppcheck]
+label = "cppcheck"
+group = "Debugging"
+packages = ["cppcheck"]
+check = "cppcheck --version"
+
+[coverage]
+label = "lcov, gcovr"
+group = "Debugging"
+packages = ["lcov", "gcovr"]
+check = "lcov --version && gcovr --version"
+
+# ---- GUI libraries -------------------------------------------------------------------------
+
+[qt6]
+label = "Qt 6 (development)"
+group = "Libraries"
+apt = ["qt6-base-dev"]
+dnf = ["qt6-qtbase-devel"]
+zypper = ["qt6-base-devel"]
+pacman = ["qt6-base"]
+apk = ["qt6-qtbase-dev"]
+requires = ["pkg-config"]
+check = "pkg-config --exists Qt6Core"
+
+[qt6.windows]
+script = "qt.ps1"
+version = "6.8.3"                       # 6.11 and 6.12: aqtinstall 3.3.0 can't read their Windows folders yet
+url = "https://github.com/miurahr/aqtinstall/releases/download/v3.3.0/aqt_x64.exe"
+arch = ["amd64"]
+sha256 = { amd64 = "4f74d4c95c464d238d7e17ec2d9b7f22a7c333f0f5270a62584e2b47fc765150" }
+path = ['C:\tools\qt6\6.8.3\msvc2022_64\bin']
+env = { Qt6_DIR = 'C:\tools\qt6\6.8.3\msvc2022_64\lib\cmake\Qt6' }
+check = "qtpaths --qt-version"
+size = "about 1 GB"
+note = "Qt's MSVC build: with msvc2022 or msvc2026, whose C++ runtime its programs need (with MSYS2, use MSYS2's Qt package)"
+needs_one_of = ["msvc2022", "msvc2026"]
+
+[qt6.macos]
+script = "mac-qt.sh"
+version = "6.12.1"
+arch = ["arm64"]
+requires = ["c", "python"]
+path = ["/opt/qt6/6.12.1/macos/bin"]
+env = { Qt6_DIR = "/opt/qt6/6.12.1/macos/lib/cmake/Qt6" }
+check = "qtpaths --qt-version"
+size = "about 1 GB"
+note = "fetched by aqtinstall 3.3.0, which checks each file against Qt's own list"
+
+[vcpkg]
+label = "vcpkg (C++ libraries)"
+group = "Libraries"
+
+[vcpkg.windows]
+script = "vcpkg.ps1"
+version = "2026.10.16"
+extra = { COMMIT = "9eec002df1cd109f8f104cd966a763daf9751489" }
+requires = ["git"]
+path = ['C:\tools\vcpkg']
+env = { VCPKG_ROOT = 'C:\tools\vcpkg', VCPKG_DEFAULT_BINARY_CACHE = 'C:\tools\vcpkg-cache' }
+check = "vcpkg version"
+note = "a clone of microsoft/vcpkg at that release; libraries are built when a project asks for them"
+
+[vcpkg.macos]
+script = "mac-vcpkg.sh"
+version = "2026.10.16"
+arch = ["arm64"]
+extra = { COMMIT = "9eec002df1cd109f8f104cd966a763daf9751489" }
+requires = ["git", "homebrew"]
+path = ["/opt/vcpkg"]
+env = { VCPKG_ROOT = "/opt/vcpkg" }
+check = "vcpkg version && pkg-config --version"
+note = "a clone of microsoft/vcpkg at that release, with Homebrew's pkgconf, which it needs on macOS"
+
+[gtk]
+label = "GTK 3 and 4 (development)"
+group = "Libraries"
+apt = ["libgtk-3-dev", "libgtk-4-dev"]
+dnf = ["gtk3-devel", "gtk4-devel"]
+zypper = ["gtk3-devel", "gtk4-devel"]
+pacman = ["gtk3", "gtk4"]
+apk = ["gtk+3.0-dev", "gtk4.0-dev"]
+requires = ["pkg-config"]
+check = "pkg-config --exists gtk+-3.0 gtk4"
+
+[sdl]
+label = "SDL2 (development)"
+group = "Libraries"
+apt = ["libsdl2-dev"]
+dnf = ["SDL2-devel"]
+zypper = ["libSDL2-devel"]
+pacman = ["sdl2-compat"]                 # SDL2 on SDL3, as Arch has it
+apk = ["sdl2-dev"]
+requires = ["pkg-config"]
+check = "pkg-config --exists sdl2"
+
+[boost]
+label = "Boost (development)"
+group = "Libraries"
+apt = ["libboost-all-dev"]
+dnf = ["boost-devel"]
+zypper = ["boost-devel"]
+pacman = ["boost"]
+apk = ["boost-dev"]
+check = "test -f /usr/include/boost/version.hpp"
+size = "a few hundred MB"
+
+# ---- Cross-compiling -----------------------------------------------------------------------
+
+[mingw]
+label = "Windows cross-compiling (MinGW-w64)"
+group = "Build tools"
+apt = ["mingw-w64"]
+dnf = ["mingw64-gcc", "mingw64-gcc-c++"]
+zypper = ["mingw64-cross-gcc", "mingw64-cross-gcc-c++"]
+pacman = ["mingw-w64-gcc"]
+apk = ["mingw-w64-gcc"]
+check = "x86_64-w64-mingw32-gcc --version"
+
+# GCC on Windows. The base is pinned; what its pacman installs is the newest there is.
+[msys2]
+label = "MSYS2: GCC and make for Windows (MinGW, UCRT64)"
+group = "Build tools"
+
+[msys2.windows]
+script = "msys2.ps1"
+version = "20261120"
+url = "https://github.com/msys2/msys2-installer/releases/download/2026-11-20/msys2-base-x86_64-{version}.sfx.exe"
+arch = ["amd64"]
+sha256 = { amd64 = "4f6dadfdb2c9be5fc1938e30b635cb72bb4344c35e8b6fd225bc3250fcab5897" }
+path = ['C:\tools\msys2', 'C:\msys64\ucrt64\bin']
+check = "gcc --version && g++ --version && mingw32-make --version && msys2 pacman --version"
+note = "its packages are the newest, not fixed ones; make is mingw32-make"
+
+[msvc2022]
+label = "MSVC: Microsoft's C++ Build Tools 2022"
+group = "Build tools"
+
+[msvc2022.windows]
+script = "msvc.ps1"
+version = "2022"
+url = "https://download.visualstudio.microsoft.com/download/pr/95995f57-8355-4ff5-8d90-a7e1669fb3b3/8aaf70d164808d313ee6226af5d1e3b2db43c60be551bfeb2b70ce139d792c37/vs_BuildTools.exe"
+arch = ["amd64"]
+sha256 = { amd64 = "8aaf70d164808d313ee6226af5d1e3b2db43c60be551bfeb2b70ce139d792c37" }
+path = ['C:\tools\msvc2022']
+check = "vsdev cl"
+restart = true
+conflicts = ["msvc2026"]
+size = "about 6 GB"
+note = "run commands through vsdev"
+license = "https://visualstudio.microsoft.com/license-terms/vs2022-ga-diagnosticbuildtools/"
+license_note = "Microsoft's Build Tools aren't free for every use."
+
+[msvc2026]
+label = "MSVC: Microsoft's C++ Build Tools 2026"
+group = "Build tools"
+
+[msvc2026.windows]
+script = "msvc.ps1"
+version = "2026"
+url = "https://download.visualstudio.microsoft.com/download/pr/646c5a89-4d3a-4f43-985e-9c4c6771f304/ba06706688731f7b883a95d47098f2f1a0f1991a98fd9d9403569e7479305d0c/vs_BuildTools.exe"
+arch = ["amd64"]
+sha256 = { amd64 = "ba06706688731f7b883a95d47098f2f1a0f1991a98fd9d9403569e7479305d0c" }
+path = ['C:\tools\msvc2026']
+check = "vsdev cl"
+restart = true
+conflicts = ["msvc2022"]
+size = "about 6 GB"
+note = "run commands through vsdev"
+license = "https://visualstudio.microsoft.com/license-terms/vs2026-ga-diagnostic-buildtools/"
+license_note = "Microsoft's Build Tools aren't free for every use."
+
+# After the compilers: its installers build it with them (the order here is the order they run in).
+[poco]
+label = "POCO C++ Libraries (development)"
+group = "Libraries"
+apt = ["libpoco-dev"]
+dnf = ["poco-devel"]
+zypper = ["poco-devel"]
+pacman = ["poco"]
+apk = ["poco-dev"]
+check = "test -f /usr/include/Poco/Version.h"
+
+[poco.windows]
+script = "poco.ps1"
+version = "1.15.4"
+url = "https://github.com/pocoproject/poco/releases/download/poco-{version}-release/poco-{version}-all.tar.gz"
+arch = ["amd64"]
+sha256 = { amd64 = "efdfbc8ce78a67c6c713c533bd6f95bff4b2ce1507bab4e53a86c60160bcdc54" }
+requires = ["cmake", "ninja"]
+path = ['C:\tools\poco\bin']
+env = { Poco_DIR = 'C:\tools\poco\lib\cmake\Poco' }
+check = 'where PocoFoundation.dll && where PocoFoundationd.dll && dir %Poco_DIR%\PocoConfig.cmake'
+size = "about 1 GB, and 20 to 40 minutes to build"
+note = "built from its source with the environment's MSVC, Debug and Release; without Crypto, NetSSL and JWT, which need OpenSSL"
+needs_one_of = ["msvc2022", "msvc2026"]
+
+[poco.macos]
+script = "mac-poco.sh"
+version = "1.15.4"
+url = "https://github.com/pocoproject/poco/releases/download/poco-{version}-release/poco-{version}-all.tar.gz"
+arch = ["arm64"]
+sha256 = { arm64 = "efdfbc8ce78a67c6c713c533bd6f95bff4b2ce1507bab4e53a86c60160bcdc54" }
+requires = ["c", "cmake", "ninja"]
+path = ["/opt/poco/bin"]
+env = { Poco_DIR = "/opt/poco/lib/cmake/Poco" }
+check = "test -f /opt/poco/include/Poco/Version.h && test -f /opt/poco/lib/libPocoFoundation.dylib && test -f \"$Poco_DIR/PocoConfig.cmake\""
+size = "about 100 MB, and 5 to 15 minutes to build"
+note = "built from its source with Apple's clang; without Crypto, NetSSL and JWT, which need OpenSSL"
+
+# ---- HPC -----------------------------------------------------------------------------------
+
+[mpi]
+label = "Open MPI"
+group = "Libraries"
+apt = ["libopenmpi-dev", "openmpi-bin"]
+dnf = ["openmpi-devel"]
+zypper = ["openmpi5-devel"]
+pacman = ["openmpi"]
+apk = ["openmpi-dev"]
+
+# ---- Docs ----------------------------------------------------------------------------------
+
+[doxygen]
+label = "Doxygen, Graphviz"
+group = "Packaging and docs"
+packages = ["doxygen", "graphviz"]
+check = "doxygen --version && dot -V"
+
+# ---- Packaging -----------------------------------------------------------------------------
+
+[deb]
+label = "Debian packages (.deb)"
+group = "Packaging and docs"
+apt = ["dpkg-dev", "debhelper", "devscripts", "fakeroot", "lintian"]
+dnf = ["dpkg", "fakeroot"]
+zypper = ["dpkg", "fakeroot"]
+pacman = ["dpkg", "fakeroot"]
+apk = ["dpkg", "fakeroot"]
+note_dnf = "dpkg-deb only, no debhelper"
+note_zypper = "dpkg-deb only, no debhelper"
+note_pacman = "dpkg-deb only, no debhelper"
+note_apk = "dpkg-deb only, no debhelper"
+check = "dpkg-deb --version"
+
+[rpm]
+label = "RPM packages (.rpm)"
+group = "Packaging and docs"
+apt = ["rpm"]
+dnf = ["rpm-build", "rpmdevtools", "rpmlint"]
+zypper = ["rpm-build", "rpmlint"]
+pacman = ["rpm-tools"]
+apk = ["rpm"]
+note_apt = "rpmbuild only"
+note_pacman = "rpmbuild only"
+note_apk = "rpmbuild only"
+check = "rpmbuild --version"
+
+
+[nsis]
+label = "NSIS: Windows installers (makensis)"
+group = "Packaging and docs"
+apt = ["nsis"]
+dnf = ["mingw32-nsis"]
+check = "makensis -VERSION"
+
+[nsis.windows]
+script = "nsis.ps1"
+version = "3.13"
+url = "https://downloads.sourceforge.net/project/nsis/NSIS%203/{version}/nsis-{version}-setup.exe"
+arch = ["amd64", "arm64"]
+sha256 = { amd64 = "db9a1038bbc0e53fef24f423fd609979bd578e942f1be1198db186d1c42652a3", arm64 = "db9a1038bbc0e53fef24f423fd609979bd578e942f1be1198db186d1c42652a3" }
+path = ['C:\tools\nsis']
+check = "makensis /VERSION"
+note = "zlib license; its own installer, into C:\\tools\\nsis"
+
+[inno]
+label = "Inno Setup: Windows installers (ISCC)"
+group = "Packaging and docs"
+
+[inno.windows]
+script = "inno.ps1"
+version = "7.1.1"
+url = "https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-{version}-x64.exe"
+arch = ["amd64"]
+sha256 = { amd64 = "8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0" }
+path = ['C:\tools\inno']
+check = "where ISCC"
+note = "its own license, free for any use; its own installer, into C:\\tools\\inno"
+
+[flatpak]
+label = "Flatpak (flatpak-builder)"
+group = "Packaging and docs"
+packages = ["flatpak", "flatpak-builder"]
+note = "building needs a privileged container (bubblewrap)"
+check = "flatpak --version"
+
+[arch]
+label = "Arch packages (makepkg)"
+group = "Packaging and docs"
+pacman = ["base-devel"]
+check = "makepkg --version"
+
+[apk]
+label = "Alpine packages (abuild)"
+group = "Packaging and docs"
+apk = ["alpine-sdk"]
+
+# ---- Windows only --------------------------------------------------------------------------
+
+[powershell]
+label = "PowerShell 7"
+group = "Build tools"
+
+[powershell.windows]
+script = "unpack.ps1"
+version = "7.7.0"
+url = "https://github.com/PowerShell/PowerShell/releases/download/v{version}/PowerShell-{version}-win-{arch}.zip"
+arch_names = { amd64 = "x64", arm64 = "arm64" }
+sha256 = { amd64 = "7c74e03b20a75b59715847439d046a6214b1863ee79b187872980f139bb4a05f", arm64 = "5dc7440cd98f0ba786a44d7db9205df5058474fd4db143caf7171e8375f34f75" }
+path = ['C:\tools\powershell']
+check = "pwsh -Version"
+
+# What wjtest term needs to map a folder into a Windows VM (virtio-win's VirtioFsSvc runs on it):
+# installed there on first use when it isn't in the environment; in it, a term doesn't wait for it.
+# The pin wjtest term installs too (winmap.py).
+[winfsp]
+label = "WinFsp: for folders mapped in (wjtest term)"
+group = "Build tools"
+
+[winfsp.windows]
+script = "winfsp.ps1"
+version = "2.2.26323"
+url = "https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-{version}.msi"
+arch = ["amd64"]
+sha256 = { amd64 = "36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19" }
+check = "sc query WinFsp.Launcher"
+note = "GPLv3 with an exception for free software; installed from its own release"
+
+[sshfs]
+label = "SSHFS: for folders mapped in from another computer (wjtest term)"
+group = "Build tools"
+apt = ["sshfs"]
+dnf = ["fuse-sshfs"]
+zypper = ["sshfs"]
+pacman = ["sshfs"]
+apk = ["sshfs"]
+check = "sshfs --version"
+
+[sshfs.windows]
+script = "sshfs-win.ps1"
+version = "3.5.20357"
+url = "https://github.com/winfsp/sshfs-win/releases/download/v{version}/sshfs-win-{version}-x64.msi"
+arch = ["amd64"]
+sha256 = { amd64 = "1657e397f8dce1c2d2e3220007f9c9f882631882b9bec4608f7835e87dcd096c" }
+requires = ["winfsp"]
+check = '"C:\Program Files\SSHFS-Win\bin\sshfs.exe" -V'
+note = "SSHFS-Win, on WinFsp (its winfsp tool comes with it); GPLv3, installed from its own release"

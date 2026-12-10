@@ -1,0 +1,40 @@
+# A Node project: its package manager from its lock file (corepack brings pnpm and Yarn), then
+# its build and test scripts. params: build (a script's name, "" for none), test.
+schema = 2
+description = "A Node project: install, build and test"
+toolsets = ["node", "git"]
+
+[params]
+build = "build"
+test = "test"
+
+[[steps]]
+name = "install"
+run = '''
+corepack enable 2>/dev/null || true
+if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile
+elif [ -f yarn.lock ]; then yarn install --frozen-lockfile || yarn install --immutable
+elif [ -f package-lock.json ]; then npm ci
+else npm install; fi
+'''
+os = ["linux", "macos"]
+
+[[steps]]
+name = "install"
+run = '''
+corepack enable
+if (Test-Path pnpm-lock.yaml) { pnpm install --frozen-lockfile }
+elseif (Test-Path yarn.lock) { yarn install --frozen-lockfile }
+elseif (Test-Path package-lock.json) { npm ci }
+else { npm install }
+'''
+os = "windows"
+
+[[steps]]
+name = "build"
+run = "npm run --if-present {build}"
+
+[[steps]]
+name = "test"
+run = "npm run --if-present {test}"
+continue = true

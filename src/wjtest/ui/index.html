@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wjtest</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='14' fill='%233a7bd5'/%3E%3Cg fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='13' y='16' width='38' height='32' rx='5'/%3E%3Cpath d='M13 25h38'/%3E%3Cpath d='M23 36.5l6 5.5 12-12' stroke-width='5'/%3E%3C/g%3E%3C/svg%3E">
+<script src="/ui/theme.js"></script>
+<link rel="stylesheet" href="/ui/app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/"><span class="logo" aria-hidden="true"><svg viewBox="4 4 56 56"><rect x="13" y="16" width="38" height="32" rx="5"/><path d="M13 25h38"/><path class="tick" d="M23 36.5l6 5.5 12-12"/></svg></span><span class="wordmark"><b>wj</b>test</span></a>
+  <!-- The everyday pages; what doesn't fit goes into More (fitNav in app.js). -->
+  <nav id="mainnav">
+    <a href="#/" data-p="" data-v="" title="Where tests run: VMs (QEMU, Apple Virt), Docker containers and real computers"><svg class="navico" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.2"/><path d="M5.5 14h5M8 11.5V14"/></svg><span class="navlabel">Machines</span><span class="badge navcount runcount" data-count="machines" hidden></span></a>
+    <a href="#/running" data-p="running" data-v="running instance container screen" title="What runs now in the lab: every computer and its machines, and a tab for each one opened (its screen, console and terminals)"><svg class="navico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8.5h3l1.7-4.5 3.2 9 1.9-4.5h3.2"/></svg><span class="navlabel">Running</span><span class="badge navcount runcount" data-count="lab" hidden></span></a>
+    <a href="#/start" data-p="start" data-v="start" title="Test something: build and test a git repository, open it in a fresh VM, a web page in its browser"><svg class="navico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><path d="M6.6 5.4v5.2L10.8 8z"/></svg><span class="navlabel">Start</span></a>
+    <a href="#/jobs" data-p="jobs" data-v="jobs job run" title="What runs now, and the history of runs and jobs"><svg class="navico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 8a5.8 5.8 0 1 0 1.7-4.1M2.2 2.5v2.8H5"/><path d="M8 5v3.2l2.2 1.4"/></svg><span class="navlabel">Activity</span><span class="badge navcount runcount" id="actrun" hidden></span><span class="badge bad navcount" id="actfail" hidden></span></a>
+    <a href="#/blueprints" data-p="blueprints" data-v="blueprints blueprint blueprint-import newblueprint" title="What machines and container images are made from: yours, and the ones built into wjtest"><svg class="navico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="1.8"/><path d="M2 6h12M6 6v8M8.3 8.6h3.7M8.3 11h2.4"/></svg><span class="navlabel">Blueprints</span></a>
+    <a href="#/environments" data-p="environments" data-v="environments" title="Lists of tools to add to Docker images and Linux VMs"><svg class="navico" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="5" width="13" height="8.5" rx="1.2"/><path d="M5.5 5V3.3c0-.5.4-.8.8-.8h3.4c.4 0 .8.3.8.8V5M1.5 8.8h13M6.5 8v1.6M9.5 8v1.6"/></svg><span class="navlabel">Environments</span></a>
+    <div id="navmore" class="menu navmore" hidden><button class="navmorebtn" data-menu="1" title="More pages" aria-label="more pages"><span class="navmorelabel">More</span><span class="badge navcount runcount" id="morecount" hidden></span> <span class="caret">▾</span></button>
+      <div class="menuitems"></div></div>
+  </nav>
+  <div class="topend">
+    <span id="conn" class="badge warn" style="display:none"></span>
+    <a id="copylink" class="copylink" hidden></a>
+    <a id="aglink" class="errlink aglink" href="#/agents" data-p="agents" data-v="agents" title="AI agents: what they ask, what they have running, what they did" hidden><span class="agmark" aria-hidden="true">AI</span><span id="agcount" class="badge warn navcount" hidden></span></a>
+    <a id="errlink" class="errlink" href="#/errors" data-p="errors" title="Errors: what went wrong" hidden><span class="errmark" aria-hidden="true">!</span><span id="errcount" class="badge bad navcount"></span></a>
+    <!-- The theme, at hand when there's room (app.js fills it; Settings › Appearance too). -->
+    <span id="toptheme" class="themeseg mini" role="group" aria-label="Theme"></span>
+    <!-- Settings: a page of its own, its sections in a sidebar. -->
+    <a id="gear" class="gearlink" href="#/settings" data-p="settings" data-v="settings" title="Settings: remote computers, appearance, and each computer's system, storage, access, screen sharing and paired devices" aria-label="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></a>
+    <span id="node" class="muted who"></span>
+  </div>
+</header>
+<!-- The Machines page's sections (viewHub in app.js); hidden on the other pages. -->
+<aside id="hubside" class="hubside" hidden></aside>
+<div id="hubresize" class="hubresize" role="separator" aria-orientation="vertical" aria-label="sidebar width" tabindex="0" title="Drag to resize (double-click: as it was)"></div>
+<main id="main"><p class="muted">Loading…</p></main>
+<script type="module" src="/ui/app.js"></script>
+</body>
+</html>

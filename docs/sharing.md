@@ -1,0 +1,412 @@
+# Sharing and nodes
+
+Every computer running wjtest is a **node**. Any node can share its machines with other
+people, and you can use machines on other people's nodes as if they were yours: the CLI and
+the UI work the same, with the node's name in front of the ref.
+
+```sh
+wjtest lease lab1/ubuntu-24.04-gnome            # -> lab1/ubuntu-24.04-gnome/l-1a2b3c
+wjtest deploy lab1/ubuntu-24.04-gnome/l-1a2b3c  # SSH, rsync and scp go through the relay
+wjtest check lab1/ubuntu-24.04-gnome/l-1a2b3c   # the results come back into your project
+wjtest release lab1/l-1a2b3c
+```
+
+## How it works
+
+Your CLI and your browser only ever talk to your own daemon. For a machine on another node,
+your daemon forwards the request to that node's daemon, over one TLS connection on which
+both sides prove who they are with certificates. Screens, logs and SSH travel the same way:
+
+```
+your CLI / browser ──► your wjtestd ══ TLS, both ends authenticated ══► node's wjtestd ──► VM
+```
+
+- There are no passwords. Each daemon has its own key and certificate, made on first start.
+  A node knows you by your daemon's certificate; you know the node by its certificate's
+  fingerprint, which pairing delivers and checks.
+- Your project's source goes straight into the VM you leased, through the relay. The node
+  keeps no copy of it outside that VM, and your results come straight back. Nothing about
+  your runs is stored on the node beyond the hold (who, what label).
+- Project layers for a node's machine are built on that node, in a leased VM, then saved
+  there.
+
+## Sharing your machines
+
+In the UI: **Settings** › **Access** › **Allow remote access**. Or:
+
+```sh
+wjtest share on             # listen on port 7311 for paired computers, and 7312 for pairing
+wjtest share status
+wjtest share off            # nobody else can connect; paired computers keep their access for later
+```
+
+This sets `listen` in `[node]` of `config.toml`. Other computers can then pair with this one.
+
+### Pairing
+
+Pairing works like Bluetooth: the computer that wants to use a node asks, the node allows it.
+
+```
+  your computer                                        the node
+  ─────────────                                        ────────
+  wjtest pair lab1.local ───── request (port 7312) ──► wjtest paired
+     code: 482 913                                       code: 482 913   ◄─ compare them
+                                                       wjtest paired allow <id>
+  node added ◄──────────────── allowed ─────────────── (test, or --control)
+  from now on: TLS on port 7311, both certificates checked
+```
+
+```sh
+# on your computer (or Settings › Remote computers › Add a computer)
+wjtest pair lab1.local           # shows a 6-digit verification code
+
+# on the node (or its Settings › Access, which shows the request at the top)
+wjtest paired                    # requests waiting, each with its code
+wjtest paired allow <id>         # after comparing the code: it may test
+wjtest paired allow <id> --control   # it may manage the node too
+wjtest paired deny <id>
+```
+
+Both sides show the same code, made from both certificates' fingerprints: something in
+between would make them differ. Your daemon adds the node when it hears the answer. A request
+waits 30 minutes; the node takes them whenever its remote access is on.
+
+For a computer that can't wait for an answer, or for scripts, the node can make a **pairing
+code** instead, which pairs at once:
+
+```sh
+wjtest paired code [--control]   # on the node: a one-time code, valid 15 minutes
+wjtest pair wjtest-pair:...      # on your computer
+```
+
+The code carries the node's address, its certificate's fingerprint and a one-time secret. The
+pairing port checks the secret, and your daemon checks the node's certificate against the
+fingerprint before sending anything.
+
+### Test and control
+
+The node decides, at any time, what each paired computer may do:
+
+- **Test**: lease and use its machines: VMs, containers, their screens and files.
+- **Control**: manage it too: machines, images, storage, other computers' leases, pairings and
+  updates. Control includes test.
+- Neither: the computer stays paired but **paused**, and is told so.
+
+```
+                     paused     test      control
+  lease, use VMs       ✗         ✓          ✓
+  screens, files       ✗         ✓          ✓
+  machines, images     ✗         ✗          ✓
+  others' leases       ✗         ✗          ✓
+  pairings, updates    ✗         ✗          ✓
+```
+
+```sh
+wjtest paired set mac1 --control         # or --no-control, --test, --no-test
+wjtest paired rename mac1 studio-mac
+wjtest paired unpair mac1                # cut off at once, open connections too
+```
+
+In the UI, Settings › Access lists the paired computers with a Test and a Control switch each.
+A computer with control of a node can do all of this from its own UI (pick the node in the
+Settings sidebar), or with `--node N` on `paired`. It's asked first before taking its own
+control away. Its AI agents also go by its allowances on the node (see
+[A whole lab](agents.md#a-whole-lab)).
+
+Each paired computer may have up to 3 leased VMs at once, and, without control, 3 kept VMs and
+50 GiB of kept VMs and saved layers. Settings › System › Limits sets these defaults; **Limits…**
+on a computer's row in Settings › Access (or `wjtest paired set mac1 --vms 6`, `--kept`,
+`--kept-gb`, `default` to clear) gives one computer its own. This computer's own user has no
+VM count limit: memory and slots decide.
+
+An engine can also be kept off the network altogether: its **Remote access** switch, beside the
+title of its page on Machines (or `[engines]` in config.toml), leaves it to this computer's
+own user, whatever access a paired computer has.
+
+A computer is paired under its own name (its `[node] name`, or its host name), so leases and
+VMs it makes on the node carry that name. Settings › Remote computers shows, for each node,
+what it lets this computer do.
+
+## Using other nodes
+
+```sh
+wjtest node list                 # the nodes this computer uses, each checked
+wjtest node rm lab1
+wjtest leases                    # yours, here and there
+```
+
+- Refs on a node start with its name: `lab1/alma-10-gnome` is a machine there,
+  `lab1/alma-10-gnome/l-ab12` a leased VM. These work: `lease`, `release`, `extend`,
+  `deploy`, `check`, `task`, `ssh`, `cp`, `shot`, `prepare`, `run --on`, `vm
+  up|down|kill|reset|discard|create|update|rm`.
+- A project's `[targets]` can name node machines, so `wjtest test` covers them.
+- In the UI, the node has its own group in the Machines sidebar, and Running, Start, Activity and Errors include it.
+- In Settings › Remote computers, a node this computer has control of has **Restart wjtest…** in its
+  menu: its wjtestd starts again with the code installed there (after an update), and its tray
+  and desktop widget too ([The daemon](daemon.md#restarting-it)).
+- Containers run where the CLI is; they aren't leased on other nodes.
+- A node's physical machines are for that computer's own users, and for the paired computers
+  it shares one with (`wjtest physical share <machine> <computer>...` there; see
+  [Physical machines](physical-machines.md#sharing-one-through-a-node)).
+
+### What you may do on a node
+
+| | Test | The lease's holder | Control |
+|---|---|---|---|
+| Lease, watch screens read-only, see who holds what | ✓ | ✓ | ✓ |
+| Hold, SSH to, type into, save a layer from an instance | | ✓ | |
+| Stop, reset, release, extend a lease | | ✓ | ✓ |
+| Manage images, machines, containers, layers, pairings | | | ✓ |
+
+The holder can hand input on an instance's screen to someone else ("pair") and take it back;
+the lease stays theirs. A VM without a lease (a kept one) belongs to whoever made it.
+
+Layers are shared on a node: any paired computer can start a VM on any layer, another's saved
+layer included, and so can look at its files in the file browser. Only a saved layer's owner
+(or a computer with control) changes or deletes it. A VM's own disk and a diff of disks are
+private to its owner and computers with control. Don't save a layer with secrets in it on a shared node.
+
+Requests from other computers run as that computer: its leases, holds and jobs. Its
+environment is ignored, so its VMs run headless and quiet on the node. Computers without
+control can keep at most 3 VMs and 50 GiB of kept VMs and saved layers, unless the node says
+otherwise ([Test and control](#test-and-control)).
+
+### Giving a node your images
+
+A node needs a machine's image before it can lease it. Instead of building it there (an hour
+and a 5 GB download for Windows), a computer with control of the node can copy one built here:
+
+```sh
+wjtest image push lab1 debian-13-xfce                      # the current version
+wjtest image push lab1 windows11 --version 20261126.2      # another one
+wjtest image push lab1 debian-13-xfce --abort              # throw away an unfinished push
+```
+
+- What goes: the image version's base and setup layers and their records, and the machine's
+  definition if the node doesn't have it (its blueprint must be there). Project layers are
+  built on the node when first used.
+- It goes through wjtestd's link to the node, compressed and skipping holes in sparse files.
+  If it stops (Ctrl+C, a dropped link), the same command carries on from where it stopped.
+- The node checks every file's SHA-256 before the version goes into place.
+- The version becomes current there if it's newer than the node's current one, or the node has
+  none. `--current` and `--not-current` decide it yourself.
+- If the node has a same-named machine of another blueprint, system or CPU, the push is refused.
+
+The image's setup layer trusts this computer's guest SSH key, so the key goes too. A node
+with no key of its own, or with no images yet, takes it as its own. If the node's own images
+trust a different key, the node keeps the image's key beside its own: the image records which
+it trusts, and wjtest offers that key first to its VMs (and the node's keys to its users' SSH
+through the relay). Copied on from there, the image takes that key with it. `--replace-key`
+makes the image's key the node's own instead; the old one is kept beside it, renamed, and the
+node's own images stop letting wjtest in until they're rebuilt. Every computer
+paired with the node can fetch its guest key for SSH through the relay, so only push to nodes
+whose paired computers you'd trust with SSH into the node's guests.
+
+### Copying layers, VMs and Docker images
+
+`wjtest copy` copies any of these, between this computer and its nodes, either way, or from
+one node to another:
+
+```sh
+wjtest copy image debian-13-xfce --to lab1                  # what image push does
+wjtest image pull lab1 windows11                            # lab1's current windows11 image, here
+wjtest copy layer debian-13-xfce/mybuild --to lab1          # a saved (or project, environment) layer
+wjtest copy vm macos-15/work --from mac1 --to mac2 --as work2   # a kept VM, node to node
+wjtest copy docker 3f2a9c1e0b7d --to lab1                   # a Docker tools layer or saved container
+```
+
+In the web UI, **Copy to…** in the menu of an image version, a layer, a stopped kept VM, a Docker
+tools layer or a saved container does the same, as a job (Activity).
+
+- `--from` and `--to` take a node's name or `here`; the one left out is this computer. This
+  computer must have control of each node involved.
+- What it stands on goes first where the other side lacks it: a layer's image and the layers
+  under it, a VM's layer. A unit the other side has under the same name only counts if its disk
+  is the same (two computers that each built `20261126` have different images): otherwise the
+  copy is refused.
+- A VM must be stopped (and not suspended), and only kept VMs are copied. Where it lands it's
+  kept and yours; a VM of that name there refuses the copy (`--as` names it otherwise). Its
+  logs, forwarded ports and lab connections stay behind.
+- Node to node, the bytes pass through this computer (read from one, written to the other); none
+  are kept here.
+- macOS images, layers and VMs go between Apple silicon Macs. Their disks are clones of the one
+  under them, so only the blocks that differ from it are sent; the other Mac clones its own copy
+  and writes those into it.
+- Docker: `docker save` of the layer and the images under it down to its setup, one archive,
+  loaded on the other side. Its records (what tools it has, saved containers' names) come too;
+  which runs used it doesn't. The other side must have the Docker target. A CPU other than its
+  engine's is said: the image runs emulated, if at all.
+- Resumable and checked as image push is. `--abort` throws an unfinished copy away;
+  `--no-compress` sends the bytes as they are.
+
+## Where tests run
+
+A target can name its computer, or be placed for you.
+
+```sh
+wjtest lease mac1/macos-15          # pinned to mac1
+wjtest lease macos-15 --node mac1   # the same
+wjtest lease macos-15               # this computer
+wjtest lease macos-15 --auto        # the first computer, in your preferred order, that can run it now
+wjtest test --auto
+```
+
+```
+  wjtest lease macos-15 --auto
+     preferred order:   local ──► mac1 ──► mac2
+                          │         │
+                 not built here   built, native, memory free ✓  ──► leased on mac1
+```
+
+With `--auto` (or `[placement] auto = true` in `config.toml`, to make it the default), the
+candidates are this computer and the remote ones, in the preferred order. The first where
+the machine is built, runs natively (unless `--emulated`) and can start now (memory, slots,
+your lease limit, nobody queued) is chosen. If none can start now, it's the first where it
+runs, and the lease queues there. A same-named machine of another blueprint, desktop or CPU
+is never a candidate, and nothing is built automatically.
+
+```sh
+wjtest locations                    # this computer and the remote ones: free memory, slots, what's built
+wjtest locations macos-15 --json
+wjtest locations order mac1 local   # set the preferred order (`local` is this computer)
+wjtest where macos-15               # where it would land now, and why the others were skipped
+```
+
+## Setting up a dedicated node
+
+Any computer can share by turning sharing on. `node install` is for one that shares
+unattended: it runs wjtestd from boot as a service user of its own.
+
+```sh
+sudo wjtest node install --print     # what it would do
+sudo wjtest node install             # a system service as the user wjtest, data in /var/lib/wjtest
+```
+
+| Option | Meaning |
+|---|---|
+| `--listen ADDR` | The network address (default `0.0.0.0:7311`). |
+| `--name N` | The node's name in pairing codes (default: the host name). |
+| `--enrol-port N` | The pairing port (default 7312). |
+| `--set KEY=VALUE` | More `[node]` settings. |
+
+It prints how to pair the first computer with control of it. On a Mac it also sets up automatic login, no
+sleep and the firewall (see [macOS](macos.md#a-mac-as-a-shared-node)).
+
+`wjtest doctor` on a node also lists everything listening on the network, and warns about
+anything that isn't wjtest's or loopback.
+
+`wjtest cert rotate` makes a new key and certificate for this computer. It has to pair again
+with every node, and every computer paired with it has to pair again too.
+
+## Updating a node
+
+A computer with control of a node can send it new wjtest code: the version that computer
+runs.
+
+```sh
+wjtest node update <node>          # sent, checked there, switched to when nothing runs there
+wjtest node update <node> --now    # switched to at once, stopping what runs there
+```
+
+In the UI, a node's menu in Settings › Remote computers has **Update wjtest…**. A node whose
+version isn't this computer's is marked there.
+
+What happens:
+
+```
+  pack (~1 MB) ──► send ──► node stages it ──► does it start? ──no──► refused, nothing changed
+                                                   │ yes
+                                     wait until nothing runs there
+                                                   │
+                                     switch, restart the daemon ──► up within 2 min?
+                                                                       │ no
+                                                                  old code put back
+```
+
+1. **This computer packs its own wjtest package** (the directory wjtest runs from) and its
+   version file, and sends them to the node. It's about 1 MB.
+2. **The node stages it** beside its own package and checks that it starts. A separate Python
+   process imports the new code's command line and daemon. If that fails, for example a new
+   dependency isn't installed there, the node refuses and says what's missing. Nothing has
+   changed yet.
+3. **It switches when nothing runs there:** no jobs, no leased machines. The update waits
+   until then, and `wjtest node update` says what it's waiting for. Then the new package
+   takes the place of the old one and the daemon starts again in place, as **Restart
+   wjtest…** does. That keeps it in the same service and, on a Mac, in the node user's
+   desktop session.
+4. **If the new daemon doesn't come up** within two minutes, the old code is put back, and
+   the service manager's next start runs it. `wjtest node update` and the UI say so.
+
+It works whether the node runs an installed package or an editable checkout: what's replaced
+is the directory wjtest is imported from. That directory, and the one around it, must be
+writable by the user the node's daemon runs as.
+- **Shared checkout:** if the install is in a checkout another user of the same group syncs
+  into, as a developer's might be, the new code keeps that group and stays writable by it.
+- **New dependencies aren't installed:** install them on the node by hand. The check in step
+  2 names what's missing.
+
+`[node] updates = "off"` in the node's `config.toml` refuses updates. The default lets
+computers with control send them.
+
+## The host's own screen
+
+The UI's **Screen** page shows a computer's own desktop: wjtestd relays the computer's VNC
+server (`127.0.0.1:5900` by default) to the browser, as it relays a VM's screen.
+
+```sh
+wjtest screen status
+wjtest screen password <pw>      # give wjtestd the VNC server's password (or - to read stdin)
+wjtest screen password --clear
+wjtest screen policy admins|users|off
+```
+
+| Who | May |
+|---|---|
+| This computer's own user | type and click, always |
+| Whoever holds the host lease (**Take control**) | type and click; the lease is exclusive, queued and timed like a VM's |
+| Computers with control | watch, and take the lease for input |
+| Other paired computers | nothing; with `policy users` they may take the lease too |
+
+The policy is `[node] host_screen`, and the VNC server's address `[node] host_screen_vnc`.
+On a Mac, `node install --screen` turns on Screen Sharing with a password wjtestd holds, and
+a `pf` rule so it's reachable only through wjtestd.
+
+## A shell on a node
+
+```sh
+wjtest term --on pi                      # a shell on the computer pi itself
+wjtest term --on pi -- uptime            # a command there; its exit code is wjtest's
+wjtest term --on node:pi                 # the node, said outright
+```
+
+If a node has the name of something on this computer (a Docker target, a machine, an alias),
+a bare name is refused rather than guessed, and the message lists each meaning with the
+prefix that picks it: `node:` for the node, `vm:` for a machine or an alias of one (or of a
+VM's environment), `docker:` for a target or an alias of one (or of a container layer).
+
+It's the terminal the node's UI opens, relayed by your wjtestd: a login shell as the node's
+wjtestd user, in its home, with no SSH or key. It's for computers with control of the node, and off for everyone
+with `[node] host_terminal = "off"` there. Nothing is leased and no folder goes along. It
+doesn't open on this computer itself, and running a command needs the node's wjtestd to be as
+new as yours (`wjtest node update`). AI agents need the `screen` permission for it, as for the
+host's screen.
+
+## The UI on your local network
+
+Open the UI from a phone or another computer on the same network, with nothing installed
+there:
+
+```sh
+wjtest lan on [--port 7314]      # HTTPS on every address of this computer
+wjtest pair                      # a one-time QR code, valid 10 minutes
+wjtest lan status | off
+```
+
+Or **Settings** › **Paired devices**. Scan the code with the device: it opens the UI and
+pairs. The code is in the link's fragment, which browsers never send over the network; the
+page claims it, and the device gets its own token in a secure, HttpOnly cookie. The browser
+asks once per device whether to trust the daemon's certificate.
+
+Each paired device is listed with its name, when it paired and was last seen, and from where,
+and can be revoked. A request without a paired device's cookie gets only the page, which
+explains how to pair.

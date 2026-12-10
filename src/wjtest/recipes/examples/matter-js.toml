@@ -1,0 +1,94 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:matter-js` runs it from a terminal.
+description = "Matter.js: a 2D physics engine for the web; it builds its demo page"
+git = "https://github.com/liabru/matter-js"
+ref = "0.20.0"
+on = ["docker:debian-13-xfce"]
+timeout = "20m"
+# Every system: Node and npm. Its build is webpack 4, which wants OpenSSL's legacy hashes from
+# a newer Node (--openssl-legacy-provider). The demo is built from the library's source (its
+# library build asks git for the commit, and a run's copy of the source has no .git). The demo is a folder of static files: index.html
+# opens in any browser, from the disk. Linux (Debian, Ubuntu): the distribution's Node.
+packages = ["nodejs", "npm", "zip", "git", "ca-certificates"]
+
+# Its parts, a tick each in Start's Plan: build, then package
+# (what a machine without the build's tools runs: the artifacts).
+
+[[steps]]
+name = "build"
+os = ["linux", "macos"]
+run = '''
+set -e
+export NODE_OPTIONS=--openssl-legacy-provider
+npm ci --no-audit --no-fund
+npm run build-demo
+'''
+
+[[steps]]
+name = "package"
+os = ["linux", "macos"]
+artifacts = ["matter-js-demo.zip"]
+run = '''
+set -e
+rm -rf matter-js-demo && cp -R demo matter-js-demo
+rm -rf matter-js-demo/src
+zip -qr matter-js-demo.zip matter-js-demo
+ls -la matter-js-demo.zip
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+run = '''
+$env:NODE_OPTIONS = '--openssl-legacy-provider'
+npm ci --no-audit --no-fund
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+if (Test-Path demo\js) { Remove-Item -Recurse -Force demo\js }
+npx webpack --no-hot --no-watch --config webpack.demo.config.js --mode=production
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "package"
+os = "windows"
+artifacts = ["matter-js-demo.zip"]
+run = '''
+if (Test-Path matter-js-demo) { Remove-Item -Recurse -Force matter-js-demo }
+Copy-Item -Recurse demo matter-js-demo
+Remove-Item -Recurse -Force matter-js-demo\src
+Compress-Archive -Path matter-js-demo -DestinationPath matter-js-demo.zip -Force
+Get-ChildItem matter-js-demo.zip
+'''
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "Matter.js"
+summary = "A 2D rigid-body physics engine for the web, and its demo page: ragdolls, Newton's cradle, a car, a bridge, stacks and chains, all draggable with the mouse (JavaScript, npm, webpack)."
+home = "https://brm.io/matter-js/"
+license = "MIT"
+makes = ["matter-js-demo.zip: the demo page and its scripts, to open from the disk (index.html)"]
+try = "Unpack it on a machine with a desktop and open matter-js-demo/index.html in a browser (Start › File, from the run's artifacts). Its menu at the top picks a demo; drag anything with the mouse."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "under 1 min"
+tried = "2026-12-08: built the web app (not opened in a browser)"
+
+[[example.targets]]
+label = "Windows 11 (VM)"
+os = "windows"
+on = "node@vm:windows-11"
+time = "about 4 min"
+tried = "2026-12-08: built the web app (not opened in a browser)"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "node@vm:macos-26"
+time = "under 1 min"
+tried = "2026-12-08: built the web app (not opened in a browser) (on mac1)"

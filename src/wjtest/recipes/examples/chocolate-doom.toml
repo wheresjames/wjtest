@@ -1,0 +1,161 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:chocolate-doom` runs it from a terminal.
+description = "Chocolate Doom: Doom as it was in 1993; it builds the game and packs it with Freedoom's free levels"
+git = "https://github.com/chocolate-doom/chocolate-doom"
+ref = "chocolate-doom-3.1.1"
+on = ["docker:debian-13-xfce"]
+timeout = "20m"
+# Linux (Debian, Ubuntu): CMake and SDL2 with its mixer and network libraries. macOS: the same
+# from Homebrew. Doom's own levels aren't free: Freedoom's are, downloaded here (its 0.13.0
+# release) and packed in beside the game with a script that plays them.
+[packages]
+apt = ["gcc", "make", "cmake", "pkg-config", "python3", "libsdl2-dev", "libsdl2-mixer-dev", "libsdl2-net-dev",
+       "libsamplerate0-dev", "libpng-dev", "curl", "ca-certificates", "unzip", "patchelf"]
+brew = ["sdl2", "sdl2_mixer", "sdl2_net", "libsamplerate", "libpng", "dylibbundler"]
+
+# Two parts, a tick each in Start's Plan: build (the game) and package (Freedoom, the
+# libraries it needs and an archive, each system's own, its artifact). Try it installs that.
+
+[[steps]]
+name = "build"
+os = ["linux", "macos"]
+run = '''
+set -e
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+'''
+
+# Windows (PowerShell): built in MSYS2's shell (UCRT64) with its SDL2, as Chocolate Doom's CI
+# does; the folder gets the DLLs the game needs, SDL3's too (MSYS2's SDL2 is sdl2-compat, which
+# opens SDL3.dll as it starts). No double quotes in msys2's command: cmd would split it there.
+[[steps]]
+name = "MSYS2 tools"
+os = "windows"
+cache = "layer"
+run = '''
+& C:\tools\msys2\msys2.cmd 'pacman -S --needed --noconfirm --noprogressbar unzip mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-SDL2_mixer mingw-w64-ucrt-x86_64-SDL2_net mingw-w64-ucrt-x86_64-libsamplerate mingw-w64-ucrt-x86_64-libpng'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+run = '''
+# MSYS2's SDL2_mixer is found through its config file, which needs FluidSynth, which needs OpenMP
+# for C++: C++ is turned on for the configure (the project is C only). Else the config gives up
+# after making SDL2_mixer::SDL2_mixer, and the project's find module, tried next, can't make it.
+Set-Content -Encoding ascii enable-cxx.cmake 'enable_language(CXX)'
+msys2 'cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON -DCMAKE_PROJECT_INCLUDE=$(cygpath -m $PWD)/enable-cxx.cmake && cmake --build build'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "package"
+os = "linux"
+artifacts = ["chocolate-doom-linux.tar.gz"]
+run = '''
+set -e
+curl -fsSL -o freedoom.zip https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip
+unzip -oq freedoom.zip
+rm -rf chocolate-doom && mkdir chocolate-doom
+cp build/src/chocolate-doom build/src/chocolate-setup chocolate-doom/
+cp freedoom-0.13.0/freedoom1.wad freedoom-0.13.0/freedoom2.wad chocolate-doom/
+cp freedoom-0.13.0/COPYING.txt chocolate-doom/FREEDOOM-COPYING.txt
+printf '#!/bin/sh\n# Freedoom: Phase 2 (Doom II levels); freedoom1.wad is Phase 1 (Doom'"'"'s)\ncd "$(dirname "$0")" && exec ./chocolate-doom -iwad freedoom2.wad "$@"\n' > chocolate-doom/play.sh
+chmod +x chocolate-doom/play.sh
+wjtest-bundle chocolate-doom/chocolate-doom chocolate-doom/chocolate-setup
+tar czf chocolate-doom-linux.tar.gz chocolate-doom
+ls -la chocolate-doom-linux.tar.gz
+'''
+
+# macOS: wjtest-bundle puts Homebrew's libraries in libs/ (and SDL3, which Homebrew's SDL2,
+# sdl2-compat, opens by name), and signs everything again.
+[[steps]]
+name = "package"
+os = "macos"
+artifacts = ["chocolate-doom-macos.tar.gz"]
+run = '''
+set -e
+curl -fsSL -o freedoom.zip https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip
+unzip -oq freedoom.zip
+rm -rf chocolate-doom && mkdir chocolate-doom
+cp build/src/chocolate-doom build/src/chocolate-setup chocolate-doom/
+cp freedoom-0.13.0/freedoom1.wad freedoom-0.13.0/freedoom2.wad chocolate-doom/
+cp freedoom-0.13.0/COPYING.txt chocolate-doom/FREEDOOM-COPYING.txt
+printf '#!/bin/sh\ncd "$(dirname "$0")" && exec ./chocolate-doom -iwad freedoom2.wad "$@"\n' > chocolate-doom/play.sh
+chmod +x chocolate-doom/play.sh
+cd chocolate-doom
+wjtest-bundle chocolate-doom chocolate-setup
+cd ..
+tar czf chocolate-doom-macos.tar.gz chocolate-doom
+ls -la chocolate-doom-macos.tar.gz
+'''
+
+[[steps]]
+name = "package"
+os = "windows"
+artifacts = ["chocolate-doom-windows.zip"]
+run = '''
+Invoke-WebRequest -UseBasicParsing -OutFile freedoom.zip https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip
+Expand-Archive -Force freedoom.zip .
+New-Item -ItemType Directory -Force chocolate-doom | Out-Null
+Copy-Item build\src\chocolate-doom.exe, build\src\chocolate-setup.exe chocolate-doom\
+Copy-Item freedoom-0.13.0\freedoom1.wad, freedoom-0.13.0\freedoom2.wad chocolate-doom\
+Copy-Item freedoom-0.13.0\COPYING.txt chocolate-doom\FREEDOOM-COPYING.txt
+Set-Content -Encoding ascii chocolate-doom\play.cmd "@echo off`r`ncd /d %~dp0`r`nstart `"`" chocolate-doom.exe -iwad freedoom2.wad %*"
+wjtest-bundle chocolate-doom
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Compress-Archive -Path chocolate-doom -DestinationPath chocolate-doom-windows.zip -Force
+Get-ChildItem chocolate-doom, chocolate-doom-windows.zip
+'''
+
+# Tried on a fresh machine of each system after the build (wjtest's try stage): what it made,
+# unpacked or copied in, started in its own folder, and still running after the wait; a screenshot.
+[install]
+linux = "chocolate-doom-linux.tar.gz"
+macos = "chocolate-doom-macos.tar.gz"
+windows = "chocolate-doom-windows.zip"
+
+[try]
+app = { linux = "~/Applications/chocolate-doom-linux/chocolate-doom/chocolate-doom", macos = "~/Applications/chocolate-doom-macos/chocolate-doom/chocolate-doom", windows = "~/AppData/Local/Programs/chocolate-doom-windows/chocolate-doom/chocolate-doom.exe" }
+args = ["-iwad", "freedoom2.wad"]
+wait = "20s"
+
+[stages]
+try = ["vm:debian-13-xfce", "vm:windows-11", "vm:macos-26"]
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "Chocolate Doom"
+summary = "Doom as it was played in 1993, faithfully: the same bugs, the same look, the same sound (C, CMake, SDL2). The run downloads Freedoom, free levels made for Doom's engine, and packs it in."
+home = "https://www.chocolate-doom.org"
+license = "GPL-2.0"
+makes = [
+  "Linux: chocolate-doom-linux.tar.gz; macOS: chocolate-doom-macos.tar.gz: the game, its setup program and Freedoom (./play.sh)",
+  "Windows: chocolate-doom-windows.zip, with the DLLs it needs (play.cmd)",
+]
+try = "Unpack it on a machine with a desktop (Start › File, from the run's artifacts) and start play.sh, or play.cmd on Windows. The arrow keys move, Ctrl fires, Space opens doors; Esc is the menu."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 1 min"
+tried = "2026-12-09: built and packed with its libraries; in a plain Debian 13 XFCE desktop every library each program links is found; started from it on a fresh Debian 13 XFCE VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "Windows 11 (VM): MSYS2"
+os = "windows"
+on = "msys2-cmake@vm:windows-11"
+time = "about 3 min"
+tried = "2026-12-09: built and packed with the DLLs it needs; every DLL its programs import is Windows' own or in the package; started from it on a fresh Windows 11 VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "macOS 26 (VM): with its libraries"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = "about 5 min"
+tried = "2026-12-09: built and packed with its libraries; it links nothing outside macOS and its package; started from it on a fresh macOS 26 VM, still running after 20 s (try stage) (on mac1)"

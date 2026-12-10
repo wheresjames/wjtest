@@ -1,0 +1,57 @@
+# What the systems wjtest runs do on the network by themselves (netwatch.classify): time,
+# updates, connectivity checks, certificate checks, telemetry. Folded away in the Network tab
+# and reports as "the system's own", so a project's traffic comes first. A project adds its
+# own patterns with [network] system = [...] in wjtest.toml.
+#
+# processes: names as the trace gives them (Linux: the kernel's 15 characters; Windows: the
+# program's name without .exe; macOS: 16 characters), any case; a longer name here also
+# matches it cut at 15 and 16 characters. A connection or lookup is the system's when every
+# process behind it is one of these (and none is the project's).
+# hosts: glob patterns for the name (TLS, HTTP, DNS) when the processes aren't known.
+
+processes = [
+  # Linux
+  "systemd-timesyn", "systemd-resolve", "sd-resolve", "systemd-network", "NetworkManager", "dhclient", "dhcpcd",
+  "chronyd", "ntpd", "avahi-daemon", "cups-browsed", "packagekitd", "apt", "apt-get", "http", "https",
+  "unattended-upgr", "apt.systemd.daily", "dnf", "dnf5", "rpm-ostree", "snapd", "fwupd", "fwupdmgr",
+  "gnome-software", "plasma-discover", "geoclue", "gvfsd-network", "evolution-sourc", "goa-daemon",
+  "tracker-miner-f", "ubuntu-advantag", "motd-news", "update-notifier", "whoopsie", "kerneloops", "abrt-dump-journ",
+  "gnome-shell", "plasmashell", "kded6", "kded5", "xdg-desktop-por", "pipewire", "wireplumber",
+  # Windows
+  "svchost", "lsass", "services", "System", "MicrosoftEdgeUpdate", "msedge", "msedgewebview2", "SearchApp",
+  "SearchHost", "SearchIndexer", "StartMenuExperienceHost", "ShellExperienceHost", "explorer", "OneDrive",
+  "MsMpEng", "MpCmdRun", "NisSrv", "smartscreen", "WaaSMedicAgent", "wuauclt", "UsoClient", "MoUsoCoreWorker",
+  "TiWorker", "TrustedInstaller", "backgroundTaskHost", "CompatTelRunner", "DeviceCensus", "SystemSettings",
+  "taskhostw", "RuntimeBroker", "sihclient", "WidgetService", "Widgets", "PhoneExperienceHost", "SecurityHealthService",
+  "spoolsv", "OfficeClickToRun", "GameBar", "Teams", "ms-teams",
+  # build tools' own telemetry (Visual Studio's C++ compiler)
+  "vctip",
+  # macOS
+  "kernel_task", "mDNSResponder", "trustd", "cloudd", "nsurlsessiond", "apsd", "timed", "configd", "symptomsd",
+  "networkserviceproxy", "CloudTelemetryService", "NewsToday2", "idleassetsd", "AssetCacheLocatorService",
+  "mobileassetd", "softwareupdated", "akd", "identityservicesd", "parsecd", "rapportd", "sharingd", "locationd",
+  "commerce", "storedownloadd", "appstoreagent", "assistantd", "siriknowledged", "suggestd", "bird",
+  "triald", "remindd", "callservicesd", "itunescloudd", "weatherd", "geod", "netbiosd", "ControlCenter",
+  "AMPLibraryAgent", "searchpartyd", "fmfd", "findmydeviced", "nehelper", "nesessionmanager", "syspolicyd",
+  "amsengagementd", "swtransparencyd", "adprivacyd", "promotedcontentd", "analyticsd", "SubmitDiagInfo",
+]
+
+hosts = [
+  # time
+  "*.pool.ntp.org", "pool.ntp.org", "ntp.ubuntu.com", "time.windows.com", "*.time.windows.com", "time.cloudflare.com",
+  # Linux distributions: packages, updates, connectivity checks, news
+  "*.debian.org", "deb.debian.org", "*.ubuntu.com", "*.canonical.com", "*.snapcraft.io", "*.launchpad.net",
+  "*.fedoraproject.org", "*.fedoraproject.com", "*.redhat.com", "*.rockylinux.org", "*.almalinux.org",
+  "nmcheck.gnome.org", "*.gnome.org", "*.kde.org", "*.flathub.org", "*.fwupd.org",
+  # Windows: updates, telemetry, store, sign-in, search, certificates
+  "*.microsoft.com", "*.windowsupdate.com", "*.windows.com", "*.windows.net", "*.msftconnecttest.com",
+  "*.msftncsi.com", "*.live.com", "*.live.net", "*.msn.com", "*.bing.com", "*.bing.net", "*.office.net",
+  "*.office.com", "*.office365.com", "*.skype.com", "*.azureedge.net", "*.akamaized.net", "*.akadns.net",
+  "*.msedge.net", "*.trafficmanager.net", "*.events.data.microsoft.com", "wpad", "wpad.*",
+  # Apple: iCloud, updates, push, telemetry, its CDN
+  "*.apple.com", "*.icloud.com", "*.apple-dns.net", "*.aaplimg.com", "*.mzstatic.com", "*.cdn-apple.com",
+  "*.icloud-content.com", "*.apple-cloudkit.com", "*.itunes.apple.com",
+  # certificate checks (OCSP, CRLs)
+  "ocsp.*", "*.ocsp.*", "crl.*", "crls.*", "*.digicert.com", "*.sectigo.com", "*.comodoca.com", "*.globalsign.com",
+  "*.entrust.net", "*.letsencrypt.org", "*.lencr.org", "*.ssl.com", "*.pki.goog", "*.verisign.com",
+]

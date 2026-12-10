@@ -1,0 +1,17 @@
+# macos-26: macOS 26 Tahoe as a test machine, on a Mac with Apple silicon that runs macOS 26 or
+# newer (Virtualization.framework installs only what its host can run).
+#
+# Extends the macOS family (macos). Its own: Apple's restore image (IPSW), pinned to 26.6.2
+# (25G83), and Setup Assistant's typed answers (install/setup.toml): the tester user, no Apple
+# Account, no analytics or location. Apple's licence allows macOS VMs on Apple hardware, two at
+# a time per Mac.
+format = 1
+
+[blueprint]
+name = "macos-26"
+version = "1"
+description = "macOS 26 Tahoe"
+extends = "macos"
+
+[source]
+url = "https://updates.cdn-apple.com/2026SummerFCS/fullrestores/140-75212/A2A24B94-1FC1-45A3-93F7-C51B02AF1F4D/UniversalMac_26.6.2_25G83_Restore.ipsw"

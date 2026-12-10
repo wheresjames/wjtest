@@ -1,0 +1,19 @@
+# macOS 27, provisioned (a macOS 27 Mac: Virtualization.framework made tester at first boot,
+# logged in automatically, Remote Login on; providers/vz.py): no Setup Assistant to answer. What
+# is left is letting wjtest in: Terminal, and recipes/macos/bootstrap.sh as root ({bootstrap}).
+# Terminal is opened by its path from Finder's Go to Folder: on a first login Spotlight may
+# still be indexing. Terminal is quit and Finder's window closed afterwards, so neither comes
+# back at each login of the image.
+
+[[step]]
+name = "Desktop"
+# tester's desktop, once the first login has settled (Finder frontmost). The boot screen (the
+# logo, a bar that creeps) looks settled to <settle>: wait for it to change into the desktop
+# (a big change), then for that to settle, and a moment for Finder.
+keys = "<screen 900><settle 60><change 900><settle 120><wait 30>"
+
+[[step]]
+name = "Terminal: wjtest's way in"
+keys = """<cmd-s-g><wait 5>/System/Applications/Utilities/Terminal.app<enter><wait 5><cmd-o><wait 15>\
+echo {bootstrap} | base64 -D | gunzip > /tmp/wjtest-bootstrap.sh && sudo sh /tmp/wjtest-bootstrap.sh\
+<enter><wait 3>{password}<enter><wait 20><cmd-q><wait 3><cmd-w><wait 2>"""

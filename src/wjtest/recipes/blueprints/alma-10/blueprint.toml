@@ -1,0 +1,31 @@
+# alma-10: AlmaLinux 10, compatible with Red Hat Enterprise Linux 10, for enterprise desktops.
+# GNOME on Wayland only: RHEL 10 has no X11 session (Xwayland runs X11 apps).
+format = 1
+
+[blueprint]
+name = "alma-10"
+version = "1"
+description = "AlmaLinux 10"
+
+[source]
+kind = "cloud-image"
+url = "https://repo.almalinux.org/almalinux/10/cloud/x86_64/images/AlmaLinux-10-GenericCloud-latest.x86_64.qcow2"
+
+[source.aarch64]
+url = "https://repo.almalinux.org/almalinux/10/cloud/aarch64/images/AlmaLinux-10-GenericCloud-latest.aarch64.qcow2"
+
+[access]
+kind = "cloud-init"
+
+[system]
+family = "dnf"
+repos = ["dnf -y install epel-release", "/usr/bin/crb enable", "dnf -y install https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-10.noarch.rpm"]
+disk = "32G"
+
+[desktops.gnome]
+description = "AlmaLinux 10, GNOME"
+packages = ["@workstation-product-environment"]
+packages_aarch64 = ["@graphical-server-environment"]
+dm = "gdm"
+wayland = "gnome"
+default = "wayland"

@@ -1,0 +1,4 @@
+# A test machine: Ubuntu 24.04 LTS with GNOME 46, X11 and Wayland sessions. The most used GNOME;
+# ships the AppIndicator extension, so the tray works.
+from = "ubuntu-24.04"
+desktop = "gnome"

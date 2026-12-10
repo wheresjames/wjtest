@@ -1,0 +1,36 @@
+# arch: a built-in blueprint: Arch Linux from its official cloud image,
+# the pacman family. Rolling: a machine built today and one built next
+# month are different systems; `wjtest vm update arch-xfce` makes a new version.
+format = 1
+
+[blueprint]
+name = "arch"
+version = "2"
+description = "Arch Linux (rolling)"
+
+[source]
+kind = "cloud-image"
+url = "https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2"
+
+[access]
+kind = "cloud-init"
+
+[system]
+family = "pacman"
+disk = "32G"
+
+# Rolling: the newest Plasma and GNOME, as upstream releases them (breakage shows here
+# first). Both on Wayland only: Arch ships neither an X11 Plasma nor an X11 GNOME session.
+[desktops.kde]
+description = "Arch Linux, KDE Plasma 6"
+packages = ["plasma-desktop", "sddm", "konsole", "xorg-xwayland"]
+dm = "sddm"
+wayland = "plasma"
+default = "wayland"
+
+[desktops.gnome]
+description = "Arch Linux, GNOME"
+packages = ["gnome-shell", "gnome-session", "gnome-control-center", "gnome-terminal", "gdm", "xorg-xwayland"]
+dm = "gdm"
+wayland = "gnome"
+default = "wayland"

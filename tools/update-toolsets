@@ -1,0 +1,397 @@
+#!/usr/bin/env python3
+"""Brings the installer toolsets' pins up to date: for each entry of
+src/wjtest/recipes/toolsets.toml with a `github` repository, its newest release, and the
+sha256 of what its `url` names for each architecture (the release's own asset digests).
+Only the `version` and `sha256` lines change; the change is the catalog's diff, to review.
+
+  tools/update-toolsets            all of them
+  tools/update-toolsets uv pixi    these
+  --check                          only say what's newer (exit 1 when anything is)
+  --system windows,macos           only these (linux: the entries above; windows, macos: each
+                                   entry's [<id>.windows] and [<id>.macos] tables)
+
+Windows and macOS: each download from where its publisher says what's
+newest and what its checksum is: GitHub releases (their asset digests), nodejs.org, go.dev,
+static.rust-lang.org, Adoptium (Java), Maven Central. The version, sha256, url and extra lines
+of the table change. Apple's tools are the newest anyway; Qt stays on its LTS release (said, not
+changed); Microsoft's Build Tools are said when their download link names another file.
+
+GITHUB_TOKEN, when set, is sent (the API's rate limit for anonymous use is low)."""
+
+import argparse
+import json
+import os
+import re
+import sys
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from wjtest import toolsets  # noqa: E402
+
+CATALOG = toolsets.RECIPES / "toolsets.toml"
+args = None
+
+
+def latest(repo: str) -> dict:
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/latest",
+                                 headers={"Accept": "application/vnd.github+json", "User-Agent": "wjtest-update-toolsets"})
+    if os.environ.get("GITHUB_TOKEN"):
+        req.add_header("Authorization", f"Bearer {os.environ['GITHUB_TOKEN']}")
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def pins(t: dict, rel: dict) -> tuple[str, str | dict]:
+    """(version, sha256) for this release: the asset each architecture's URL names, its digest."""
+    version = rel["tag_name"].removeprefix(t.get("tag_prefix", ""))
+    digests = {a["name"]: (a.get("digest") or "").removeprefix("sha256:") for a in rel.get("assets", [])}
+    names = t.get("arch_names")
+
+    def digest(arch: str | None) -> str:
+        url = t["url"].format(version=version, arch=(names or {}).get(arch, arch))
+        asset = url.rsplit("/", 1)[1]
+        if not digests.get(asset):
+            raise SystemExit(f"{rel['html_url']}: no digest for {asset}")
+        return digests[asset]
+    return version, ({a: digest(a) for a in toolsets.ARCHES if a in t.get("arch", toolsets.ARCHES)} if names else digest(None))
+
+
+_cache: dict = {}
+
+
+def get(url: str, *, json_=True, github=False):
+    """A URL's content (JSON by default), each once."""
+    if url not in _cache:
+        h = {"User-Agent": "wjtest-update-toolsets"}
+        if github:
+            h["Accept"] = "application/vnd.github+json"
+            if os.environ.get("GITHUB_TOKEN"):
+                h["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
+        with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=60) as r:
+            data = r.read()
+        _cache[url] = json.loads(data) if json_ else data.decode(errors="replace")
+    return _cache[url]
+
+
+def gh(repo: str, what: str = "releases/latest"):
+    return get(f"https://api.github.com/repos/{repo}/{what}", github=True)
+
+
+def gh_digests(rel: dict) -> dict:
+    return {a["name"]: (a.get("digest") or "").removeprefix("sha256:") for a in rel.get("assets", [])}
+
+
+def arches(t: dict) -> list[str]:
+    return [a for a in toolsets.ARCHES if a in t.get("arch", toolsets.ARCHES)]
+
+
+def asset_of(url: str) -> str:
+    return urllib.parse.unquote(url.rsplit("/", 1)[1])
+
+
+def from_release(t: dict, rel: dict, version: str, url: str | None = None) -> dict:
+    """{version, sha256, url}: each arch's asset (url's name for it) in a GitHub release, its digest."""
+    url = url or t["url"]
+    digests = gh_digests(rel)
+    sha = {}
+    for a in arches(t):
+        name = asset_of(url.format(version=version, arch=t.get("arch_names", {}).get(a, a)))
+        if not digests.get(name):
+            raise SystemExit(f"{rel['html_url']}: no digest for {name}")
+        sha[a] = digests[name]
+    return {"version": version, "sha256": sha, "url": url}
+
+
+def tag_release(repo: str, prefix: str = "v"):
+    def find(t: dict, system: str) -> dict:
+        rel = gh(repo)
+        return from_release(t, rel, rel["tag_name"].removeprefix(prefix))
+    return find
+
+
+def poco(t: dict, system: str) -> dict:
+    rel = gh("pocoproject/poco")                            # poco-1.15.4-release
+    return from_release(t, rel, rel["tag_name"].removeprefix("poco-").removesuffix("-release"))
+
+
+def git_windows(t: dict, system: str) -> dict:
+    rel = gh("git-for-windows/git")
+    tag = rel["tag_name"]                                   # v2.56.1.windows.2
+    m = re.fullmatch(r"v(\d+\.\d+\.\d+)\.windows\.(\d+)", tag)
+    version = f"{m[1]}.{m[2]}" if m else tag
+    url = re.sub(r"/download/[^/]+/", f"/download/{tag}/", t["url"])
+    return from_release(t, rel, version, url)
+
+
+def python_standalone(t: dict, system: str) -> dict:
+    """The newest release's build of the same series (3.14.x)."""
+    rel = gh("astral-sh/python-build-standalone")
+    date = rel["tag_name"]
+    series = ".".join(str(t["version"]).split(".")[:2])
+    old_date = re.search(r"/download/(\d+)/", t["url"])[1]
+    url = t["url"].replace(old_date, date)
+    found = sorted({m[1] for a in rel["assets"] if (m := re.match(rf"cpython-({re.escape(series)}\.\d+)\+{date}-", a["name"]))},
+                   key=lambda v: [int(x) for x in v.split(".")])
+    if not found:
+        raise SystemExit(f"python-build-standalone {date}: no Python {series}")
+    return from_release(t, rel, found[-1], url)
+
+
+def msys2(t: dict, system: str) -> dict:
+    # Its releases by date (2026-11-20); "latest" is its nightly build.
+    rel = next(r for r in gh("msys2/msys2-installer", "releases?per_page=30")
+               if re.fullmatch(r"\d{4}-\d{2}-\d{2}", r["tag_name"]) and not r.get("prerelease"))
+    tag = rel["tag_name"]
+    url = re.sub(r"/download/[^/]+/", f"/download/{tag}/", t["url"])
+    return from_release(t, rel, tag.replace("-", ""), url)
+
+
+def node(t: dict, system: str) -> dict:
+    """The newest release of the same major version."""
+    major = str(t["version"]).split(".")[0]
+    v = next(x["version"].removeprefix("v") for x in get("https://nodejs.org/dist/index.json") if x["version"].startswith(f"v{major}."))
+    sums = get(f"https://nodejs.org/dist/v{v}/SHASUMS256.txt", json_=False)
+    by_name = {line.split()[1]: line.split()[0] for line in sums.splitlines() if len(line.split()) == 2}
+    names = t.get("arch_names", {})
+    return {"version": v, "url": t["url"],
+            "sha256": {a: by_name[asset_of(t["url"].format(version=v, arch=names.get(a, a)))] for a in arches(t)}}
+
+
+def go(t: dict, system: str) -> dict:
+    rel = get("https://go.dev/dl/?mode=json")[0]
+    v = rel["version"].removeprefix("go")
+    files = {f["filename"]: f["sha256"] for f in rel["files"]}
+    names = t.get("arch_names", {})
+    return {"version": v, "url": t["url"], "sha256": {a: files[asset_of(t["url"].format(version=v, arch=names.get(a, a)))] for a in arches(t)}}
+
+
+def rust(t: dict, system: str) -> dict:
+    """The stable toolchain, and the newest rustup installer (its version is in the url)."""
+    v = re.search(r'\[pkg\.rust\]\s*version = "([0-9.]+)', get("https://static.rust-lang.org/dist/channel-rust-stable.toml", json_=False))[1]
+    r = re.search(r"(?m)^version = '([0-9.]+)'", get("https://static.rust-lang.org/rustup/release-stable.toml", json_=False))[1]
+    url = re.sub(r"/archive/[0-9.]+/", f"/archive/{r}/", t["url"])
+    names = t.get("arch_names", {})
+    sha = {a: get(url.format(version=v, arch=names.get(a, a)) + ".sha256", json_=False).split()[0] for a in arches(t)}
+    return {"version": v, "url": url, "sha256": sha}
+
+
+def java(t: dict, system: str) -> dict:
+    """Temurin's newest of the same feature release (21), and Maven's newest."""
+    feature = str(t["version"]).split(".")[0]
+    a = arches(t)[0]
+    q = {"windows": "os=windows", "macos": "os=mac"}[system] + "&architecture=" + {"amd64": "x64", "arm64": "aarch64"}[a]
+    rel = get(f"https://api.adoptium.net/v3/assets/latest/{feature}/hotspot?image_type=jdk&{q}")[0]
+    pkg = rel["binary"]["package"]
+    out = {"version": rel["version"]["openjdk_version"].removesuffix("-LTS"), "url": pkg["link"], "sha256": {a: pkg["checksum"]}}
+    meta = get("https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/maven-metadata.xml", json_=False)
+    major = str(extra.get("MAVEN_VERSION", "3")).split(".")[0] if (extra := dict(t.get("extra") or {})) else "3"
+    # The newest of the same major version, and not a preview (alpha, beta, rc).
+    mv = sorted((v for v in re.findall(r"<version>([0-9.]+)</version>", meta) if v.split(".")[0] == major),
+                key=lambda v: [int(x) for x in v.split(".")])[-1]
+    if mv != extra.get("MAVEN_VERSION"):
+        kind = "zip" if extra["MAVEN_URL"].endswith(".zip") else "tar.gz"
+        murl = f"https://archive.apache.org/dist/maven/maven-3/{mv}/binaries/apache-maven-{mv}-bin.{kind}"
+        if not args.check:
+            import hashlib
+            data = urllib.request.urlopen(murl, timeout=120).read()
+            want = get(murl + ".sha512", json_=False).split()[0]
+            if hashlib.sha512(data).hexdigest() != want:
+                raise SystemExit(f"{murl}: not what Maven's sha512 says")
+            extra.update(MAVEN_VERSION=mv, MAVEN_URL=murl, MAVEN_SHA256=hashlib.sha256(data).hexdigest())
+        else:
+            extra["MAVEN_VERSION"] = mv
+        out["extra"] = extra
+    return out
+
+
+def vcpkg(t: dict, system: str) -> dict:
+    rel = gh("microsoft/vcpkg")
+    obj = gh("microsoft/vcpkg", f"git/ref/tags/{rel['tag_name']}")["object"]
+    if obj["type"] == "tag":
+        obj = get(obj["url"], github=True)["object"]
+    return {"version": rel["tag_name"], "extra": {**(t.get("extra") or {}), "COMMIT": obj["sha"]}}
+
+
+def msvc(t: dict, system: str) -> dict:
+    """The file Microsoft's link for that year's Build Tools gives now: its address holds its sha256.
+    The installer gets the newest release of that year itself, so this changes only now and then."""
+    link = {"2022": "vs/17/release", "2026": "vs/18/stable"}[str(t["version"])]
+    req = urllib.request.Request(f"https://aka.ms/{link}/vs_BuildTools.exe", method="HEAD",
+                                 headers={"User-Agent": "wjtest-update-toolsets"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        final = r.url
+    sha = final.rstrip("/").split("/")[-2]
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise SystemExit(f"{link}: {final} doesn't name its sha256")
+    return {"url": final, "sha256": {"amd64": sha}}
+
+
+def qt(t: dict, system: str) -> dict:
+    """Qt's newest open-source release (its download folders: qt6_6121 is 6.12.1). Its folder is in
+    the table's path and Qt6_DIR, so those change with it."""
+    host = {"windows": "windows_x86", "macos": "mac_x64"}[system]
+    page = get(f"https://download.qt.io/online/qtsdkrepository/{host}/desktop/", json_=False)
+    found = []
+    for d in set(re.findall(r'href="qt6_(\d+)/"', page)):
+        if len(d) >= 3:
+            found.append(f"6.{d[1:-1]}.{d[-1]}")
+    v = max(found, key=lambda x: [int(n) for n in x.split(".")])
+    old = str(t["version"])
+    out = {"version": v}
+    if v != old:
+        out["path"] = [p.replace(old, v) for p in t["path"]]
+        out["env"] = {k: x.replace(old, v) for k, x in t["env"].items()}
+    return out
+
+
+def winfsp(t: dict, system: str) -> dict:
+    """Its tag is the minor version (v2.2); the installer's name has the whole one (2.2.26323)."""
+    rel = gh("winfsp/winfsp")
+    names = [m.group(1) for a in rel.get("assets", []) if (m := re.fullmatch(r"winfsp-(\d+\.\d+\.\d+)\.msi", a["name"]))]
+    if not names:
+        raise SystemExit(f"{rel['html_url']}: no winfsp-<version>.msi")
+    url = f"https://github.com/winfsp/winfsp/releases/download/{rel['tag_name']}/winfsp-{{version}}.msi"
+    return from_release(t, rel, names[0], url)
+
+
+def sshfs_win(t: dict, system: str) -> dict:
+    """Its releases publish no checksums (no GitHub digests either): the pin stays while the
+    release is the same; a new one is for a person to check and pin, not taken on trust."""
+    rel = gh("winfsp/sshfs-win")
+    version = rel["tag_name"].removeprefix("v")
+    if version != t["version"]:
+        raise SystemExit(f"{rel['html_url']}: SSHFS-Win {version} is out, with no published checksum: "
+                         f"pin it by hand (its sha256, from the .msi) in sshfs.windows")
+    return {"version": t["version"], "sha256": t["sha256"], "url": t["url"]}
+
+
+def inno(t: dict, system: str) -> dict:
+    """Its tags are is-7_1_1: the version in the installer's name, the tag in its URL."""
+    rel = gh("jrsoftware/issrc")
+    tag = rel["tag_name"]
+    version = tag.removeprefix("is-").replace("_", ".")
+    url = f"https://github.com/jrsoftware/issrc/releases/download/{tag}/innosetup-{{version}}-x64.exe"
+    return from_release(t, rel, version, url)
+
+
+def nsis(t: dict, system: str) -> dict:
+    """SourceForge's latest release: its installer and the sha256 SourceForge publishes for it."""
+    best = get("https://sourceforge.net/projects/nsis/best_release.json")
+    r = (best.get("platform_releases") or {}).get("windows") or best["release"]
+    m = re.fullmatch(r"/NSIS 3/([\d.]+)/nsis-\1-setup\.exe", r["filename"])
+    if not m or not r.get("sha256sum"):
+        raise SystemExit(f"nsis: SourceForge's latest is {r['filename']}, not an NSIS 3 installer with a sha256")
+    return {"version": m.group(1), "sha256": {a: r["sha256sum"] for a in arches(t)}, "url": t["url"]}
+
+
+FIND = {
+    ("cmake", "*"): tag_release("Kitware/CMake"), ("ninja", "*"): tag_release("ninja-build/ninja"),
+    ("git", "windows"): git_windows, ("python", "*"): python_standalone, ("node", "*"): node, ("go", "*"): go,
+    ("rust", "*"): rust, ("java", "*"): java, ("uv", "*"): tag_release("astral-sh/uv", ""),
+    ("homebrew", "macos"): tag_release("Homebrew/brew", ""), ("powershell", "windows"): tag_release("PowerShell/PowerShell"),
+    ("msys2", "windows"): msys2, ("qt6", "*"): qt, ("vcpkg", "*"): vcpkg, ("msvc2022", "windows"): msvc, ("msvc2026", "windows"): msvc,
+    ("poco", "*"): poco, ("winfsp", "windows"): winfsp, ("sshfs", "windows"): sshfs_win, ("inno", "windows"): inno, ("nsis", "windows"): nsis,
+}
+NOT_CHECKED = {"c": "Apple's tools are the newest for each macOS when a layer is built",
+               "git.macos": "Apple's, with its tools"}
+
+
+def write_table(text: str, head: str, new: dict) -> str:
+    """The catalog's text with [head]'s version, sha256, url and extra lines replaced (only those)."""
+    m = re.search(rf"(?ms)^\[{re.escape(head)}\]\n(.*?)(?=^\[|\Z)", text)
+    block = m.group(1)
+    for k in ("version", "sha256", "url", "extra", "path", "env"):
+        if k in new:
+            line = f"{k} = {toml_value(new[k])}"
+            block, n = re.subn(rf'(?m)^{k} = .*$', lambda _m, line=line: line, block, count=1)
+            if not n:
+                raise SystemExit(f"[{head}] has no {k} line to change")
+    return text[:m.start(1)] + block + text[m.end(1):]
+
+
+def systems(ids: list[str], which: list[str], text: str) -> tuple[str, bool]:
+    cat = toolsets.catalog()
+    newer = False
+    for tid in ids:
+        for system in which:
+            t = (cat.get(tid) or {}).get(system)
+            if not t:
+                continue
+            name = f"{tid} ({system})"
+            why = NOT_CHECKED.get(f"{tid}.{system}") or NOT_CHECKED.get(tid)
+            find = FIND.get((tid, system)) or FIND.get((tid, "*"))
+            if why or not find:
+                print(f"{name}: {t.get('version')} (not checked: {why or 'no way to look it up yet'})")
+                continue
+            got = find(t, system)
+            changed = {k: v for k, v in got.items() if t.get(k) != v and not (k == "version" and str(t.get(k)) == v)}
+            if {"path", "env"} & set(changed) and "version" not in changed:
+                changed = {k: v for k, v in changed.items() if k not in ("path", "env")}
+            if not changed:
+                print(f"{name}: {t['version']} (up to date)")
+                continue
+            newer = True
+            what = f"{t['version']} -> {got['version']}" if "version" in got and "version" in changed else "same version, " + ", ".join(sorted(changed)) + " changed"
+            print(f"{name}: {what}")
+            if not args.check:
+                text = write_table(text, f"{tid}.{system}", changed)
+    return text, newer
+
+
+def toml_value(v) -> str:
+    """As the catalog writes it: a Windows path as a literal string ('C:\\tools'), as written by hand."""
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{k} = {toml_value(x)}" for k, x in v.items()) + " }"
+    if isinstance(v, list):
+        return "[" + ", ".join(toml_value(x) for x in v) + "]"
+    if isinstance(v, str) and "\\" in v and "'" not in v:
+        return f"'{v}'"
+    return json.dumps(v)
+
+
+def write(text: str, tid: str, version: str, sha) -> str:
+    """The catalog's text with this entry's version and sha256 lines replaced (only those)."""
+    m = re.search(rf"(?ms)^\[{re.escape(tid)}\]\n(.*?)(?=^\[|\Z)", text)
+    if not m:
+        raise SystemExit(f"no [{tid}] in {CATALOG}")
+    block = m.group(1)
+    new = re.sub(r'(?m)^version = .*$', f"version = {json.dumps(version)}", block, count=1)
+    new = re.sub(r'(?m)^sha256 = .*$', f"sha256 = {toml_value(sha)}", new, count=1)
+    return text[:m.start(1)] + new + text[m.end(1):]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("ids", nargs="*")
+    ap.add_argument("--check", action="store_true", help="only say what's newer")
+    ap.add_argument("--system", default="linux,windows,macos", help="linux, windows, macos (comma-separated)")
+    global args
+    a = args = ap.parse_args()
+    cat = toolsets.catalog()
+    which = [x for x in a.system.split(",") if x]
+    text = CATALOG.read_text()
+    newer = False
+    if set(which) & set(toolsets.SYSTEMS):
+        text, newer = systems(a.ids or list(cat), [x for x in which if x in toolsets.SYSTEMS], text)
+    ids = [] if "linux" not in which else a.ids and [t for t in a.ids if cat[t].get("github")] or [t for t, e in cat.items() if e.get("github")]
+    for tid in ids:
+        t = cat[tid]
+        version, sha = pins(t, latest(t["github"]))
+        if version == str(t.get("version", "")) and sha == t.get("sha256"):
+            print(f"{tid}: {version} (up to date)")
+            continue
+        newer = True
+        print(f"{tid}: {t.get('version') or '(none)'} -> {version}")
+        if not a.check:
+            text = write(text, tid, version, sha)
+    if not a.check:
+        tomlcheck = toolsets.tomllib.loads(text)      # still valid TOML
+        assert all(tomlcheck[t]["version"] for t in ids)
+        CATALOG.write_text(text)
+    return 1 if a.check and newer else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

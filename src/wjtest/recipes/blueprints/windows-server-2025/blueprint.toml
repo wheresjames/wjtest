@@ -1,0 +1,20 @@
+# windows-server-2025: Windows Server 2025 Standard with the Desktop Experience (a full
+# desktop), from Microsoft's evaluation ISO (180 days, then rebuilt: wjtest vm update).
+# en-US, from https://www.microsoft.com/evalcenter/download-windows-server-2025. It extends the
+# Windows family (windows: provision.ps1); its own answer file has virtio-win's Server 2025
+# drivers (2k25) and keeps Server Manager from opening at each login.
+format = 1
+
+[blueprint]
+name = "windows-server-2025"
+version = "1"
+extra = true                     # listed under "More": a less common need
+description = "Windows Server 2025 (eval)"
+extends = "windows"
+
+[source]
+url = "https://go.microsoft.com/fwlink/?linkid=2345730&clcid=0x409&culture=en-us&country=us"
+
+[settings]
+win_image_index = "2"
+eval_days = "180"

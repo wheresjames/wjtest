@@ -1,0 +1,27 @@
+# debian-13-sway: a container target: a clean install of the desktop, nothing
+# of wjtest's. wjtest generates its base Dockerfile from this (FROM the image, the packages,
+# the fixes, the environment); wjtest's setup (docker/common/setup.Dockerfile) goes on it.
+#
+# Sway is the wlroots compositor most others follow (labwc, Wayfire, river): the checks see
+# it through wlroots' protocols (agent/drivers/labwc.py), screenshots through grim.
+format = 1
+
+[blueprint]
+version = "1"
+description = "Debian 13 with sway (wlroots, Wayland), nested in Xvfb so screenshots and input work as for the X11 targets; Xwayland for X11 apps."
+author = "wjtest"
+
+[source]
+kind = "container"
+image = "debian:13"
+
+[system]
+family = "apt"
+distro = "debian-13"               # for a project's per-distribution package lists
+
+[desktops.sway]
+description = "sway (wlroots), Wayland"
+packages = ["sway", "xwayland", "grim", "qt6-wayland"]
+wm = "desktops/sway/wm.sh"       # how wjtest's session starts it (sourced: start_wm)
+driver = "labwc"                 # wlroots' protocols: the labwc driver works on any of them
+env = { XDG_CURRENT_DESKTOP = "sway", XDG_SESSION_TYPE = "wayland" }

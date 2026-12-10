@@ -1,0 +1,24 @@
+# A Go command-line program: tests, then a build per system into out/.
+# extends = "template:go-cli"; params: package (what to build, default ".").
+schema = 2
+description = "A Go program: test and build"
+toolsets = ["go", "git"]
+reports = ["go-test.json"]
+artifacts = ["out/*"]
+
+[params]
+package = "."
+
+[[steps]]
+name = "test"
+run = "go test -json ./... > go-test.json; go test ./..."
+os = ["linux", "macos"]
+
+[[steps]]
+name = "test"
+run = "go test ./..."
+os = "windows"
+
+[[steps]]
+name = "build"
+run = "go build -o out/ {package}"

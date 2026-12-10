@@ -1,0 +1,60 @@
+#!/bin/sh
+# wjtest-set-session x11|wayland: automatic login of `tester` into that session from the next
+# login on (gdm, sddm, plasmalogin or lightdm). Runs as root in the guest.
+set -eu
+. /usr/local/share/wjtest/guest.env
+kind=${1:?usage: wjtest-set-session x11|wayland}
+case $kind in
+  x11) session=$GUEST_SESSION_X11 ;;
+  wayland) session=$GUEST_SESSION_WAYLAND ;;
+  *) echo "wjtest-set-session: x11 or wayland" >&2; exit 2 ;;
+esac
+[ -n "$session" ] || { echo "wjtest-set-session: this guest has no $kind session" >&2; exit 1; }
+user=tester
+
+case $GUEST_DM in
+  gdm|gdm3)
+    conf=/etc/gdm3/custom.conf
+    [ -d /etc/gdm3 ] || conf=/etc/gdm/custom.conf
+    mkdir -p "$(dirname "$conf")"
+    # Wayland stays enabled in GDM either way; the X11 session is chosen by name below.
+    cat >"$conf" <<EOF
+[daemon]
+AutomaticLoginEnable=true
+AutomaticLogin=$user
+WaylandEnable=true
+
+[security]
+
+[xdmcp]
+
+[chooser]
+
+[debug]
+EOF
+    # GDM starts the session the user last chose, kept by AccountsService.
+    mkdir -p /var/lib/AccountsService/users
+    printf '[User]\nSession=%s\nXSession=%s\nSystemAccount=false\n' "$session" "$session" \
+      >/var/lib/AccountsService/users/$user
+    ;;
+  sddm|plasmalogin)
+    # SDDM, or Plasma Login Manager (its successor from Plasma 6.6, Fedora 44+): same format.
+    for dir in /etc/sddm.conf.d /etc/plasmalogin.conf.d; do
+      case $dir in
+        */sddm.conf.d) command -v sddm >/dev/null || continue ;;
+        *) command -v plasmalogin >/dev/null || [ -d "$dir" ] || continue ;;
+      esac
+      mkdir -p "$dir"
+      printf '[Autologin]\nUser=%s\nSession=%s.desktop\nRelogin=true\n' "$user" "$session" >"$dir/50-wjtest.conf"
+    done
+    ;;
+  lightdm)
+    mkdir -p /etc/lightdm/lightdm.conf.d
+    printf '[Seat:*]\nautologin-user=%s\nautologin-user-timeout=0\nautologin-session=%s\nuser-session=%s\n' \
+      "$user" "$session" "$session" >/etc/lightdm/lightdm.conf.d/50-wjtest.conf
+    getent group autologin >/dev/null || groupadd -r autologin
+    usermod -aG autologin "$user"
+    ;;
+  *) echo "wjtest-set-session: unknown display manager $GUEST_DM" >&2; exit 1 ;;
+esac
+echo "wjtest-set-session: $user logs in to '$session' ($kind) from the next login"

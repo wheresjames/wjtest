@@ -1,0 +1,40 @@
+# A CMake project: configure, build, test with CTest, and CPack's packages when it has any.
+# params: config (Release), options (more -D... for the configure).
+schema = 2
+description = "A CMake project: configure, build, test"
+toolsets = ["c", "cmake", "ninja", "git"]
+reports = ["build/junit.xml"]
+
+[params]
+config = "Release"
+options = ""
+
+[on_os.windows]
+toolsets = ["msvc2022", "cmake", "ninja", "git"]
+
+[[steps]]
+name = "configure"
+run = "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE={config} {options}"
+os = ["linux", "macos"]
+
+[[steps]]
+name = "configure"
+run = "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE={config} {options}"
+shell = "vsdev"
+os = "windows"
+
+[[steps]]
+name = "build"
+run = "cmake --build build --config {config}"
+os = ["linux", "macos"]
+
+[[steps]]
+name = "build"
+run = "cmake --build build --config {config}"
+shell = "vsdev"
+os = "windows"
+
+[[steps]]
+name = "test"
+run = "ctest --test-dir build -C {config} --output-junit junit.xml --output-on-failure"
+continue = true

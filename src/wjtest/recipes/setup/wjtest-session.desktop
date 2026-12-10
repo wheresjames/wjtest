@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=wjtest session
+Exec=/usr/local/bin/wjtest-session
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Sync this checkout to the macOS dev machine and optionally run a command
+# there, in the checkout, with Homebrew on the PATH:
+#
+#   tools/mac-sync                          # sync only
+#   tools/mac-sync uv run pytest -q -x      # sync, then run the suite on the Mac
+#   tools/mac-sync wjtest doctor
+#
+# WJTEST_MAC (user@host of the Mac; required) and WJTEST_MAC_DIR (default code/wjtest, under
+# the remote home) say where. Uses key authentication only.
+set -euo pipefail
+
+mac="${WJTEST_MAC:?set WJTEST_MAC to user@host of the Mac, e.g. tester@mac.local}"
+dir="${WJTEST_MAC_DIR:-code/wjtest}"
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+ssh_opts=(-o BatchMode=yes)
+rsync_remote=/opt/homebrew/bin/rsync
+
+cd "$repo"
+ssh "${ssh_opts[@]}" "$mac" "mkdir -p '$dir'"
+# Tracked and untracked-but-not-ignored files, removing ones gone from here; .git too, so
+# git status and diff work there.
+git ls-files -co --exclude-standard -z |
+    rsync -a --from0 --files-from=- --rsync-path="$rsync_remote" -e "ssh ${ssh_opts[*]}" ./ "$mac:$dir/"
+rsync -a --delete --rsync-path="$rsync_remote" -e "ssh ${ssh_opts[*]}" .git/ "$mac:$dir/.git/"
+
+if [ $# -gt 0 ]; then
+    cmd=$(printf '%q ' "$@")
+    exec ssh "${ssh_opts[@]}" "$mac" \
+        "eval \"\$(/opt/homebrew/bin/brew shellenv)\"; export PATH=\"\$HOME/.local/bin:\$PATH\"; cd '$dir' && $cmd"
+fi

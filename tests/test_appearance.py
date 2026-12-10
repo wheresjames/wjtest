@@ -1,0 +1,117 @@
+"""A machine's appearance (appearance.py): its definition's theme and background, checked,
+written by machine add and PATCH /machines, applied to its VMs' desktops by scripts copied in
+over SSH (recipes/appearance/), and to its running VMs at once when it changes."""
+
+import asyncio
+import subprocess
+
+import pytest
+
+from wjtest.catalog import appearance
+from wjtest import config
+from wjtest.catalog import guests, machines
+from wjtest import ui
+
+from test_daemon import client_for, daemon  # noqa: F401 (fixture)
+
+
+def test_values_are_checked():
+    appearance.check("dark", "#1e1e2e")
+    appearance.check("", "")
+    with pytest.raises(ui.Fatal, match="light or dark"):
+        appearance.check("blue", "")
+    with pytest.raises(ui.Fatal, match="rrggbb"):
+        appearance.check("", "red")
+
+
+def test_machine_add_writes_them_and_guests_read_them():
+    name, path = machines.add("debian-13", desktop="xfce", name="look", theme="dark", background="#AA0011")
+    text = path.read_text()
+    assert 'theme = "dark"' in text and 'background = "#aa0011"' in text
+    g = guests.load(name, config.Layout())
+    assert (g["GUEST_THEME"], g["GUEST_BACKGROUND"]) == ("dark", "#aa0011")
+    assert appearance.of(g) == ("dark", "#aa0011")
+    with pytest.raises(ui.Fatal, match="light or dark"):
+        machines.add("debian-13", desktop="xfce", name="look2", theme="grey")
+    # Set later, and back to the desktop's own.
+    machines.set_values(name, {"theme": None, "background": "#000000"})
+    assert appearance.of(guests.load(name, config.Layout())) == ("", "#000000")
+    # None set: a solid colour (VNC sends it fast); "picture": the desktop's own.
+    machines.set_values(name, {"background": None})
+    assert appearance.of(guests.load(name, config.Layout())) == ("", appearance.DEFAULT_BACKGROUND)
+    machines.set_values(name, {"background": "picture"})
+    assert appearance.of(guests.load(name, config.Layout())) == ("", "")
+    appearance.check("", "picture")
+    name2, _ = machines.add("debian-13", desktop="xfce", name="look3")
+    assert appearance.of(guests.load(name2, config.Layout())) == ("", "#2b3440")
+
+
+class FakeVM:
+    def __init__(self, g, ok=True):
+        self.g, self.ok, self.calls, self.scps = g, ok, [], []
+
+    def argv(self, command=None):
+        self.calls.append(command)
+        return ["sh", "-c", "cat >/dev/null; echo applied" if self.ok else "exit 3"]
+
+    def ssh_ok(self, command):
+        self.calls.append(command)
+        return self.ok
+
+    def scp(self, *args):
+        self.scps.append(args)
+        return self.ok
+
+    def ssh(self, command, capture=False, **k):
+        self.calls.append(command)
+        return subprocess.CompletedProcess(command, 0 if self.ok else 1, "appearance: done\n", "")
+
+
+def test_apply_copies_the_script_for_the_guests_desktop(monkeypatch):
+    name, _ = machines.add("debian-13", desktop="xfce", name="lk", theme="dark", background="#102030")
+    vm = FakeVM(guests.load(name, config.Layout()))
+    assert appearance.apply(vm)
+    cmd = vm.calls[-1]
+    assert "cat > ~/.cache/wjtest/appearance.sh" in cmd and "appearance.sh dark '#102030'" in cmd and "nohup" in cmd
+    vm.calls.clear()
+    assert appearance.apply(vm, wait=True) and "tee ~/.cache/wjtest/appearance.log" in vm.calls[-1]
+    # Never fatal: a warning, and False.
+    assert not appearance.apply(FakeVM(vm.g, ok=False))
+    # A console machine has no desktop to change.
+    c, _ = machines.add("debian-13", desktop="console", name="lk-c", theme="dark")
+    v = FakeVM(guests.load(c, config.Layout()))
+    assert not appearance.apply(v) and v.calls == []
+
+
+def test_windows_runs_it_in_the_desktop_session(monkeypatch):
+    name, _ = machines.add("windows-11", name="w", theme="light", background="#ffffff")
+    vm = FakeVM(guests.load(name, config.Layout()))
+    assert appearance.apply(vm)
+    assert vm.scps and vm.scps[0][-1] == "tester@127.0.0.1:C:/wjtest/run/"
+    assert "wjtest-desktop.ps1 run C:\\wjtest\\run\\appearance.cmd" in vm.calls[-1]
+
+
+def test_api_patch_applies_to_running_vms(daemon, monkeypatch):  # noqa: F811
+    async def go():
+        c, h = await client_for(daemon)
+        try:
+            r = await c.post("/api/v1/machines", json={"from": "debian-13", "desktop": "xfce", "name": "lkd", "theme": "dark",
+                                                       "background": "#123456", "build": False}, headers=h)
+            assert r.status == 200
+            assert 'theme = "dark"' in (machines.user_dir() / "lkd.toml").read_text()
+            r = await c.post("/api/v1/machines", json={"from": "debian-13", "desktop": "xfce", "name": "lkx", "theme": "x",
+                                                       "build": False}, headers=h)
+            assert r.status == 409
+            submitted = []
+            monkeypatch.setattr(guests, "instances", lambda name, layout: ["default", "l-1"])
+            monkeypatch.setattr(daemon, "_running", lambda g: g.instance_name == "l-1")
+            monkeypatch.setattr(daemon, "submit_command", lambda argv, *a, **k: submitted.append(argv) or {"id": "j"})
+            hw = await (await c.patch("/api/v1/machines/lkd", json={"theme": "light", "background": ""}, headers=h)).json()
+            assert (hw["theme"], hw["background"]) == ("light", "#2b3440")     # none: the solid default
+            assert submitted == [["vm", "appearance", "lkd/l-1"]]
+            hw = await (await c.patch("/api/v1/machines/lkd", json={"background": "picture"}, headers=h)).json()
+            assert hw["background"] == "picture"
+            assert (await c.patch("/api/v1/machines/lkd", json={"background": "#12"}, headers=h)).status == 409
+        finally:
+            await c.close()
+    asyncio.run(go())

@@ -1,0 +1,25 @@
+# debian-13-i3: a container target: a clean install of the desktop, nothing
+# of wjtest's. wjtest generates its base Dockerfile from this (FROM the image, the packages,
+# the fixes, the environment); wjtest's setup (docker/common/setup.Dockerfile) goes on it.
+format = 1
+
+[blueprint]
+version = "1"
+extra = true                     # listed under "More": a less common need
+description = "Debian 13 with i3, a tiling window manager on X11: windows fill the screen side by side unless they float."
+author = "wjtest"
+
+[source]
+kind = "container"
+image = "debian:13"
+
+[system]
+family = "apt"
+distro = "debian-13"               # for a project's per-distribution package lists
+
+[desktops.i3]
+description = "i3, tiling, X11"
+packages = ["i3-wm"]
+wm = "desktops/i3/wm.sh"         # how wjtest's session starts it (sourced: start_wm)
+driver = "x11"                   # the checks' window-system driver
+env = { XDG_CURRENT_DESKTOP = "i3", XDG_SESSION_TYPE = "x11" }

@@ -1,0 +1,90 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:piskel` runs it from a terminal.
+description = "Piskel: a pixel-art and sprite-animation editor for the web; it builds the editor to open in a browser"
+git = "https://github.com/piskelapp/piskel"
+ref = "13ada0e22d71712cd5b06586c9a13a48a389689e"     # its latest commit (2026-11-29): its last release is from 2018
+on = ["docker:debian-13-xfce"]
+timeout = "20m"
+# Every system: Node and npm, and Vite through them. What it makes is a folder of static files:
+# index.html opens in any browser. Linux (Debian, Ubuntu): the distribution's Node (Debian 13's
+# 20 is new enough for Vite; Ubuntu 24.04's 18 isn't).
+packages = ["nodejs", "npm", "zip", "git", "ca-certificates"]
+
+# Its parts, a tick each in Start's Plan: build, then package
+# (what a machine without the build's tools runs: the artifacts).
+
+[[steps]]
+name = "build"
+os = ["linux", "macos"]
+run = '''
+set -e
+export HUSKY=0
+npm ci --no-audit --no-fund
+npm run build
+'''
+
+[[steps]]
+name = "package"
+os = ["linux", "macos"]
+artifacts = ["piskel-web.zip"]
+run = '''
+set -e
+rm -rf piskel-web && cp -R dest/prod piskel-web
+zip -qr piskel-web.zip piskel-web
+ls -la piskel-web.zip
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+run = '''
+$env:HUSKY = '0'
+npm ci --no-audit --no-fund
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+npm run build
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "package"
+os = "windows"
+artifacts = ["piskel-web.zip"]
+run = '''
+if (Test-Path piskel-web) { Remove-Item -Recurse -Force piskel-web }
+Copy-Item -Recurse dest\prod piskel-web
+Compress-Archive -Path piskel-web -DestinationPath piskel-web.zip -Force
+Get-ChildItem piskel-web.zip
+'''
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "Piskel"
+summary = "A pixel-art editor in the browser for sprites and their animations: layers, frames, onion skin, a live preview, and GIF and PNG sprite-sheet export (TypeScript, npm, Vite)."
+home = "https://www.piskelapp.com"
+license = "Apache-2.0"
+makes = ["piskel-web.zip: the editor as static files, to open in a browser (index.html)"]
+try = "Unpack it on a machine with a desktop and open piskel-web/index.html in a browser (Start › File, from the run's artifacts). Draw on the canvas; the + under the frames on the left adds one, and the preview at the top right plays them."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 6 min"
+tried = "2026-12-08: built the web app (not opened in a browser)"
+
+[[example.targets]]
+label = "Windows 11 (VM)"
+os = "windows"
+on = "node@vm:windows-11"
+time = "about 4 min"
+tried = "2026-12-08: built the web app (not opened in a browser)"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "node@vm:macos-26"
+time = "about 5 min"
+tried = "2026-12-08: built the web app (not opened in a browser) (on mac1)"

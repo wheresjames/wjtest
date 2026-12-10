@@ -1,0 +1,74 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:ratatui` runs it from a terminal.
+description = "Ratatui: Rust's library for terminal apps; it builds six of its examples, its demo among them"
+git = "https://github.com/ratatui/ratatui"
+ref = "ratatui-v0.30.2"
+on = ["docker:debian-13-xfce"]
+timeout = "30m"
+# Linux (Debian, Ubuntu): rustup's Rust, put in the run's home (the distribution's is older than
+# ratatui asks for), with a C compiler for its linker. Windows and macOS: wjtest's Rust.
+packages = ["gcc", "libc6-dev", "curl", "ca-certificates", "git"]
+
+# Its build, a step for each system: what it makes are the artifacts.
+
+[[steps]]
+name = "build"
+os = ["linux", "macos"]
+artifacts = ["bin/*"]
+run = '''
+set -e
+if [ "$(uname)" = Linux ]; then
+  export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup" PATH="$HOME/.cargo/bin:$PATH"
+  command -v rustup >/dev/null || curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+fi
+cargo build --release -p demo2 -p chart -p canvas -p weather -p gauge -p todo-list
+mkdir -p bin
+for p in demo2 chart canvas weather gauge todo-list; do cp target/release/$p bin/; done
+ls -la bin
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+artifacts = ["bin/*"]
+run = '''
+$env:RUSTFLAGS = '-C target-feature=+crt-static'   # Microsoft's C runtime linked in: a fresh Windows hasn't its DLL
+cargo build --release -p demo2 -p chart -p canvas -p weather -p gauge -p todo-list
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+New-Item -ItemType Directory -Force bin | Out-Null
+foreach ($p in 'demo2', 'chart', 'canvas', 'weather', 'gauge', 'todo-list') { Copy-Item "target\release\$p.exe" bin\ }
+Get-ChildItem bin
+'''
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "Ratatui"
+summary = "A Rust library for terminal apps, and six of its examples: demo2 (tabs of a dashboard, a world map, a recipe, a colour wheel), charts, a canvas, a calendar, gauges, a to-do list (Cargo)."
+home = "https://ratatui.rs"
+license = "MIT"
+makes = ["bin/: demo2, chart, canvas, weather, gauge and todo-list (Linux, macOS; .exe on Windows)"]
+try = "Start › Open in a terminal with this repository, then: cargo run --release -p demo2 (or -p chart, -p canvas). Tab and the arrow keys move around; q ends one."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "under 1 min"
+tried = "2026-12-08: built; in a plain Debian 13 XFCE desktop every library it links is found (not started)"
+
+[[example.targets]]
+label = "Windows 11 (VM): Rust with Microsoft's C++ Build Tools"
+os = "windows"
+on = "rust+msvc-cmake@vm:windows-11"
+time = "about 10 min"
+tried = "2026-12-08: built; it imports only Windows' own DLLs (not started)"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "rust@vm:macos-26"
+time = "about 2 min"
+tried = "2026-12-08: built; it links only macOS's own libraries (not started) (on mac1)"

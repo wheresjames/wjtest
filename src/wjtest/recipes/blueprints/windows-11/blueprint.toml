@@ -1,0 +1,38 @@
+# windows-11: a built-in blueprint, converted from recipes/catalog.toml.
+#
+# From the catalog:
+# Windows 11 Enterprise LTSC 2024 evaluation (24H2), installed unattended from Microsoft's
+# evaluation ISO with recipes/windows/. The evaluation runs 90 days, after which the machine
+# is rebuilt (wjtest vm update). Microsoft's Evaluation Center offers only the LTSC edition as
+# an ISO now; LTSC has no Store apps (a project's music plays through WinRT's MediaPlayer).
+# en-US, from https://www.microsoft.com/evalcenter/download-windows-11-enterprise.
+# WJTEST_WIN_ISO=<path> uses an ISO downloaded by hand instead (any Windows 11 x64 ISO whose
+# image win_image_index is an edition that installs without a product key).
+# Installing Windows takes 20-40 minutes. A clean Windows: wjtest's own setup only (OpenSSH,
+# the tester user, automatic login, no first-run prompts, the session script), done by
+# install/provision.ps1 at the first login; the answer file is install/autounattend.xml (both
+# the Windows family's: windows). A
+# project's toolchain is its own [prepare.windows] layer.
+format = 1
+
+[blueprint]
+name = "windows-11"
+version = "2"
+description = "Windows 11 LTSC 2024 (eval)"
+extends = "windows"
+
+[source]
+url = "https://go.microsoft.com/fwlink/?linkid=2289029&clcid=0x409&culture=en-us&country=us"
+
+# Windows on ARM: Windows 11 IoT Enterprise LTSC 2024's ARM64 evaluation
+# (build 26100, en-US, 90 days), the ARM64 edition Microsoft's Evaluation Center offers as an
+# ISO. The same virtio-win CD carries ARM64 drivers (w11\ARM64).
+[source.aarch64]
+url = "https://go.microsoft.com/fwlink/?linkid=2269595&clcid=0x409&culture=en-us&country=us"
+
+[settings]
+win_image_index = "1"
+eval_days = "90"
+
+[verified]
+date = "2026-11-17"

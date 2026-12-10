@@ -1,0 +1,112 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:raytracing` runs it from a terminal.
+description = "Ray Tracing in One Weekend: the books' three ray tracers, each rendering its final scene to a picture"
+git = "https://github.com/RayTracing/raytracing.github.io"
+ref = "v4.0.2"
+on = ["docker:debian-13-xfce"]
+timeout = "30m"
+# Linux (Debian, Ubuntu): a C++ compiler and CMake, no libraries. Each program writes its picture
+# to standard output as a PPM, which Python turns into a PNG (Linux and macOS: no other tool).
+# macOS: Apple's compiler, CMake from the environment.
+packages = ["g++", "make", "cmake", "python3"]
+
+# Its parts, a tick each in Start's Plan: build, then render (its pictures: the artifacts).
+
+[[steps]]
+name = "build"
+os = ["linux", "macos"]
+run = '''
+set -e
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target inOneWeekend theNextWeek theRestOfYourLife
+'''
+
+[[steps]]
+name = "render"
+os = ["linux", "macos"]
+artifacts = ["renders/*"]
+run = '''
+set -e
+mkdir -p renders
+build/inOneWeekend > renders/in-one-weekend.ppm
+build/theNextWeek > renders/the-next-week.ppm
+build/theRestOfYourLife > renders/the-rest-of-your-life.ppm
+py=$(command -v python3 || command -v python3.12)
+for f in renders/*.ppm; do
+  "$py" - "$f" <<'PY'
+import struct, sys, zlib
+src = sys.argv[1]
+tok = open(src).read().split()
+w, h = int(tok[1]), int(tok[2])
+px = bytes(int(v) for v in tok[4:4 + w * h * 3])
+rows = b"".join(b"\0" + px[y * w * 3:(y + 1) * w * 3] for y in range(h))
+def chunk(t, d):
+    return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")
+open(src[:-4] + ".png", "wb").write(png)
+PY
+done
+ls -la renders
+'''
+
+# Windows (PowerShell): CMake with Visual Studio's generator; the programs land in build\Release.
+# PowerShell's > would write UTF-16, so cmd writes the pictures; they stay PPMs here.
+[[steps]]
+name = "build"
+os = "windows"
+run = '''
+cmake -B build
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+cmake --build build --config Release --parallel --target inOneWeekend theNextWeek theRestOfYourLife
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "render"
+os = "windows"
+artifacts = ["renders/*"]
+run = '''
+New-Item -ItemType Directory -Force renders | Out-Null
+foreach ($p in 'inOneWeekend:in-one-weekend', 'theNextWeek:the-next-week', 'theRestOfYourLife:the-rest-of-your-life') {
+  $exe, $name = $p.Split(':')
+  cmd /c "build\Release\$exe.exe > renders\$name.ppm"
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+}
+Get-ChildItem renders
+'''
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "Ray Tracing in One Weekend"
+summary = "The three books that write a ray tracer from nothing in C++ (CMake, no libraries), each program rendering its book's final scene: spheres of glass and metal, a Cornell box, a scene of everything. Its pictures are the run's artifacts."
+home = "https://raytracing.github.io"
+license = "CC0-1.0"
+makes = [
+  "renders/in-one-weekend.png, the-next-week.png and the-rest-of-your-life.png (Linux, macOS)",
+  "the same as .ppm pictures (Windows: .ppm only)",
+]
+try = "Open the run's pictures from its artifacts. The books, free to read: https://raytracing.github.io"
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 3 min"
+tried = "2026-12-08: built and rendered the three books' final images"
+
+[[example.targets]]
+label = "Windows 11 (VM): Microsoft's C++ Build Tools"
+os = "windows"
+on = "msvc-cmake@vm:windows-11"
+time = "about 5 min"
+tried = "2026-12-08: built and rendered the three books' final images"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = "about 3 min"
+tried = "2026-12-08: built and rendered the three books' final images (on mac1)"

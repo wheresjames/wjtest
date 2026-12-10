@@ -1,0 +1,110 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:powder-toy` runs it from a terminal.
+description = "The Powder Toy: a falling-sand physics sandbox; it builds the game as its official builds are, in one program"
+git = "https://github.com/The-Powder-Toy/The-Powder-Toy"
+ref = "v100.1.400"
+on = ["docker:debian-13-xfce"]
+timeout = "30m"
+# Every system: Meson and Ninja, with the libraries The Powder Toy's own releases are built with
+# (static=prebuilt: SDL2, LuaJIT, curl, FFTW and the rest, downloaded by Meson and linked in), so
+# the game needs none where it runs. Linux (Debian, Ubuntu): the distribution's Meson. macOS:
+# Apple's compiler, Meson and Ninja from pip. X11's headers: SDL's own include them on Linux.
+packages = ["g++", "meson", "ninja-build", "pkg-config", "python3", "git", "ca-certificates", "libx11-dev"]
+
+# Its parts, a tick each in Start's Plan: build, then package
+# (what a machine without the build's tools runs: the artifacts).
+
+[[steps]]
+name = "build"
+os = ["linux", "macos"]
+artifacts = ["bin/*"]
+run = '''
+set -e
+if [ "$(uname)" = Darwin ]; then
+  python3 -m pip install --user --quiet meson ninja
+  export PATH="$(python3 -m site --user-base)/bin:$PATH"
+fi
+meson setup build --buildtype=release -Dstatic=prebuilt -Dignore_updates=true
+meson compile -C build
+mkdir -p bin
+cp build/powder bin/
+ls -la bin
+'''
+
+# Windows (PowerShell): MSYS2's GCC (UCRT64) and Meson, as its CI's MinGW build; the libraries
+# are its prebuilt static ones, so powder.exe needs no DLLs. No double quotes in msys2's command.
+[[steps]]
+name = "MSYS2 tools"
+os = "windows"
+cache = "layer"
+run = '''
+& C:\tools\msys2\msys2.cmd 'pacman -S --needed --noconfirm --noprogressbar mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+run = '''
+msys2 'meson setup build --buildtype=release -Dstatic=prebuilt -Dignore_updates=true && meson compile -C build'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "package"
+os = "windows"
+artifacts = ["bin/*", "powder-toy-windows.zip"]
+run = '''
+New-Item -ItemType Directory -Force bin | Out-Null
+Copy-Item build\powder.exe bin\
+wjtest-bundle bin     # GCC's runtime
+Compress-Archive -Path bin\* -DestinationPath powder-toy-windows.zip -Force
+Get-ChildItem bin, powder-toy-windows.zip
+'''
+
+# Tried on a fresh machine of each system after the build (wjtest's try stage): what it made,
+# unpacked or copied in, started in its own folder, and still running after the wait; a screenshot.
+[install]
+linux = "bin/powder"
+macos = "bin/powder"
+windows = "powder-toy-windows.zip"
+
+[try]
+app = { windows = "~/AppData/Local/Programs/powder-toy-windows/powder.exe" }
+wait = "20s"
+
+[stages]
+try = ["vm:debian-13-xfce", "vm:windows-11", "vm:macos-26"]
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "The Powder Toy"
+summary = "A falling-sand physics sandbox: air pressure, heat, gravity, electricity, and hundreds of elements that burn, melt, conduct and explode (C++, Meson). Built as its official releases are: one program with its libraries in it."
+home = "https://powdertoy.co.uk"
+license = "GPL-3.0"
+makes = ["bin/powder, the game in one program (Linux, macOS; on Windows powder.exe, with GCC's runtime DLLs beside it)"]
+try = "Open bin/powder from the run's artifacts on a machine with a desktop (Start › File). Pick an element at the bottom right, draw with the mouse; try fire on wood, or a spark on metal wire. Its online saves need an internet connection."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 4 min"
+tried = "2026-12-09: built; in a plain Debian 13 XFCE desktop every library it links is found; started from it on a fresh Debian 13 XFCE VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "Windows 11 (VM): MSYS2"
+os = "windows"
+on = "msys2-cmake@vm:windows-11"
+time = "about 6 min"
+tried = "2026-12-09: built and packed with the DLLs it needs; every DLL its programs import is Windows' own or in the package; started from it on a fresh Windows 11 VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = "about 3 min"
+tried = "2026-12-09: built; it links only macOS's own libraries; started from it on a fresh macOS 26 VM, still running after 20 s (try stage) (on mac1)"

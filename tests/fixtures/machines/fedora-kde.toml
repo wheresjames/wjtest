@@ -1,0 +1,3 @@
+# A test machine: Fedora KDE Plasma, Wayland; X11 while Fedora still packages plasma-workspace-x11.
+from = "fedora-45"
+desktop = "kde"

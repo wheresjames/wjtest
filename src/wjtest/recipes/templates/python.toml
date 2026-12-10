@@ -1,0 +1,28 @@
+# A Python project: installed into a virtual environment with its tests' extras, then pytest.
+schema = 2
+description = "A Python project: install and test"
+toolsets = ["python", "git"]
+reports = ["junit.xml"]
+
+[params]
+extras = "test"
+
+[[steps]]
+name = "install"
+run = "python3 -m venv .v && .v/bin/pip install -q -e '.[{extras}]' pytest"
+os = ["linux", "macos"]
+
+[[steps]]
+name = "install"
+run = "python -m venv .v\n.v\\Scripts\\pip install -q -e '.[{extras}]' pytest"
+os = "windows"
+
+[[steps]]
+name = "test"
+run = ".v/bin/pytest --junitxml=junit.xml"
+os = ["linux", "macos"]
+
+[[steps]]
+name = "test"
+run = ".v\\Scripts\\pytest --junitxml=junit.xml"
+os = "windows"

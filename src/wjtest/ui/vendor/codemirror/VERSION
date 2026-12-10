@@ -1,0 +1,1 @@
+5.65.18 (cdnjs codemirror/5.65.18: codemirror.min.js, codemirror.min.css; modes.js = addon/mode/simple + mode/shell, toml, yaml, dockerfile + addon/runmode, addon/display/placeholder); modes-more.js = mode/xml, powershell, python, javascript, css, markdown, properties, diff (npm codemirror@5.65.18, sha512 checked)

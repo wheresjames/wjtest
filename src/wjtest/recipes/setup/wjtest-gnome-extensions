@@ -1,0 +1,21 @@
+#!/bin/sh
+# wjtest-gnome-extensions [add <uuid>...]: the GNOME Shell extensions enabled for everyone by
+# default: wjtest's own, plus those listed in /etc/wjtest/gnome-extensions (one uuid per
+# line). A project's [prepare] adds its own with `wjtest-gnome-extensions add <uuid>`.
+# Runs as root; does nothing without dconf (not a GNOME machine).
+set -eu
+list=/etc/wjtest/gnome-extensions
+mkdir -p /etc/wjtest
+touch "$list"
+if [ "${1:-}" = add ]; then
+  shift
+  for u in "$@"; do grep -qxF "$u" "$list" || echo "$u" >>"$list"; done
+fi
+command -v dconf >/dev/null || exit 0
+uuids="'wjtest-shell@wheresjames.com'"
+while IFS= read -r u; do
+  [ -z "$u" ] || uuids="$uuids, '$u'"
+done <"$list"
+mkdir -p /etc/dconf/db/local.d
+printf '[org/gnome/shell]\nenabled-extensions=[%s]\n' "$uuids" >/etc/dconf/db/local.d/01-wjtest-extensions
+dconf update

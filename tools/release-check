@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""Check a release before it's pushed: build its files once, the way CI will, from a clean
+clone, and try those exact files on fresh machines with wjtest itself.
+
+    tools/release-check                      HEAD: tests, build, then every check
+    tools/release-check --ref v1.0.0         a tag (or a branch, a commit)
+    tools/release-check --uncommitted        the working tree as it is (to try the release
+                                             tooling itself before committing)
+    tools/release-check --only build,linux   some of the stages: tests, build, linux, windows, macos
+    tools/release-check --mac vm:<node>/macos-15    the Mac to check on (WJTEST_RELEASE_MAC)
+
+1. A clean clone of REF in build/release/<stamp>/src (uncommitted changes aren't in it: commit
+   first, or --uncommitted).
+2. tests: ruff and the test suite (tools/release/tests.sh, as the workflow's tests job runs
+   them) on a VM made like GitHub's ubuntu-latest runner: wjtest.toml's release-tests, on
+   ubuntu-26.04-console (once: wjtest machine add ubuntu-26.04 --desktop console). It runs
+   while the build does. --tests-here: on this computer instead.
+3. build: in the clone's release/ folder: tools/pypi-build (the source package and the wheel,
+   checked), tools/windows/build.py --wheel <that wheel> (the setup program), the tap's formula
+   (--tap, WJTEST_TAP, default ../homebrew-tap) as wjtest.rb, and SHA256SUMS.
+4. linux, windows, macos: wjtest.toml's release-check-<os> runs, with the clone as their source,
+   at the same time: tools/release/check-<os>.* on fresh containers and VMs. Their logs are in
+   build/release/<stamp>/logs/.
+
+It never pushes, tags or uploads: the published files are CI's, built again from the tag.
+Needs uv, git, makensis and mingw-w64 (the setup program), and wjtest's machines:
+ubuntu-26.04-console, windows-11, a macOS one, the Linux containers the recipes name.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+STAGES = ("tests", "build", "linux", "windows", "macos")
+TESTS_TARGET = "vm:ubuntu-26.04-console"
+CHECKS = ("linux", "windows", "macos")
+
+
+def say(msg: str) -> None:
+    print(f"==> {msg}", flush=True)
+
+
+def die(msg: str) -> None:
+    sys.exit(f"release-check: {msg}")
+
+
+def run(argv: list, cwd: Path | None = None, env: dict | None = None, log: Path | None = None) -> int:
+    print("+ " + " ".join(str(a) for a in argv), flush=True)
+    if log:
+        with open(log, "wb") as out:
+            return subprocess.run([str(a) for a in argv], cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT).returncode
+    return subprocess.run([str(a) for a in argv], cwd=cwd, env=env).returncode
+
+
+def git(*args: str, cwd: Path = ROOT) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def sha256(f: Path) -> str:
+    h = hashlib.sha256()
+    with open(f, "rb") as fh:
+        for piece in iter(lambda: fh.read(1 << 20), b""):
+            h.update(piece)
+    return h.hexdigest()
+
+
+def clone(ref: str, dest: Path) -> None:
+    """A clean clone of this repository at ref."""
+    dirty = git("status", "--porcelain")
+    if dirty:
+        print("release-check: the working tree has changes that aren't committed; they aren't checked "
+              "(commit them, or --uncommitted):\n  " + "\n  ".join(dirty.splitlines()[:12]), file=sys.stderr)
+    if run(["git", "clone", "-q", "--no-hardlinks", ROOT, dest]) != 0:
+        die("git clone failed")
+    if run(["git", "-C", dest, "checkout", "-q", "--detach", ref]) != 0:
+        die(f"no {ref} in this repository")
+
+
+def snapshot(dest: Path) -> None:
+    """The working tree as it is (tracked and new files, not ignored ones), committed in a
+    repository of its own, so the build's git checks see it as committed."""
+    files = git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
+    dest.mkdir(parents=True)
+    for rel in filter(None, files):
+        src = ROOT / rel
+        if not src.exists() and not src.is_symlink():
+            continue                                        # deleted, not yet committed
+        out = dest / rel
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, out, follow_symlinks=False)
+    q = {"cwd": dest, "stdout": subprocess.DEVNULL}
+    subprocess.run(["git", "init", "-q"], check=True, **q)
+    subprocess.run(["git", "add", "-A"], check=True, **q)
+    subprocess.run(["git", "-c", "user.name=release-check", "-c", "user.email=release-check@localhost", "commit", "-q",
+                    "-m", "release-check: the working tree"], check=True, **q)
+
+
+def version(src: Path) -> str:
+    m = re.search(r"^version\s+(\S+)", (src / "PROJECT.txt").read_text(encoding="utf-8"), re.M)
+    if not m:
+        die("no version in PROJECT.txt")
+    return m.group(1)
+
+
+def tests(src: Path, logs: Path) -> bool:
+    """--tests-here: tools/release/tests.sh on this computer, in the clone."""
+    say("tests: ruff and the test suite on this computer (tools/release/tests.sh)")
+    rc = run(["sh", "tools/release/tests.sh"], cwd=src, log=logs / "tests.log")
+    tail = (logs / "tests.log").read_text(errors="replace").strip().splitlines()[-1:]
+    print("  " + (tail[0] if tail else "(no output)"))
+    return rc == 0
+
+
+def build(src: Path, ver: str, tap: Path | None, logs: Path) -> bool:
+    rel = src / "release"
+    rel.mkdir(exist_ok=True)
+    say("build: the source package and the wheel (tools/pypi-build)")
+    if run(["sh", "tools/pypi-build", "--out", rel], cwd=src, log=logs / "pypi-build.log") != 0:
+        print((logs / "pypi-build.log").read_text(errors="replace")[-3000:])
+        return False
+    wheel = rel / f"wjtest-{ver}-py3-none-any.whl"
+    say("build: the Windows setup program from that wheel (tools/windows/build.py)")
+    env = {**os.environ, "WJTEST_WINDOWS_CACHE": str(ROOT / "build" / "windows" / "cache")}
+    if run([sys.executable, "tools/windows/build.py", "--wheel", wheel, "--out", rel], cwd=src, env=env,
+           log=logs / "windows-build.log") != 0:
+        print((logs / "windows-build.log").read_text(errors="replace")[-3000:])
+        return False
+    # uv build leaves a .gitignore of "*" there: a run's source is what git doesn't ignore.
+    (rel / ".gitignore").unlink(missing_ok=True)
+    files = sorted(f for f in rel.iterdir()
+                   if f.is_file() and not f.name.startswith(".") and not f.name.endswith(".sha256"))
+    (rel / "SHA256SUMS").write_text("".join(f"{sha256(f)}  {f.name}\n" for f in files))
+    if tap and (tap / "Formula" / "wjtest.rb").is_file():
+        shutil.copy2(tap / "Formula" / "wjtest.rb", rel / "wjtest.rb")
+        say(f"build: the tap's formula ({tap / 'Formula' / 'wjtest.rb'}) as release/wjtest.rb")
+    else:
+        say("build: no tap's formula (--tap): the Mac's check leaves Homebrew out")
+    for f in sorted(rel.iterdir()):
+        print(f"  {f.name}  ({f.stat().st_size / 1024 ** 2:.1f} MB)")
+    return True
+
+
+def start(runs: dict[str, tuple[str, str | None]], src: Path, logs: Path, keep: bool) -> dict:
+    """wjtest run <recipe> for each {name: (recipe, target or None)}, with the clone as the
+    source, at the same time; what wait() takes."""
+    procs = {}
+    for name, (recipe, target) in runs.items():
+        argv = ["wjtest", "--json", "run", recipe, "--src", str(src), "--yes"]
+        if target:
+            argv += ["--on", target]
+        if keep:
+            argv += ["--keep-failed", "2h"]
+        log = logs / f"{'check-' if name in CHECKS else ''}{name}.log"
+        out = log.with_suffix(".json")
+        say(f"{name}: " + " ".join(argv[1:]) + f"  (log: {log})")
+        procs[name] = (subprocess.Popen(argv, cwd=ROOT, stdout=open(out, "wb"), stderr=open(log, "wb")), out, log)
+    return procs
+
+
+def wait(procs: dict) -> dict[str, dict]:
+    """Waits for start()'s runs; {name: {rc, run, dir, status, log}}."""
+    results = {}
+    while procs:
+        for name, (p, out, log) in list(procs.items()):
+            if p.poll() is None:
+                continue
+            del procs[name]
+            try:
+                j = json.loads(out.read_text() or "{}")
+            except ValueError:
+                j = {}
+            data = j.get("data") if isinstance(j.get("data"), dict) else {}
+            rid = data.get("set")
+            each = ", ".join(f"{r.get('target')} {r.get('state')} {int(r.get('seconds') or 0) // 60}m"
+                             f"{int(r.get('seconds') or 0) % 60:02d}s" for r in data.get("runs") or [])
+            results[name] = {"rc": p.returncode, "run": rid, "dir": data.get("dir"), "status": j.get("status"),
+                             "log": log}
+            say(f"{name}: {'passed' if p.returncode == 0 else 'FAILED'} (exit {p.returncode}"
+                + (f"; {each}" if each else "") + ")")
+        time.sleep(2)
+    return results
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(prog="tools/release-check", description=__doc__.split("\n\n")[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--ref", default="HEAD", help="what to check: a tag, branch or commit (default HEAD)")
+    p.add_argument("--uncommitted", action="store_true", help="the working tree as it is, instead of a clone")
+    p.add_argument("--only", help=f"some of the stages, comma-separated: {','.join(STAGES)}")
+    p.add_argument("--skip", help="stages to leave out, comma-separated")
+    p.add_argument("--mac", default=os.environ.get("WJTEST_RELEASE_MAC"),
+                   help="the Mac target (WJTEST_RELEASE_MAC; default the recipe's: vm:macos-15)")
+    p.add_argument("--windows", default=os.environ.get("WJTEST_RELEASE_WINDOWS"),
+                   help="the Windows target (WJTEST_RELEASE_WINDOWS; default the recipe's: vm:windows-11)")
+    p.add_argument("--linux", default=os.environ.get("WJTEST_RELEASE_LINUX"),
+                   help="the Linux targets, comma-separated (WJTEST_RELEASE_LINUX; default the recipe's)")
+    p.add_argument("--tap", type=Path, default=Path(os.environ.get("WJTEST_TAP") or ROOT.parent / "homebrew-tap"),
+                   help="the Homebrew tap's checkout (WJTEST_TAP; default ../homebrew-tap)")
+    p.add_argument("--tests-on", default=os.environ.get("WJTEST_RELEASE_TESTS"),
+                   help=f"where the tests run (WJTEST_RELEASE_TESTS; default the recipe's: {TESTS_TARGET})")
+    p.add_argument("--tests-here", action="store_true",
+                   help="run the tests on this computer instead of the runner-like VM (quicker, less like CI)")
+    p.add_argument("--keep-failed", action="store_true", help="keep a failed check's machine for 2h, for a look")
+    a = p.parse_args()
+    stages = [s for s in (a.only.split(",") if a.only else STAGES)]
+    stages = [s for s in stages if s not in (a.skip.split(",") if a.skip else [])]
+    bad = [s for s in stages if s not in STAGES]
+    if bad:
+        die(f"no stage {', '.join(bad)} (stages: {', '.join(STAGES)})")
+    for tool in ("git", "uv", "wjtest"):
+        if not shutil.which(tool):
+            die(f"needs {tool}")
+
+    work = ROOT / "build" / "release" / time.strftime("%Y%m%d-%H%M%S")
+    src, logs = work / "src", work / "logs"
+    logs.mkdir(parents=True)
+    if a.uncommitted:
+        say(f"the working tree as it is → {src}")
+        snapshot(src)
+    else:
+        say(f"a clean clone of {a.ref} ({git('rev-parse', '--short', a.ref)}) → {src}")
+        clone(a.ref, src)
+    ver = version(src)
+    say(f"wjtest {ver}")
+    if any(s in stages for s in CHECKS) and "build" not in stages:
+        die("the checks need the build stage (their files are built in this clone)")
+
+    ok = True
+    summary = []
+
+    def note(results: dict) -> None:
+        nonlocal ok
+        for name, r in results.items():
+            summary.append((name, r["rc"] == 0, f"{r['log']}" + (f" (results: {r['dir']})" if r["dir"] else "")))
+            ok &= r["rc"] == 0
+
+    # The tests on the runner-like VM while the files build here: neither needs the other.
+    vm_tests = {}
+    if "tests" in stages:
+        if a.tests_here:
+            t = tests(src, logs)
+            summary.append(("tests", t, str(logs / "tests.log")))
+            ok &= t
+        else:
+            vm_tests = start({"tests": ("release-tests", a.tests_on)}, src, logs, a.keep_failed)
+    if ok and "build" in stages:
+        b = build(src, ver, a.tap, logs)
+        summary.append(("build", b, str(src / "release")))
+        ok &= b
+    if vm_tests:
+        note(wait(vm_tests))
+    which = [c for c in CHECKS if c in stages]
+    if ok and which:
+        targets = {"linux": a.linux, "windows": a.windows, "macos": a.mac}
+        note(wait(start({c: (f"release-check-{c}", targets[c]) for c in which}, src, logs, a.keep_failed)))
+    elif not ok:
+        summary.append(("checks", False, "not started: an earlier stage failed"))
+
+    print(f"\nrelease-check, wjtest {ver} ({'working tree' if a.uncommitted else a.ref}):")
+    for name, passed, where in summary:
+        print(f"  {'✓' if passed else '✗'} {name:8} {where}")
+    (work / "summary.txt").write_text("".join(f"{'ok' if p_ else 'FAILED'} {n} {w}\n" for n, p_, w in summary))
+    print(f"\n{'all passed' if ok else 'FAILED'}; files and logs in {work}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

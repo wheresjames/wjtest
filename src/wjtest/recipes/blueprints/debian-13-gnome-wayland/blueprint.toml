@@ -1,0 +1,29 @@
+# debian-13-gnome-wayland: a container target: a clean install of the desktop, nothing
+# of wjtest's. wjtest generates its base Dockerfile from this (FROM the image, the packages,
+# the fixes, the environment); wjtest's setup (docker/common/setup.Dockerfile) goes on it.
+# wjtest's shell extension (screenshots, input) comes with its setup.
+format = 1
+
+[blueprint]
+version = "1"
+description = "Debian 13 with GNOME Shell 48, headless with a virtual monitor (Wayland), and Xwayland for X11 apps."
+author = "wjtest"
+
+[source]
+kind = "container"
+image = "debian:13"
+
+[system]
+family = "apt"
+distro = "debian-13"               # for a project's per-distribution package lists
+
+[desktops.gnome]
+description = "GNOME Shell 48, Wayland (headless, a virtual monitor)"
+packages = ["gnome-shell", "mutter", "xwayland", "gnome-settings-daemon", "dconf-cli", "dconf-service", "libcap2-bin"]
+wm = "desktops/gnome/wm.sh"       # how wjtest's session starts it (sourced: start_wm)
+driver = "gnome"                 # the checks' window-system driver
+# Capabilities a container cannot grant (exec would fail with EPERM); not needed here. Without
+# logind's seats directory GNOME Shell uses its stand-in login manager instead of asking logind
+# on the system bus (which a container does not have).
+fixes = ["for f in /usr/bin/gnome-shell /usr/bin/mutter; do [ -f \"$f\" ] && setcap -r \"$f\" 2>/dev/null || true; done", "rm -rf /run/systemd/seats"]
+env = { XDG_CURRENT_DESKTOP = "GNOME", XDG_SESSION_TYPE = "wayland" }

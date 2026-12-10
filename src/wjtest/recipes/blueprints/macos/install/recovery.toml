@@ -1,0 +1,14 @@
+# recoveryOS (wjtest-vz run --recovery): System Integrity Protection off, so recipes/setup/macos.sh
+# can grant wjtest's Python the Screen Recording and Accessibility permissions its agent needs
+# (TCC.db is SIP's). Test machines only. Checked on 15.6.1.
+
+[[step]]
+name = "Startup options"
+# Options (beside Macintosh HD), then Continue under it.
+keys = "<screen 600><settle 120><click 1072 552><wait 2><click 1071 681>"
+
+[[step]]
+name = "Terminal: csrutil disable"
+# Recovery's utilities appear without asking for a user (a VM's single admin); Terminal is
+# Shift-Command-T. csrutil asks y/n, then an administrator's name and password.
+keys = "<change 300><settle 30><cmd-s-t><change 30><settle 5>csrutil disable<enter><wait 4>y<enter><wait 3>{user}<enter><wait 2>{password}<enter><wait 10>halt<enter>"

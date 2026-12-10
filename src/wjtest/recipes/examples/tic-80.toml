@@ -1,0 +1,136 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:tic-80` runs it from a terminal.
+description = "TIC-80: a fantasy console for tiny games; it builds the console, with its code, sprite, map and music editors"
+git = "https://github.com/nesbox/TIC-80"
+ref = "v1.4.1"
+on = ["docker:debian-13-xfce"]
+timeout = "40m"
+[packages]
+apt = ["g++", "make", "cmake", "git", "ruby-dev", "rake", "patchelf", "libglvnd-dev", "libglu1-mesa-dev", "libasound2-dev",
+       "libpulse-dev", "libpipewire-0.3-dev", "libwayland-dev", "libxkbcommon-dev", "libx11-dev", "libxext-dev",
+       "libxrandr-dev", "libxcursor-dev", "libxi-dev", "libxss-dev", "libcurl4-openssl-dev"]
+brew = ["ruby"]
+
+# Its parts, a tick each in Start's Plan: build, then package
+# (what a machine without the build's tools runs: the artifacts).
+
+# Linux (Debian, Ubuntu): CMake, and the headers its window and sound build against; its
+# libraries (SDL2, Lua and the other languages) come from its submodules and are linked in
+# (BUILD_STATIC). libcurl (its online carts) is the one it takes from the system: on Linux it goes
+# in lib/ beside the program, with what it needs. Ruby builds its mruby. macOS: Apple's compiler
+# and CMake from the environment, Ruby from Homebrew. Every language for its carts but Gravity,
+# whose build patches its source with git apply (a run's copy of the source isn't a repository).
+# Linux: its SDL front end, as on Windows. 1.4's default is sokol's, which asks for an OpenGL newer
+# than a VM's virtio-gpu (virgl) gives, and aborts without a word when it doesn't get it.
+[[steps]]
+name = "build"
+os = "linux"
+run = '''
+set -e
+cmake -S . -B build/out -DCMAKE_BUILD_TYPE=Release -DBUILD_SDL=On -DBUILD_SOKOL=Off -DBUILD_SDLGPU=On -DBUILD_WITH_ALL=On -DBUILD_WITH_GRAVITY=Off -DBUILD_STATIC=On
+cmake --build build/out
+'''
+
+[[steps]]
+name = "package"
+os = "linux"
+artifacts = ["tic80-linux.tar.gz"]
+run = '''
+set -e
+rm -rf tic80 && mkdir tic80
+cp build/out/bin/tic80 tic80/
+wjtest-bundle tic80/tic80
+tar czf tic80-linux.tar.gz tic80
+ls -la tic80-linux.tar.gz
+'''
+
+[[steps]]
+name = "build"
+os = "macos"
+artifacts = ["bin/tic80"]
+run = '''
+set -e
+export PATH="$(brew --prefix ruby)/bin:$PATH"
+cmake -S . -B build/out -DCMAKE_BUILD_TYPE=Release -DBUILD_SDLGPU=On -DBUILD_WITH_ALL=On -DBUILD_WITH_GRAVITY=Off -DBUILD_STATIC=On
+cmake --build build/out
+mkdir -p bin
+cp build/out/bin/tic80 bin/
+ls -la bin
+'''
+
+# Windows (PowerShell): MSYS2's GCC (UCRT64) with MinGW Makefiles, as TIC-80's own guide; Ruby
+# from MSYS2 for mruby. Everything is linked in.
+[[steps]]
+name = "MSYS2 tools"
+os = "windows"
+cache = "layer"
+run = '''
+& C:\tools\msys2\msys2.cmd 'pacman -S --needed --noconfirm --noprogressbar make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-ruby'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+artifacts = ["bin/tic80.exe"]
+run = '''
+# Its SDL program, as its Windows releases: the sokol one links XInput 1.3, which Windows 10 and
+# 11 haven't, and isn't linked -static (GCC's runtime DLLs). Drawn with SDL's own renderer
+# (Direct3D), not SDL_gpu's OpenGL 3: Windows with no GPU driver, as a VM, has OpenGL 1.1, and
+# TIC-80 called a function it hasn't (a crash at address 0).
+msys2 'cmake -S . -B build/out -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SDL=On -DBUILD_SOKOL=Off -DBUILD_SDLGPU=Off -DBUILD_WITH_ALL=On -DBUILD_WITH_GRAVITY=Off -DBUILD_STATIC=On && cmake --build build/out'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+New-Item -ItemType Directory -Force bin | Out-Null
+Copy-Item build\out\bin\tic80.exe bin\
+Get-ChildItem bin
+'''
+
+# Tried on a fresh machine of each system after the build (wjtest's try stage): what it made,
+# unpacked or copied in, started in its own folder, and still running after the wait; a screenshot.
+[install]
+linux = "tic80-linux.tar.gz"
+macos = "bin/tic80"
+windows = "bin/tic80.exe"
+
+[try]
+app = { linux = "~/Applications/tic80-linux/tic80/tic80" }
+wait = "20s"
+
+[stages]
+try = ["vm:debian-13-xfce", "vm:windows-11", "vm:macos-26"]
+
+# A program or library in the artifacts linking what a fresh machine hasn't fails the run.
+[package]
+check = "fail"
+
+[example]
+title = "TIC-80"
+summary = "A fantasy computer for making, playing and sharing tiny games: 240×136 pixels, 16 colours, and its own code, sprite, map, sound and music editors (C, CMake; Lua, JavaScript, Ruby, Python and a dozen more for its carts)."
+home = "https://tic80.com"
+license = "MIT"
+makes = [
+  "Linux: tic80-linux.tar.gz, the console with libcurl beside it (./tic80)",
+  "macOS: bin/tic80; Windows: bin/tic80.exe: the whole console in one program",
+]
+try = "Open tic80 from the run's artifacts (unpacked, on Linux) on a machine with a desktop (Start › File). Type demo in its console for its demo carts, then load one and run; Esc switches to the editors."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 8 min"
+tried = "2026-12-09: built and packed with its libraries; in a plain Debian 13 XFCE desktop every library each program links is found; started from it on a fresh Debian 13 XFCE VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "Windows 11 (VM): MSYS2"
+os = "windows"
+on = "msys2-cmake@vm:windows-11"
+time = "about 11 min"
+tried = "2026-12-09: built; it imports only Windows' own DLLs; started from it on a fresh Windows 11 VM, still running after 20 s (try stage)"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = "about 4 min"
+tried = "2026-12-09: built; it links only macOS's own libraries; started from it on a fresh macOS 26 VM, still running after 20 s (try stage) (on mac1)"

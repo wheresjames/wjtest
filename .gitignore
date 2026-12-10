@@ -1,0 +1,21 @@
+.*
+!.editorconfig
+!.gitignore
+!.gitattributes
+!.github/
+__pycache__/
+*.py[co]
+# __pycache__ stays ignored, including recipes/docker/common/__pycache__ (it can be part of an
+# existing image context, whose Docker cache it keeps).
+/dev/
+/tmp/
+/dist/
+/output/
+
+node_modules/
+test-results/
+playwright-report/
+/build/
+/build-*/
+
+uv.lock

@@ -1,0 +1,157 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:brogue` runs it from a terminal.
+description = "Brogue CE: a roguelike in glowing ASCII light and colour; it builds the game and packs it to play"
+git = "https://github.com/BrogueCE/BrogueCE"
+ref = "v1.16"
+on = ["docker:debian-13-xfce"]
+timeout = "15m"
+# Linux (Debian, Ubuntu): a C compiler, Make, SDL2 and SDL2_image for its window, ncurses for its
+# terminal version (both in one program: ./brogue, or ./brogue -t in a terminal). macOS: SDL2
+# and SDL2_image from Homebrew (brew brings the homebrew toolset); Apple's compiler and ncurses.
+[packages]
+apt = ["gcc", "make", "diffutils", "libsdl2-dev", "libsdl2-image-dev", "libncurses-dev", "patchelf"]
+brew = ["sdl2", "sdl2_image", "dylibbundler"]
+
+# Its parts, a tick each in Start's Plan: build, then package
+# (what a machine without the build's tools runs: the artifacts).
+
+# The libraries a desktop may not have go with it: SDL2, SDL2_image and its image formats, in
+# bin/lib, found there through its RUNPATH ($ORIGIN/lib). Not the system's own (the C library,
+# and what SDL2 itself uses: X11, Wayland, sound), which come from the machine it runs on.
+[[steps]]
+name = "build"
+os = "linux"
+run = '''
+set -e
+make TERMINAL=YES bin/brogue
+'''
+
+[[steps]]
+name = "package"
+os = "linux"
+artifacts = ["BrogueCE-linux.tar.gz"]
+run = '''
+set -e
+make BrogueCE-linux
+lib=BrogueCE-linux/bin/lib
+mkdir -p $lib
+sdl=$(ldd bin/brogue | awk '$1 ~ /^libSDL2-2\.0/ {print $3}')
+img=$(ldd bin/brogue | awk '$1 ~ /^libSDL2_image/ {print $3}')
+cp -L "$sdl" "$img" $lib/
+# What SDL2_image adds (its image formats): not what SDL2 has too (the desktop's own: X11,
+# Wayland, sound), not the C library's.
+ldd "$sdl" | awk '{print $1}' > sdl-deps.txt
+ldd "$img" | awk '$2 == "=>" && $3 ~ /^\// {print $1, $3}' | while read -r name path; do
+  grep -qx "$name" sdl-deps.txt && continue
+  echo "$name" | grep -Eq '^(libc|libm|libdl|libpthread|librt|libgcc_s|libstdc\+\+|libz|libSDL2-2\.0)\.so' && continue
+  cp -L "$path" $lib/
+done
+rm -f sdl-deps.txt
+# SDL2 as sdl2-compat (newer distributions) opens SDL3 as it starts: it goes too, when that's it.
+if grep -aq libSDL3 $lib/libSDL2-2.0.so.0; then
+  cp -L "$(ldconfig -p | awk '/libSDL3\.so\.0 / {print $NF; exit}')" $lib/
+fi
+patchelf --set-rpath '$ORIGIN/lib' BrogueCE-linux/bin/brogue
+ls $lib
+tar czf BrogueCE-linux.tar.gz BrogueCE-linux
+ls -la BrogueCE-linux.tar.gz
+'''
+
+# macOS: the game and its data in a folder (the Linux layout: its release target uses GNU cp).
+# Homebrew's libraries go with it (bin/libs, dylibbundler), so it runs on a Mac without
+# Homebrew. Its SDL2 is sdl2-compat, which opens SDL3 as it starts (not linked: the bundler
+# doesn't see it), as libSDL3.dylib beside itself: so SDL3 is copied in under that name. All signed again (ad hoc): Apple
+# silicon won't run a binary whose library paths changed under its signature.
+[[steps]]
+name = "build"
+os = "macos"
+run = '''
+set -e
+make TERMINAL=YES bin/brogue
+'''
+
+[[steps]]
+name = "package"
+os = "macos"
+artifacts = ["BrogueCE-macos.tar.gz"]
+run = '''
+set -e
+rm -rf BrogueCE-macos
+mkdir -p BrogueCE-macos
+cp -R brogue bin README.md LICENSE.txt BrogueCE-macos/
+cd BrogueCE-macos
+dylibbundler -of -cd -b -x bin/brogue -d bin/libs/ -p @executable_path/libs/
+cp "$(brew --prefix sdl3)/lib/libSDL3.0.dylib" bin/libs/libSDL3.dylib
+chmod u+w bin/libs/*.dylib
+install_name_tool -id @loader_path/libSDL3.dylib bin/libs/libSDL3.dylib
+codesign --force -s - bin/libs/*.dylib bin/brogue
+otool -L bin/brogue | grep -v /System/ | grep -v /usr/lib/
+cd ..
+tar czf BrogueCE-macos.tar.gz BrogueCE-macos
+ls -la BrogueCE-macos.tar.gz
+'''
+
+# Windows (PowerShell): built in MSYS2's shell (UCRT64) with its SDL2; the folder it packs gets
+# the DLLs the game needs, so it runs without MSYS2. No double quotes in msys2's command: cmd
+# would split it there (the space for cut is written \ ). MSYS2's SDL2 is sdl2-compat, which
+# opens SDL3.dll by name as it starts: ldd doesn't list it, so it's copied too, with what it needs.
+[[steps]]
+name = "MSYS2 tools"
+os = "windows"
+cache = "layer"
+run = '''
+& C:\tools\msys2\msys2.cmd 'pacman -S --needed --noconfirm --noprogressbar make diffutils mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-SDL2_image'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "build"
+os = "windows"
+run = '''
+msys2 'make SYSTEM=WINDOWS bin/brogue.exe'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "package"
+os = "windows"
+artifacts = ["BrogueCE-windows.zip"]
+run = '''
+msys2 'make SYSTEM=WINDOWS BrogueCE-windows && cp /ucrt64/bin/SDL3.dll BrogueCE-windows/ && ldd bin/brogue.exe BrogueCE-windows/SDL3.dll | grep -i /ucrt64/ | cut -d\  -f3 | sort -u | xargs -I{} cp {} BrogueCE-windows/'
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Compress-Archive -Path BrogueCE-windows -DestinationPath BrogueCE-windows.zip -Force
+Get-ChildItem BrogueCE-windows, BrogueCE-windows.zip
+'''
+
+[example]
+title = "Brogue CE"
+summary = "A roguelike: a dungeon of 26 levels, lit in colour, drawn in characters, different every time (C, Make, SDL2). The community's edition of Brogue."
+home = "https://github.com/BrogueCE/BrogueCE"
+license = "AGPL-3.0"
+makes = [
+  "Linux: BrogueCE-linux.tar.gz, a folder to unpack and play (./brogue; ./brogue -t in a terminal)",
+  "Windows: BrogueCE-windows.zip, the game with the DLLs it needs (brogue.exe)",
+  "macOS: BrogueCE-macos.tar.gz, the game's folder with the libraries it needs (./brogue)",
+]
+try = "Unpack what it made on a machine with a desktop and start it (Start › File, from the run's artifacts): ./brogue on Linux, brogue.exe on Windows. Press ? in the game for its keys."
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "under 1 min"
+tried = "2026-12-08: built and packed with its libraries; started on a fresh Debian 13 XFCE VM without SDL2: its title screen"
+
+[[example.targets]]
+label = "Windows 11 (VM): MSYS2"
+os = "windows"
+on = "msys2-cmake@vm:windows-11"
+time = "about 2 min"
+tried = "2026-12-08: built and packed with the DLLs it needs (SDL3 and its own too); started on a fresh Windows 11 VM: its title screen"
+
+[[example.targets]]
+label = "macOS 26 (VM): with its libraries"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = "about 2 min"
+tried = "2026-12-08: built and packed with its libraries; started on a fresh macOS 26 VM without Homebrew: its title screen (on mac1)"

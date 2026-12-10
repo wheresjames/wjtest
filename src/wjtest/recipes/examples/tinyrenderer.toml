@@ -1,0 +1,103 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:tinyrenderer` runs it from a terminal.
+description = "tinyrenderer: a software 3D renderer in 500 lines of C++; it renders two models to pictures"
+git = "https://github.com/ssloy/tinyrenderer"
+ref = "97eb7a480e762285899a93c5d21e70a79e60782e"     # it has no releases: its latest commit (2026-07-29)
+on = ["docker:debian-13-xfce"]
+timeout = "15m"
+# Linux (Debian, Ubuntu): a C++ compiler and CMake; ImageMagick turns its TGA pictures into PNGs,
+# which a browser shows. macOS: Apple's compiler, CMake from the environment (no OpenMP there:
+# one core, a little slower).
+packages = ["g++", "make", "cmake", "imagemagick"]
+
+# Its parts, a tick each in Start's Plan: build, then render (its pictures: the artifacts).
+
+[[steps]]
+name = "build"
+os = ["linux", "macos"]
+run = '''
+set -e
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+'''
+
+[[steps]]
+name = "render"
+os = ["linux", "macos"]
+artifacts = ["renders/*"]
+run = '''
+set -e
+# It writes framebuffer.tga each time: one picture per model, in renders/ (the models' own
+# textures are .tga files too, under obj/).
+mkdir -p renders
+build/tinyrenderer obj/african_head/african_head.obj obj/african_head/african_head_eye_inner.obj
+mv framebuffer.tga renders/african_head.tga
+build/tinyrenderer obj/diablo3_pose/diablo3_pose.obj obj/floor.obj
+mv framebuffer.tga renders/diablo3_pose.tga
+for f in renders/african_head renders/diablo3_pose; do
+  if command -v magick >/dev/null; then magick "$f.tga" "$f.png"
+  elif command -v convert >/dev/null; then convert "$f.tga" "$f.png"
+  elif command -v sips >/dev/null; then sips -s format png "$f.tga" --out "$f.png" >/dev/null
+  fi
+done
+ls -la renders
+'''
+
+# Windows (PowerShell): CMake with Visual Studio's generator, which finds the C++ Build Tools
+# itself; the program lands in build\Release.
+[[steps]]
+name = "build"
+os = "windows"
+run = '''
+cmake -B build
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+cmake --build build --config Release --parallel
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'''
+
+[[steps]]
+name = "render"
+os = "windows"
+artifacts = ["renders/*"]
+run = '''
+.\build\Release\tinyrenderer.exe obj/african_head/african_head.obj obj/african_head/african_head_eye_inner.obj
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+New-Item -ItemType Directory -Force renders | Out-Null
+Move-Item framebuffer.tga renders/african_head.tga
+.\build\Release\tinyrenderer.exe obj/diablo3_pose/diablo3_pose.obj obj/floor.obj
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Move-Item framebuffer.tga renders/diablo3_pose.tga
+Get-ChildItem renders
+'''
+
+[example]
+title = "tinyrenderer"
+summary = "How OpenGL works, shown by writing it: a software renderer in about 500 lines of C++ with no libraries (CMake). Its pictures are the run's artifacts: no screen needed."
+home = "https://github.com/ssloy/tinyrenderer"
+license = "Zlib"
+makes = [
+  "renders/african_head.png and renders/diablo3_pose.png: textured, lit and shadowed renders (Linux; macOS too)",
+  "the same as .tga pictures (Windows: .tga only)",
+]
+try = "Open the run's pictures from its artifacts. The course that builds it step by step: https://haqr.eu/tinyrenderer/"
+
+[[example.targets]]
+label = "Debian 13 (Docker)"
+os = "linux"
+on = "docker:debian-13-xfce"
+time = "about 20 s"
+tried = "2026-12-08: built; both pictures rendered"
+
+[[example.targets]]
+label = "Windows 11 (VM): Microsoft's C++ Build Tools"
+os = "windows"
+on = "msvc-cmake@vm:windows-11"
+time = "about 4 min"
+tried = "2026-12-08: built; both pictures rendered (.tga)"
+
+[[example.targets]]
+label = "macOS 26 (VM)"
+os = "macos"
+on = "c-cmake@vm:macos-26"
+time = "under 1 min"
+tried = "2026-12-08: built; both pictures rendered, PNGs by sips (on mac1)"
