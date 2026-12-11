@@ -63,7 +63,8 @@ export async function viewAdd() {
 async function addLoad(name, desktop) {
   const bp = await api(`/blueprints/${encodeURIComponent(name)}`);
   const desks = Object.keys(bp.manifest.desktops || {});
-  const linux = (bp.manifest.system?.os || "linux") !== "windows";
+  // Only Linux has a console choice: Windows and macOS bring their own desktop.
+  const linux = (bp.manifest.system?.os || "linux") === "linux";
   addState.desktop = desktop && (desks.includes(desktop) || (linux && desktop === "console")) ? desktop : desks[0] || (linux ? "console" : "");
   addState.bp = addState.desktop ? await api(`/blueprints/${encodeURIComponent(name)}?desktop=${encodeURIComponent(addState.desktop)}`) : bp;
   addState.name = name;
@@ -713,7 +714,9 @@ async function startWhenBuilt(name, job, memory) {
 const ARCH_LABEL = { x86_64: "x86_64", aarch64: "arm64" };
 function archField(st) {
   const src = st.bp?.manifest?.source || {};
-  const arches = [...(src.url || src.index || src.file ? ["x86_64"] : []), ...(src.aarch64 ? ["aarch64"] : [])];
+  // macOS: Apple silicon's Virtualization.framework only, whatever its source looks like.
+  const arches = st.bp?.manifest?.system?.os === "macos" ? ["aarch64"]
+    : [...(src.url || src.index || src.file ? ["x86_64"] : []), ...(src.aarch64 ? ["aarch64"] : [])];
   if (!arches.length) return "";
   const native = st.info?.arches || [];
   const host = st.info?.host_arch;
