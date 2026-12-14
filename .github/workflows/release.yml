@@ -128,7 +128,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [tests, build, check-linux, check-windows, check-macos]
+    needs: [tests, build, check-linux, check-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

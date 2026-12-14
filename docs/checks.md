@@ -47,8 +47,10 @@ What `run.py` should do:
 - **Write `results.json`** into `--out`, in [wjtest's results format](reports.md#the-results-format).
   wjtest makes [the report](reports.md) from it: the checks become its Checks section, with the
   network, screenshots, environment and output around them. The agent's `report.py` writes it
-  automatically (see [Results](#results)). A runner that writes only its own `report.md` still works:
-  the report shows it as a section.
+  automatically (see [Results](#results)). On a VM or a real computer, a run that leaves no
+  `results.json` fails: the report gets a single ERROR check, `run.py`, saying how it ended,
+  with the last lines of its output (all of it is kept as `logs/checks.log`). In a container, a
+  runner that writes only its own `report.md` still works: the report shows it as a section.
 - **More sections**, optionally: Markdown files in `--out/report.d/`.
 - Put screenshots under `--out/shots/`. After `wjtest check`, wjtest adds
   `shots/screen.png` itself: the whole screen when the checks ended (taken from outside a VM
@@ -367,9 +369,9 @@ wjtest's repository. It is a complete runner:
   `skip(why)`, screenshots as evidence, exceptions caught as `ERROR`, progress reported;
 - `results.json` at the end, from which wjtest makes [the report](reports.md).
 
-Its checks exercise the agent itself (G1 to G9: images, windows opening, screenshots, focus,
-move and resize, dragging by the title bar, fullscreen, progress, a music player), so they
-show each driver call in use.
+Its checks exercise the agent itself (G1 to G11: images, windows opening, screenshots, focus,
+move and resize, dragging by the title bar, fullscreen, progress, a music player, maximize and
+restore, a click focusing a window), so they show each driver call in use.
 
 ## Running checks
 

@@ -119,7 +119,8 @@ The output directory is always left out of copies, whatever `exclude` says. Its 
 .wjtest/
 ├── runs/<run>/               wjtest-report.pdf, .html, .json, wjtest-junit.xml (the report),
 │   │                         summary.md (wjtest test)
-│   └── <target>/             results.json, shots/, logs/, log.txt, run.json, network.json
+│   └── <target>/             results.json, shots/, logs/ (checks.log, app.log), log.txt,
+│                             run.json, network.json
 ├── build/<target>/           container build trees and compiler caches (wjtest test)
 └── bundle/checks/            the last check bundle (the checks plus wjtest's agent)
 ```

@@ -161,6 +161,11 @@ has `"CGSSessionScreenIsLocked": true` while the screen is locked; when it's unl
 key isn't there. `wjtest doctor`, run as the node user, says the same. While the screen is
 locked, macOS leases boot instead of restoring or saving, and say why in their log.
 
+The display sleeping is what usually locks it, so `node install` also sets `pmset displaysleep 0`
+(and no system or disk sleep), and wjtestd holds `caffeinate -d` while it runs. That keeps
+the display awake even when the setting above couldn't be changed, but not after someone
+locks the screen by hand.
+
 A restart while the screen is locked brings it back locked: loginwindow locks the screen
 right after automatic login if it was locked at shutdown.
 

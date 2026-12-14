@@ -51,6 +51,8 @@ Run in the project's directory; results go into `<project>/.wjtest/`.
 | `machine add custom --name N --image URL --family apt\|dnf --desktop-packages "..." --dm DM [--x11 S] [--wayland S]` | A machine from a cloud image without a blueprint. |
 | `machine list [--node N]` | Defined machines, built or not; with `--node`, another computer's (read-only), and whether a lease could start there now. |
 | `machine show <name>` | One machine in detail. |
+| `machine password <name> [computer\|default\|random\|own]` / `machine password --computer [default\|random\|own]` | tester's password on a machine, or a new choice for it or for this computer's machines, set by its next setup (`vm setup`). See [Machines](machines.md#sign-in-testers-password). |
+| `machine alias <machine> <name>...` / `machine unalias <name>...` / `machine aliases` | Short names for a machine; take one away; each machine's. See [Machines](machines.md#aliases). |
 | `machine remove <name> [--images]` | Remove its definition (and its images, layers and VMs). |
 | `image list` | Image versions and layers. |
 | `image gc [--dry-run]` | Remove what nothing uses. |
@@ -92,6 +94,7 @@ Run in the project's directory; results go into `<project>/.wjtest/`.
 | `vm reset <ref>` | Throw away what it wrote. |
 | `vm discard <ref>` | Delete a stopped VM. |
 | `vm session <machine> x11\|wayland` | The session for the next login. |
+| `vm appearance <ref>` | Apply the machine's theme and background to a running VM now (done at each start anyway). |
 | `vm tools-update <ref>` | Install the current wjtest tools again. |
 | `vm list` | Machines, versions, VMs, evaluation expiry. |
 | `lease <machine> [--display D] [--no-wait] [--idle MIN] [--no-prepare] [--on LAYER] [--node N] [--auto] [--emulated]` | A fresh instance, held until released or idle. |
@@ -155,6 +158,7 @@ holds the instance.
 | `container save <container> [--alias NAME]` | A container saved as a layer, checked by wjtest's session check. |
 | `container ps [--all]` | wjtest's running containers (`--all`: stopped ones too). |
 | `container stop <container>` | Stop and remove a running container. |
+| `container alias <target> <name>...` / `container unalias <name>...` / `container aliases` | Short names for a target; take one away; each target's. |
 | `env list \| set <name> [toolset...] [--packages "a b"] [--on TARGET]` | This computer's environments (`[envs]` in `config.toml`). |
 | `env on\|off <name> <target> \| rename <name> <new> \| rm <name>` | Put one on an image or VM, or take it off; rename; remove. |
 | `alias list \| set <name> <value> \| rm <name> \| log [name]` | Custom names: a target, a machine, or a layer (`env:<env>@<target>`, `layer:<key>`, `image:<id>`); every change logged. |

@@ -91,7 +91,7 @@ It never pushes, tags or uploads anything.
 | `check-linux` | Ubuntu | `tools/release/check-linux.sh` |
 | `check-windows` | Windows | `tools/release/check-windows.ps1` |
 | `check-macos` | macOS 15 | `tools/release/check-macos.sh`, with the tap's formula (`<owner>/homebrew-tap`) when the tap exists |
-| `release` | Ubuntu | Tags only, after all of the above pass: build provenance attestations for the files, then a **draft** GitHub Release with them and `SHA256SUMS` |
+| `release` | Ubuntu | Tags only, after `tests`, `build`, `check-linux` and `check-windows` pass: build provenance attestations for the files, then a **draft** GitHub Release with them and `SHA256SUMS` |
 
 - **A pushed tag `v*`** runs all of it. The Release stays a draft until it is published on
   GitHub.
@@ -106,7 +106,8 @@ It never pushes, tags or uploads anything.
 
 1. `tools/release-check` passes (on the commit to be tagged).
 2. Bump `PROJECT.txt` if needed, commit, tag `v<version>`, push the commit and then the tag.
-3. The release workflow builds, checks and makes the draft Release. Look at it, then publish it.
+3. The release workflow builds, checks and makes the draft Release. Look at it, and at
+   `check-macos` (passed, or `tools/release-check` passed on a Mac), then publish it.
 4. The Homebrew tap's formula: the Release's source package as `url`
    (`https://github.com/wheresjames/wjtest/releases/download/v<version>/wjtest-<version>.tar.gz`)
    and its `sha256` (in `SHA256SUMS`).

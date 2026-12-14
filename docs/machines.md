@@ -105,7 +105,8 @@ blocks written at its level; reads fall through to the level below.
 - **The base** is a clean install: the OS, its desktop and display manager, and the user
   wjtest comes in as (`tester`). It's the slow part to build and changes least.
 - **The setup** is wjtest's part, the same on every machine of a family: automatic login of
-  `tester`, SSH with wjtest's key, screen lock and power saving off, the session script that
+  `tester`, SSH with wjtest's key, screen lock, power saving and update prompts off (on
+  Windows, Windows Update's restarts and notification banners too), the session script that
   records the session for checks and runs session hooks, and the agent's tools (Python with
   GObject, `xdotool`, `xterm` and so on; wjtest's GNOME Shell extension on GNOME). Nothing of
   any project's.
