@@ -407,7 +407,7 @@ def extend(r: dict) -> dict:
 
 
 def find(name: str, project_root: Path | None = None) -> dict | None:
-    """A recipe by its name: yours, the project's, a pack repository's (org:<name>), then an
+    """A recipe by its name: a custom one, the project's, a pack repository's (org:<name>), then an
     example's (example:<name> says which), or a template; with what it extends under it."""
     if name.startswith(EXAMPLE):
         r = load_examples().get(name.removeprefix(EXAMPLE))
@@ -563,7 +563,7 @@ def save(name: str, r: dict, files: dict[str, str | None] | None = None) -> Path
 
 
 def delete(name: str) -> bool:
-    """A recipe of yours removed (a pack with its files); False when there's none of that name."""
+    """A custom recipe removed (a pack with its files); False when there's none of that name."""
     d = recipes_dir()
     if not NAME_RE.match(name):
         return False

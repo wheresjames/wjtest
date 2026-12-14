@@ -1,7 +1,7 @@
 # First steps
 
 This page walks through a first session: add a machine, look at it, lease a fresh copy, and
-run a project's checks on it. It assumes you've [installed](installing.md) wjtest and `wjtest
+run a project's checks on it. It assumes wjtest is [installed](installing.md) and `wjtest
 doctor` is happy with QEMU. Allow an hour, most of it waiting for the first build.
 
 ```
@@ -12,7 +12,7 @@ doctor` is happy with QEMU. Allow an hour, most of it waiting for the first buil
 
 ## 1. Add a machine
 
-There are no machines until you add one. See what can be added:
+There are no machines until one is added. See what can be added:
 
 ```sh
 wjtest machine available
@@ -36,7 +36,7 @@ wjtest machine add debian-13 --desktop xfce
 
 This writes the machine's definition (`~/.config/wjtest/machines/debian-13-xfce.toml`) and
 starts building it as a daemon job. The name is the entry and the desktop joined with a dash,
-unless you give `--name`. Building a Linux machine downloads the distribution's cloud image,
+unless `--name` is given. Building a Linux machine downloads the distribution's cloud image,
 installs the desktop and wjtest's setup unattended, and takes 20 to 40 minutes. Windows takes
 longer (it installs from Microsoft's evaluation ISO).
 
@@ -61,9 +61,9 @@ wjtest vm up debian-13-xfce
 ```
 
 This starts the machine's **default VM** in a window, with sound. The bare machine name
-always means this VM. It's yours and kept until you discard it, and the first `up` makes it.
+always means this VM. It's persistent and kept until discarded, and the first `up` makes it.
 
-Things you can do with a running VM:
+Things to do with a running VM:
 
 ```sh
 wjtest ssh debian-13-xfce                   # a shell, as the user wjtest tests as (tester)
@@ -78,7 +78,7 @@ In the UI, click the VM to see its screen live, its serial console, and a termin
 
 ## 3. Lease a fresh one
 
-For tests, you usually want a clean machine each time. A **lease** gives you one:
+Tests usually need a clean machine each time. A **lease** provides one:
 
 ```sh
 wjtest lease debian-13-xfce
@@ -89,7 +89,7 @@ debian-13-xfce/l-1a2b3c
 ```
 
 That is a new instance, an empty overlay on the machine's image, made in a moment. It runs
-headless (watch it in the UI) and is deleted when you release it. A lease also ends by itself
+headless (watch it in the UI) and is deleted when released. A lease also ends by itself
 after 30 minutes without use, or after 8 hours at most:
 
 ```
@@ -114,7 +114,7 @@ CMake:
 name = "myapp"
 
 [checks]
-dir = "tests/desktop"          # your run.py and anything it needs
+dir = "tests/desktop"          # the run.py and anything it needs
 
 [prepare.linux.packages]       # build dependencies, installed once into a layer
 apt = ["cmake", "g++", "qt6-base-dev"]
@@ -136,7 +136,7 @@ wjtest check debian-13-xfce/l-1a2b3c     # run the checks in its desktop session
 ```
 
 The first `lease` from the project builds a **project layer**: a copy-on-write layer with
-your `[prepare]` packages installed. The next leases start on it in seconds. It's built
+the `[prepare]` packages installed. The next leases start on it in seconds. It's built
 again only when `[prepare]` or the machine's image changes.
 
 `check` ends by naming [the report](reports.md):
@@ -145,13 +145,13 @@ again only when `[prepare]` or the machine's image changes.
 report: .wjtest/runs/20261126-101500/wjtest-report.pdf
 ```
 
-It has your checks' results, their screenshots, the network, the environment and the end of
+It has the checks' results, their screenshots, the network, the environment and the end of
 the output, in one file to read or pass on (`wjtest-report.html` beside it is the same, for a
 browser). `wjtest report` opens the latest. The files it's made from are in the run's folder
-per machine: `results.json`, the screenshots your checks took, `shots/screen.png` (the whole
+per machine: `results.json`, the screenshots the checks took, `shots/screen.png` (the whole
 screen at the end) and `log.txt`.
 
-Once your `[targets]` lists all the machines you care about, one command does all of it on
+Once `[targets]` lists all the machines of interest, one command does all of it on
 each, one after another:
 
 ```sh
@@ -172,7 +172,7 @@ checks](checks.md) what goes in `run.py`.
 ## 5. Or try containers
 
 Containers start in seconds and need no machine to be added. With `[deploy.container]` and
-`[check.container]` in your `wjtest.toml`, and the containers in `[targets] containers`:
+`[check.container]` in `wjtest.toml`, and the containers in `[targets] containers`:
 
 ```sh
 wjtest test --containers        # every container target, in parallel

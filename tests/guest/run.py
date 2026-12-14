@@ -47,6 +47,8 @@ CHECKS = {
     "G7": "Fullscreen",
     "G8": "Progress to wjtest's UI",
     "G9": "A music player (--player)",
+    "G10": "Maximize and restore",
+    "G11": "A click focuses a window",
 }
 ORDER = list(CHECKS)
 
@@ -248,7 +250,9 @@ def g7_fullscreen(ctx: Context, r: Result) -> None:
         r.expect("FULLSCREEN" in ctx.d.states(wid) or ok, "and says so")
     finally:
         ctx.d.set_fullscreen(wid, False)
-    r.expect(wait_for(lambda: near(ctx.d.frame_rect(wid).w, f0.w, 6) and near(ctx.d.frame_rect(wid).h, f0.h, 6), 5),
+    # A window that resizes in steps (a terminal) may come back a step off.
+    sx, sy = getattr(ctx.d, "size_step", lambda _w: (1, 1))(wid)
+    r.expect(wait_for(lambda: near(ctx.d.frame_rect(wid).w, f0.w, max(6, sx)) and near(ctx.d.frame_rect(wid).h, f0.h, max(6, sy)), 5),
              f"back to {f0} ({ctx.d.frame_rect(wid)})")
 
 
@@ -325,8 +329,84 @@ def g9_player(ctx: Context, r: Result) -> None:
     r.expect(ask("play") == "ok" and wait_for(lambda: ask("state") == "Playing", 5), "and plays again")
 
 
+def g10_maximize(ctx: Context, r: Result) -> None:
+    """set_maximized: the window fills the screen less its panels (or says it's maximized, where
+    the window system tells no geometry), then goes back."""
+    wid = ctx.first_window(r)
+    if not wid:
+        return
+    maxed = lambda: {"MAXIMIZED_VERT", "MAXIMIZED_HORZ"} <= ctx.d.states(wid)  # noqa: E731
+    if not has_geometry(ctx):
+        try:
+            ctx.d.set_maximized(wid, True)
+            r.expect(wait_for(maxed, 5), f"it says it's maximized ({sorted(ctx.d.states(wid))})")
+        finally:
+            ctx.d.set_maximized(wid, False)
+        r.expect(wait_for(lambda: not maxed(), 5), "and back")
+        return
+    screen = ctx.screen()
+    f0 = ctx.d.frame_rect(wid)
+    try:
+        ctx.d.set_maximized(wid, True)
+        # Less than the screen by its panels, a taskbar, a menu bar and a Dock: most of it.
+        big = lambda: ctx.d.frame_rect(wid).w >= 0.7 * screen.w and ctx.d.frame_rect(wid).h >= 0.6 * screen.h  # noqa: E731
+        r.expect(wait_for(big, 5), f"maximized, it fills most of the screen ({ctx.d.frame_rect(wid)} of {screen})")
+        r.expect(wait_for(maxed, 3), f"and says so ({sorted(ctx.d.states(wid))})")
+    finally:
+        ctx.d.set_maximized(wid, False)
+    sx, sy = getattr(ctx.d, "size_step", lambda _w: (1, 1))(wid)
+    r.expect(wait_for(lambda: near(ctx.d.frame_rect(wid).w, f0.w, max(6, sx)) and near(ctx.d.frame_rect(wid).h, f0.h, max(6, sy)), 5),
+             f"restored, back to {f0} ({ctx.d.frame_rect(wid)})")
+    r.expect(not maxed(), f"and no longer says it's maximized ({sorted(ctx.d.states(wid))})")
+
+
+def g11_click(ctx: Context, r: Result) -> None:
+    """Real input: a click in a window that hasn't the focus gives it the focus."""
+    if not has_geometry(ctx):
+        r.skip("the window system tells no window's place: nowhere to aim a click")
+        return
+    wids = [w for w in (ctx.wid(t) for t in ctx.windows) if w]
+    if len(wids) < 2:
+        r.skip("fewer than two of the windows are open")
+        return
+    target, other = wids[-1], wids[0]
+    ctx.d.activate(other)
+    if not wait_for(lambda: ctx.d.active_window() == other, 3):
+        r.skip("the other window didn't take the focus first (G4 says more)")
+        return
+    # Somewhere in it that the other window (now on top) doesn't cover: its middle, else the
+    # middle of a quarter of it, else a corner.
+    c, cover = ctx.d.client_rect(target), ctx.d.frame_rect(other)
+    spots = [(c.x + c.w * fx // 4, c.y + c.h * fy // 4) for fx, fy in ((2, 2), (1, 1), (3, 1), (1, 3), (3, 3))]
+    spots += [(c.x + 8, c.y + 8), (c.x + c.w - 8, c.y + 8), (c.x + 8, c.y + c.h - 8), (c.x + c.w - 8, c.y + c.h - 8)]
+    def uncovered():
+        cover = ctx.d.frame_rect(other)
+        return [(x, y) for x, y in spots if not (cover.x <= x < cover.x + cover.w and cover.y <= y < cover.y + cover.h)]
+    moved = None
+    if not uncovered():
+        # Opened where the other is (XFCE centres both): that one aside for the click, then back.
+        moved = cover
+        ctx.d.move(other, c.x + c.w + 20 if c.x < cover.w + 20 else c.x - cover.w - 20, cover.y)
+        if not wait_for(lambda: bool(uncovered()), 3):
+            ctx.d.move(other, moved.x, moved.y)
+            r.skip(f"the other window covers all of it ({cover} over {c}) and won't move aside")
+            return
+        ctx.d.activate(other)
+        wait_for(lambda: ctx.d.active_window() == other, 3)
+    x, y = uncovered()[0]
+    try:
+        ctx.d.click(x, y)
+        r.expect(wait_for(lambda: ctx.d.active_window() == target, 3),
+                 f"clicking {ctx.d.title(target)!r} at {x},{y} focused it (focused: {ctx.d.title(ctx.d.active_window())!r})")
+    finally:
+        ctx.d.park_pointer()
+        if moved:
+            ctx.d.move(other, moved.x, moved.y)
+
+
 FUNCS = {"G1": g1_images, "G2": g2_windows, "G3": g3_screenshots, "G4": g4_focus, "G5": g5_move_resize,
-         "G6": g6_drag, "G7": g7_fullscreen, "G8": g8_progress, "G9": g9_player}
+         "G6": g6_drag, "G7": g7_fullscreen, "G8": g8_progress, "G9": g9_player, "G10": g10_maximize,
+         "G11": g11_click}
 
 
 # ---- running and reporting -------------------------------------------------------------------
@@ -357,6 +437,9 @@ def open_windows(out: str, driver=None) -> list[subprocess.Popen]:
             with open(files[-1], "w") as f:
                 f.write("wjtest guest checks\n")
         subprocess.run(["open", "-a", "TextEdit", *files], check=False)
+        if driver is not None:
+            for title in OWN_WINDOWS["darwin"]:
+                wait_for(lambda t=title: driver.find_window(t), 10)
     else:
         for title in OWN_WINDOWS["posix"]:
             procs.append(subprocess.Popen(["xterm", "-T", title, "-geometry", "90x20", "-e", "sleep", "infinity"],
@@ -375,6 +458,9 @@ def close_windows(procs: list[subprocess.Popen]) -> None:
         subprocess.run(["taskkill", "/F", "/FI", "WINDOWTITLE eq wjtest*"], capture_output=True)
     elif sys.platform == "darwin":
         subprocess.run(["osascript", "-e", 'tell application "TextEdit" to quit saving no'], capture_output=True)
+        # Gone before the next run opens its documents: an `open` that reaches a TextEdit still
+        # quitting opens none (--repeat's runs, one after another).
+        wait_for(lambda: subprocess.run(["pgrep", "-x", "TextEdit"], capture_output=True).returncode != 0, 10)
 
 
 def run(ctx: Context, selected: list[str], results: Results) -> None:
@@ -430,7 +516,7 @@ def main(argv=None, driver=None) -> int:
     info = {"target": args.target, "driver": args.driver, "platform": driver.describe(),
             "date": time.strftime("%Y-%m-%d %H:%M:%S %Z")}
     print(f"checks: {args.target}: waiting for the windows", flush=True)
-    results = Results(args.out, info, total=len(selected))
+    results = Results(args.out, info, total=len(selected), driver=driver)
     try:
         run(ctx, selected, results)
     finally:

@@ -11,7 +11,7 @@ bundle:
         print(app.log())                # its output
 
 wjtest uses it too (`python3 app.py start|stop|restart|ensure|status [--fresh]`) on Linux
-machines and in containers; on Windows this calls C:\\wjtest\\wjtest-app.ps1, which starts the
+machines, on Macs (in the session, through launchctl asuser) and in containers; on Windows this calls C:\\wjtest\\wjtest-app.ps1, which starts the
 app through a scheduled task in the logged-in session (and at each login).
 
 Where things are: the command is $WJTEST_APP (else ~/.cache/wjtest/app.cmd, written by

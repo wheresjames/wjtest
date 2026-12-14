@@ -1,12 +1,12 @@
 # The workbench
 
-The workbench is for debugging and experimenting. Start a VM of your own on any layer of a
+The workbench is for debugging and experimenting. Start a named VM on any layer of a
 machine, change it by hand, and keep the result as a new layer to come back to or branch
 from. The layers below never change, so this is always safe: a change makes a new branch, it
 never edits a disk that something else stands on.
 
 ```
-  base ── setup ──┬── myapp-ed20bdcad52a (project layer) ── dbg (your VM) ──► save-layer "bug-123"
+  base ── setup ──┬── myapp-ed20bdcad52a (project layer) ── dbg (named VM) ─► save-layer "bug-123"
                   │                                                              │
                   │                                         bug-123 ──┬── VM "try-fix-a"
                   │                                                   └── VM "try-fix-b"
@@ -31,13 +31,13 @@ to start on:
 | `<project>-<hash>` | A project layer, by its key (`wjtest layer list` shows them). |
 | `<name>` | A saved layer. |
 
-What the VM writes lasts as long as you choose:
+What the VM writes lasts as long as chosen:
 
 | Lifetime | Option | What happens to its writes | Ends |
 |---|---|---|---|
 | **Read-only** | `--read-only` | Nothing is kept: QEMU writes to a temporary file in `/var/tmp`. | When the VM stops. |
 | **Temporary** | (default) | Its own overlay, like a lease. | Released, or after the idle or maximum time. |
-| **Kept** | `--keep` | Its own overlay, until you delete it. | `vm discard`. |
+| **Kept** | `--keep` | Its own overlay, until deleted. | `vm discard`. |
 
 ```sh
 wjtest vm keep debian-13-xfce/dbg on      # keep a temporary VM
@@ -59,7 +59,7 @@ wjtest vm up debian-13-xfce/dbg --forwards 8080:80,5432:5432           # from no
 
 Forwards are for the computer's own users, not for someone using it as a node.
 
-In the UI, every disk in a machine's tree has **Start VM…**. You give it a name, a lifetime
+In the UI, every disk in a machine's tree has **Start VM…**. It takes a name, a lifetime
 and memory. VMs start headless, watched in the browser, where the screen can be popped out
 into its own window or made full screen. Tick **Open in a separate window on this desktop**
 for a native window instead, with smoother graphics and sound. That choice is only offered
@@ -107,7 +107,7 @@ wjtest layer rm debian-13-xfce with-fix [--with]        # --with: the stopped VM
   one by naming it: `lease --on <name>`.
 - `image gc` leaves saved layers, and what they stand on, alone unless their expiry has
   passed.
-- A saved layer can't be deleted while something stands on it, unless you use `--with`.
+- A saved layer can't be deleted while something stands on it, unless `--with` is used.
 - A saved layer's name can't look like a project layer's key (`<project>-<12 hex digits>`).
 
 In the UI, VMs have **Save as layer…** (with "start it again on the new layer" ticked) and

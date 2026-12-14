@@ -192,7 +192,7 @@ async function bpClick(ev) {
   const d = b.dataset;
   if (d.bplayer || d.bpcopy) {
     const from = d.bplayer || d.bpcopy;
-    const f = await dialog(d.bplayer ? `A layer on ${from}` : `Copy ${from}`, `${field("Name", `<input name="n" class="text" value="${esc(from)}-mine" pattern="[a-z0-9][a-z0-9.\\-]{0,47}" required autocomplete="off">`)}
+    const f = await dialog(d.bplayer ? `A layer on ${from}` : `Copy ${from}`, `${field("Name", `<input name="n" class="text" value="${esc(from)}-custom" pattern="[a-z0-9][a-z0-9.\\-]{0,47}" required autocomplete="off">`)}
       <p class="muted" style="margin:0">${d.bplayer ? `Only the changes are stored in it; everything else follows ${esc(from)}, including its updates.` : `All of ${esc(from)}'s values and files, as a custom blueprint: ${esc(from)}'s later changes don't reach it.`}</p>`, { submit: d.bplayer ? "Make the layer" : "Copy" });
     if (!f) return;
     try {

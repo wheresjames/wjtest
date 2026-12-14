@@ -194,7 +194,7 @@ const mayText = (x) => x.control ? "test and control" : x.test ? "test" : "nothi
 async function viewPeople() {
   const info = await api("/info");
   // Remote access: changed on this computer only (through a node it could cut off whoever flips
-  // it). A remote computer's is shown as it is there: on, since that's how you reach it.
+  // it). A remote computer's is shown as it is there: on, since that's how it's reached.
   const share = await api("/sharing", { local: !state.where });
   const on = share.on;
   const host = (share.address || "").replace(/:\d+$/, "");

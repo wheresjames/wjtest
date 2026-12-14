@@ -1,7 +1,7 @@
 # Machines, images and layers
 
-A **machine** is something you test on: `debian-13-xfce`, `fedora-45-kde`, `windows-11`,
-`macos-15`. You add the machines you want, and wjtest builds their disks. This page explains
+A **machine** is something to test on: `debian-13-xfce`, `fedora-45-kde`, `windows-11`,
+`macos-15`. The user adds machines, and wjtest builds their disks. This page explains
 how machines are defined, how their disks are built as layers, and how to update and clean
 them up. [Using VMs](vms.md) is about running them.
 
@@ -15,7 +15,7 @@ wjtest machine add windows-11
 wjtest machine add debian-13 --desktop console    # no desktop: SSH and the text console only
 ```
 
-The first argument is a [blueprint](blueprints.md): wjtest's built-in ones, or yours. A Linux
+The first argument is a [blueprint](blueprints.md): wjtest's built-in ones, or custom ones. A Linux
 blueprint offers one or more desktops; pick one with `--desktop` (a blueprint with only one
 picks it by itself). Windows and macOS have their desktop built in.
 
@@ -34,7 +34,7 @@ The built-in blueprints:
 | `arch` | KDE, GNOME | Rolling: upstream's newest, Wayland only. x86_64 only. |
 | `windows-11` | | Windows 11 LTSC evaluation; also ARM64. See [Windows](#windows). |
 | `windows-server-2025` | | Server 2025 evaluation, with the Desktop Experience. |
-| `windows-10` | | From an ISO of your own: Microsoft doesn't offer one. |
+| `windows-10` | | From a user-supplied ISO: Microsoft doesn't offer one. |
 | `macos-27` | | On a Mac with Apple silicon running macOS 27. See [macOS](#macos). |
 | `macos-26` | | macOS 26 Tahoe, on a Mac running 26 or newer. |
 | `macos-15` | | macOS 15 Sequoia, on a Mac running 15 or newer. |
@@ -50,7 +50,7 @@ The built-in blueprints:
 | `--no-build` | Only write the definition. Build later with `wjtest vm create <name>`. |
 
 Adding writes `~/.config/wjtest/machines/<name>.toml` and starts the build as a job. The
-definition is short and yours to edit:
+definition is short and can be edited:
 
 ```toml
 # ~/.config/wjtest/machines/debian-13-xfce.toml
@@ -61,8 +61,8 @@ disk = "40G"
 ```
 
 **Add machine** on the UI's Machines page (QEMU) does the same, showing every setting, where each comes
-from, the files the build uses, and a preview of what it generates. From there you can also
-start from a disk image or an ISO of your own (see [Other sources](#other-sources)).
+from, the files the build uses, and a preview of what it generates. From there it can also
+start from a disk image or a user-supplied ISO (see [Other sources](#other-sources)).
 
 ```sh
 wjtest machine list                 # defined machines, built or not, current version, layers
@@ -179,7 +179,7 @@ file it was built from.
 ## By what it is, not its name
 
 Where a command takes a machine (`lease`, `vm up`, `run --on`, `test`), it also takes what the
-machine should be, and uses one of yours that fits:
+machine should be, and uses an existing one that fits:
 
 ```sh
 wjtest lease ubuntu-24.04+gnome          # a machine built from ubuntu-24.04 with GNOME
@@ -196,30 +196,53 @@ is there already: one machine runs many VMs at once, so a second is only useful 
 
 ```sh
 cd ~/myproject
-wjtest term --on vm:debian-13                                    # a fresh VM, this folder mapped in; released when you leave
-wjtest term --on installer-windows@msvc-cmake@vm:windows-11 --keep   # kept when you leave
-wjtest term --on installer-windows@msvc-cmake@vm:windows-11/work     # a VM of your own, named work
-wjtest term --on mac1/macos-27/installtest                           # one of your own on the node mac1
+wjtest term --on vm:debian-13                                    # a fresh VM, this folder mapped in; released on exit
+wjtest term --on installer-windows@msvc-cmake@vm:windows-11 --keep   # kept after exit
+wjtest term --on installer-windows@msvc-cmake@vm:windows-11/work     # a named VM, work
+wjtest term --on mac1/macos-27/installtest                           # a named VM on the node mac1
 ```
 
 - **A fresh VM** is leased each time, and released when the shell ends (`--keep`: it stays until
   released or idle, as a lease does).
-- **A VM of your own** (`.../<name>`): the first run makes `windows-11/work` on that layer (built
+- **A named VM** (`.../<name>`): the first run makes `windows-11/work` on that layer (built
   first when missing) and keeps it. Each next run comes back to it: it's started when it's stopped,
   and joined when it's running. Leaving never removes it: `wjtest vm down windows-11/work` stops it,
   `wjtest vm discard windows-11/work` removes it. Made before its environment changed, it opens as
   it is and says so (discard it for one on the new layer).
-- **A VM of your own on a node** (`<node>/<machine>/<name>`, or `<env>@vm:<node>/<machine>/<name>`)
+- **A named VM on a node** (`<node>/<machine>/<name>`, or `<env>@vm:<node>/<machine>/<name>`)
   works the same way, on that computer. There its name starts with this computer's name on the
   node, so two computers' VMs never collide: `mac1/macos-27/installtest` is
   `mac1/macos-27/devbox-installtest` there, and `term` says so. Names are lowercase. It counts
-  against the node's limits for your computer (kept VMs, and their disk: `paired set` there),
+  against the node's limits for this computer (kept VMs, and their disk: `paired set` there),
   and a VM by that name that's another computer's is refused. `wjtest vm down` and
   `wjtest vm discard` take its full name (`mac1/macos-27/devbox-installtest`).
 - **The folder** is mapped in: a Windows VM on this computer has it as `W:`; Linux, macOS and other
-  computers' VMs over the shell's SSH connection. A Windows VM of your own gets `W:` when it starts;
+  computers' VMs over the shell's SSH connection. Over SSH (sshfs; SSHFS-Win on Windows) a file
+  changed here reads as it is now, and a file new or gone here shows within a second. A named Windows VM gets `W:` when it starts;
   coming back to it while it runs from another folder maps that one as `X:`. `--copy` copies it in
-  instead.
+  instead. When the shell ends, a folder still in use is unmounted by force, and `term` names the
+  programs that held it (they're left in a folder that's gone): start programs that should
+  outlast the shell from another folder (`cd ~ && ...`).
+- **A macOS VM** has the folder at `~/work/<name>`, mapped the way `--map` says:
+  - `nfs` (the default): macOS's own NFS client (`mount_nfs`; no portmapper or lock manager,
+    locks kept in the VM). It asks about a file each time it's opened, so a file changed here
+    reads as it is now, memory-mapped or not. A file saved by renaming another over it (as most
+    editors save), or new here, shows within a second (folders are asked about once a second);
+    until then the one before reads whole. A file read while it's being written here reads as
+    it was or as it is, never a mix. It only ever writes what a program in the VM wrote. Files are the VM
+    user's; macOS's own files (`._*`, `.DS_Store`) stay in memory, never written to the folder.
+  - `webdav`: macOS's own WebDAV client. It can keep serving a file's old contents in the VM:
+    a file a program once memory-mapped (a compiler, moc) reads, after it changed here, as its
+    old contents padded with zeros to the new size, until the folder is mounted again.
+    `wjtest-remount` (in the session's PATH, with each `--map`) does that; a shell that was in
+    the folder then needs `cd ~/work/<name>` again. What the client writes back of such a file
+    never overwrites the file here: an older version is dropped, and a write onto a file that
+    changed here since the VM read it is kept as `<file>.wjtest-conflict` beside it (and said).
+  - `sync`: the WebDAV mount, and a copy of the folder's files at `~/sync/<name>` (git's files
+    in a repository, as `--copy` takes them), the VM's own, where the shell starts: build there.
+    `wjtest-sync` brings it up to date (what changed or is new, straight from this computer,
+    and what's gone removed; `--all`: every file again). One way: what changes in the copy
+    stays in the VM.
 
 ## Environments on VMs
 
@@ -233,8 +256,8 @@ wjtest env set qt-dev cmake ninja qt6 --on vm:debian-13   # an environment, put 
 wjtest vm tools qt-dev@vm:debian-13                       # build it now (else: when it's first used)
 wjtest run --on qt-dev@vm:debian-13 -- 'cmake --version'
 wjtest lease qt-dev@vm:debian-13
-wjtest vm up qt-dev@vm:debian-13/work                     # a VM of your own, debian-13/work, on it
-wjtest vm tools debian-13 cmake uv --env mytools          # tools of your choice, kept as an environment
+wjtest vm up qt-dev@vm:debian-13/work                     # a named VM, debian-13/work, on it
+wjtest vm tools debian-13 cmake uv --env mytools          # chosen tools, kept as an environment
 ```
 
 - **Use the full name:** `qt-dev@vm:debian-13`, or `qt-dev@vm:lab1/debian-13` on another computer.
@@ -244,8 +267,8 @@ wjtest vm tools debian-13 cmake uv --env mytools          # tools of your choice
   ([Combining environments](containers.md#combining-environments)). On another computer's machine,
   each level is built there on the one below.
 - **For a short name, make an alias:** `wjtest alias set qt env:qt-dev@vm:debian-13`, then `wjtest lease qt`.
-  It works on your computer only, so use full names in files you share.
-- **A layer you saved by hand** can have names too: `wjtest alias set mine layer:debian-13/<layer>`,
+  It works on this computer only, so use full names in shared files.
+- **A layer saved by hand** can have names too: `wjtest alias set saved layer:debian-13/<layer>`,
   or **Names…** in its menu. It isn't removed until its names are.
 - **In a project,** `[targets] vms = ["qt-dev@vm:debian-13"]` works with `[envs]`
   ([Projects](projects.md#envs-environments)). The project's `[prepare]` goes on top of the tools,
@@ -279,10 +302,10 @@ wjtest run --on build-win@vm:windows-11 -- 'cmake --version'
   as Debug and Release DLLs (the Debug ones end in `d`), with `Poco_DIR` set for CMake's `find_package(Poco)`.
   Building it adds 20 to 40 minutes. Crypto, NetSSL and JWT are left out: they need OpenSSL.
 - **vcpkg** is set up in `C:\tools\vcpkg`, with `VCPKG_ROOT` set. Libraries are built when a project asks for them.
-- **Packages of your own** come from MSYS2, with the `msys2` tool (below). An environment shared with
+- **Other packages** come from MSYS2, with the `msys2` tool (below). An environment shared with
   Linux must list Linux's by family: `packages = { apt = ["jq"], msys2 = ["mingw-w64-ucrt-x86_64-zlib"] }`.
 - **Git Bash** isn't on PATH. Run it as `C:\tools\git\bin\bash.exe`.
-- **Some tools have a license to check first.** wjtest warns when you pick one, with a link.
+- **Some tools have a license to check first.** wjtest warns when one is picked, with a link.
 - `C:\tools` is left out of Windows' virus scans, to make installing faster.
 
 ### MSYS2: GCC on Windows
@@ -292,7 +315,7 @@ wjtest env set build-gcc msys2 cmake ninja --packages msys2=mingw-w64-ucrt-x86_6
 wjtest run --on build-gcc@vm:windows-11 -- 'msys2 "cmake -G Ninja -B build && cmake --build build"'
 ```
 
-- **You get** MSYS2 in `C:\msys64`, with its UCRT64 GCC on PATH. Intel and AMD only.
+- **Provides** MSYS2 in `C:\msys64`, with its UCRT64 GCC on PATH. Intel and AMD only.
 - **`msys2 <command>`** runs something in MSYS2's UCRT64 shell: `msys2 ./configure`, or a line of shell
   in quotes: `msys2 'make -j4 && make check'`. `msys2` by itself opens a shell. MSYS2's Unix commands
   aren't on PATH, as some hide Windows' own (`find`, `sort`).
@@ -310,7 +333,7 @@ wjtest run --on build-msvc@vm:windows-11 -- 'vsdev "cmake -G Ninja -B build && c
 ```
 
 - **Two versions:** `msvc2022` and `msvc2026`. An environment can have one of them, not both.
-- **You get** Microsoft's Build Tools of that year for C++, with the Windows SDK. About 6 GB. Intel and AMD only.
+- **Provides** Microsoft's Build Tools of that year for C++, with the Windows SDK. About 6 GB. Intel and AMD only.
 - **Check the license first:** Microsoft's Build Tools aren't free for every use. wjtest shows the link.
 - **`vsdev <command>`** sets the compiler up, then runs something: `vsdev cl hello.cpp`, or a line in
   quotes. `vsdev` by itself opens a command prompt. Without it, `cl` isn't on PATH.
@@ -340,7 +363,7 @@ wjtest run --on build-mac@mac1/macos-26 -- 'cmake -G Ninja -B build && cmake --b
 - **`python`** is 3.14. `python3.12` is also there: wjtest's own.
 - **POCO** (1.15.4) is built from its source with Apple's Clang, in `/opt/poco` with `Poco_DIR` set.
   Crypto, NetSSL and JWT are left out: they need OpenSSL.
-- **Packages of your own** come from Homebrew, with the `homebrew` tool: `packages = { macos = ["jq"] }`, or
+- **Other packages** come from Homebrew, with the `homebrew` tool: `packages = { macos = ["jq"] }`, or
   `--packages macos=jq` in a terminal. They're the newest when the layer is built; its *Packages* tab lists them.
   An environment shared with Linux lists Linux's by family: `packages = { apt = ["jq"], macos = ["jq"] }`.
 
@@ -397,7 +420,7 @@ A machine's virtual hardware has two presets:
 | `compatible` | SATA | e1000 | QEMU's standard VGA |
 
 `modern` is fast and needs the guest's virtio drivers. `compatible` is what nearly every
-installer finds without extra drivers. You can also set each part on its own in the
+installer finds without extra drivers. Each part can also be set on its own in the
 machine's definition:
 
 ```toml
@@ -435,15 +458,15 @@ gets in, because SSH goes over the VM's virtio socket.
 On an Apple silicon Mac (or another arm64 computer), `machine add` builds arm64 machines:
 every Linux blueprint and Windows 11 (IoT Enterprise LTSC, the ARM64 evaluation) have arm64
 images. `--arch x86_64` adds an emulated x86 machine instead. Emulated machines are many
-times slower, and you have to ask for them when leasing (`--emulated`).
+times slower, and must be requested when leasing (`--emulated`).
 
 ## Other sources
 
 Besides a distribution's cloud image, a machine can come from:
 
 - **An installer ISO**, installed unattended when the blueprint has an answer file (Windows),
-  or by hand: wjtest boots it with its screen open in the UI (**Install screen**); you
-  install the OS, then run one line in the new system that lets wjtest in. That line is
+  or by hand: wjtest boots it with its screen open in the UI (**Install screen**); the user
+  installs the OS, then runs one line in the new system that lets wjtest in. That line is
   shown on the install screen:
 
   ```sh
@@ -453,16 +476,16 @@ Besides a distribution's cloud image, a machine can come from:
 
   wjtest then installs its setup over SSH. **Install wjtest tools** in a machine's menu does
   the same for a machine installed without them.
-- **A disk image** you have (qcow2, raw, vmdk, vdi, vhd, vhdx, ova): looked into without
+- **A disk image** (qcow2, raw, vmdk, vdi, vhd, vhdx, ova): looked into without
   booting it, and a blueprint suggested from what's inside.
 - **A plain machine**: no wjtest access at all, its screen only. Useful for trying an
   installer or an OS that can't run wjtest's tools.
 
-**Add machine** › **Your own image** in the UI starts all of these.
+**Add machine** › **Custom image** in the UI starts all of these.
 
 ## Appearance
 
-A machine's desktop can be light or dark, and has a solid background colour unless you ask
+A machine's desktop can be light or dark, and has a solid background colour unless asked
 for its picture: a VNC viewer gets a solid colour far faster, and in far fewer bytes, than a
 picture. `--theme` and `--background` when adding it, **Add machine** › Machine, or later
 **Appearance…** in its menu. In its definition:
@@ -494,8 +517,8 @@ their own references.
 
 ## Aliases
 
-A machine's name is fixed once it's added, but you can give it short names of your own and
-change them any time. An alias works wherever the machine is named: `wjtest lease`, `vm`,
+A machine's name is fixed once it's added, but it can be given short names (aliases), which can be
+changed any time. An alias works wherever the machine is named: `wjtest lease`, `vm`,
 `run --on`, `check`, `ssh`, `deploy`, the API.
 
 ```sh
@@ -514,7 +537,7 @@ resolved here; `node/<alias>` is resolved by that node, with its own aliases.
 
 ## Sign-in: tester's password
 
-wjtest's VMs sign in as `tester`, and its password is `tester` unless you choose another.
+wjtest's VMs sign in as `tester`, and its password is `tester` unless another is chosen.
 It keeps out people at a machine's screen or on its network (a bridged VM, a shared computer);
 whoever can run wjtest gets in anyway, with wjtest's SSH key. Containers have no password;
 physical machines keep their own account.
@@ -523,7 +546,7 @@ The password that applies to a machine is, in order:
 
 1. **its own choice**: **Sign-in…** in its menu: tester, random (made for it and kept), or its
    own password;
-2. **this computer's**: Settings › Access › Policies › **tester's password**: tester, your own,
+2. **this computer's**: Settings › Access › Policies › **tester's password**: tester, custom,
    or random per machine (`[guests] password`);
 3. **tester**.
 
@@ -550,15 +573,15 @@ working on every OS.
 ## Windows
 
 `wjtest machine add windows-11` installs Windows 11 LTSC from Microsoft's evaluation ISO,
-unattended, with Secure Boot and a TPM. `WJTEST_WIN_ISO=<file>` installs from an ISO you
-downloaded instead. The evaluation runs for 90 days; `wjtest vm list` shows when it ends.
+unattended, with Secure Boot and a TPM. `WJTEST_WIN_ISO=<file>` installs from a separately
+downloaded ISO instead. The evaluation runs for 90 days; `wjtest vm list` shows when it ends.
 
 The other Windows blueprints install the same way:
 
 - `windows-server-2025`: Windows Server 2025 Standard with the Desktop Experience, from its
   evaluation ISO (180 days). Server Manager is kept from opening at each login.
 - `windows-10`: Microsoft doesn't offer a Windows 10 download, so it installs only from an
-  ISO of your own: `WJTEST_WIN_ISO=<file> wjtest vm create <machine>`. Use an edition that
+  user-supplied ISO: `WJTEST_WIN_ISO=<file> wjtest vm create <machine>`. Use an edition that
   installs without a product key, such as Enterprise LTSC 2021 evaluation or volume media.
 
 Windows VMs get OpenSSH (with PowerShell as its shell), automatic login of `tester`, and

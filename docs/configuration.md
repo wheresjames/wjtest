@@ -7,23 +7,23 @@ wjtest keeps its configuration and its data in two places, both of which can be 
 | Configuration | `~/.config/wjtest` (`$XDG_CONFIG_HOME/wjtest`) | `WJTEST_CONFIG` |
 | Data | `~/.local/share/wjtest` (`$XDG_DATA_HOME/wjtest`) | `WJTEST_HOME` |
 
-Your projects' results and builds are in neither: they stay in each project's `.wjtest/`.
+Projects' results and builds are in neither: they stay in each project's `.wjtest/`.
 
 ## The configuration directory
 
 ```
 ~/.config/wjtest/
 ├── config.toml                  settings (below)
-├── machines/<name>.toml         the machines you added
-├── blueprints/<name>/           your blueprints
+├── machines/<name>.toml         the machines added
+├── blueprints/<name>/           custom blueprints
 ├── blueprint-secrets.toml       values for blueprints' [needs] (chmod 600)
 ├── guest-passwords.toml         tester's passwords on VMs (0600; Sign-in…, docs/machines.md)
 └── runs.d/<name>.toml           run recipes
 ```
 
-Everything here is plain text you can edit. wjtest changes `config.toml` only through its
+Everything here is plain text that can be edited. wjtest changes `config.toml` only through its
 own commands (sharing on and off, the placement order, `physical enable` setting `[host]
-features`), and when it does it keeps your comments, order and other tables. The LAN UI's
+features`), and when it does it keeps comments, order and other tables. The LAN UI's
 on/off switch and paired devices are kept in the data directory's `state/` instead.
 
 ## config.toml
@@ -264,9 +264,9 @@ order = ["mac1", "local"]     # the preferred order; `local` is this computer
 
 | Variable | Meaning |
 |---|---|
-| `WJTEST_AGENT` | Names the AI agent running wjtest (`WJTEST_AGENT=my-bot`), when its program doesn't say. `off`: a command of your own in an agent's terminal. See [AI agents](agents.md#what-this-doesnt-protect-against). |
+| `WJTEST_AGENT` | Names the AI agent running wjtest (`WJTEST_AGENT=my-bot`), when its program doesn't say. `off`: a command of the user's own in an agent's terminal. See [AI agents](agents.md#what-this-doesnt-protect-against). |
 
-### What wjtest sets for your code
+### What wjtest sets for the project's code
 
 | Where | Variables |
 |---|---|

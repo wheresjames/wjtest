@@ -1,12 +1,12 @@
 # Projects and wjtest.toml
 
 A project is a directory with a `wjtest.toml` at its root. It tells wjtest how to build,
-install and check your application on each kind of target. wjtest looks for the file in the
-current directory, then in each parent, so you can run commands from anywhere inside the
+install and check the application on each kind of target. wjtest looks for the file in the
+current directory, then in each parent, so commands can be run from anywhere inside the
 project.
 
-Only the CLI reads this file. The daemon never sees it, and a shared node never gets your
-project except what you copy into a VM you leased.
+Only the CLI reads this file. The daemon never sees it, and a shared node never gets the
+project except what is copied into a leased VM.
 
 Here is how the sections map onto a test's life:
 
@@ -20,14 +20,14 @@ Here is how the sections map onto a test's life:
   [deploy]   each lease: copy the source in, build, install
       │
       ▼
-  [check]    start [check] app, run your checks ([checks] dir) ──► results, the report
+  [check]    start [check] app, run the checks ([checks] dir) ───► results, the report
       │                                                 ▲
-  [network]  judge what your app reached ───────────────┘
+  [network]  judge what the app reached ────────────────┘
   [report]   how the report looks
 
   [vars]     names for values the sections share
   [envs]     build environments by what's in them
-  [tasks]    your own commands, any time       [runs]  saved runs: installers, packages, ...
+  [tasks]    custom commands, any time         [runs]  saved runs: installers, packages, ...
 ```
 
 A key wjtest doesn't read (a misspelling, say) is named once when the file is read, with the
@@ -110,7 +110,7 @@ The rest of this page goes through each section.
 |---|---|---|
 | `name` | the directory's name | The project's name: in run records, layer keys, image tags and the UI. |
 | `exclude` | none | Paths left out when the source is copied into a VM or container, as rsync patterns. A pattern starting with `/` is anchored at the project's root; one ending in `/` matches directories. |
-| `gitignore` | `false` | `true` also leaves out what git ignores (the project's `.gitignore` files, `.git/info/exclude`, your global excludes), as git reads them, when the source is copied into a VM for deploy and check. Files git tracks go in even when a pattern matches them. `exclude` still applies on top. Outside a git repository it does nothing, and says so. `wjtest run` and `wjtest term --copy` copy git's files whatever this says. |
+| `gitignore` | `false` | `true` also leaves out what git ignores (the project's `.gitignore` files, `.git/info/exclude`, the global excludes), as git reads them, when the source is copied into a VM for deploy and check. Files git tracks go in even when a pattern matches them. `exclude` still applies on top. Outside a git repository it does nothing, and says so. `wjtest run` and `wjtest term --copy` copy git's files whatever this says. |
 | `output` | `.wjtest` | Where results and build trees go, relative to the project's root. |
 
 The output directory is always left out of copies, whatever `exclude` says. Its layout:
@@ -121,10 +121,10 @@ The output directory is always left out of copies, whatever `exclude` says. Its 
 │   │                         summary.md (wjtest test)
 │   └── <target>/             results.json, shots/, logs/, log.txt, run.json, network.json
 ├── build/<target>/           container build trees and compiler caches (wjtest test)
-└── bundle/checks/            the last check bundle (your checks plus wjtest's agent)
+└── bundle/checks/            the last check bundle (the checks plus wjtest's agent)
 ```
 
-Add `.wjtest/` to your `.gitignore`. wjtest keeps nothing of your project's anywhere else:
+Add `.wjtest/` to the project's `.gitignore`. wjtest keeps nothing of the project's anywhere else:
 deleting the project deletes everything it produced.
 
 ## [targets]
@@ -185,12 +185,16 @@ and a blueprint when no machine has that name.
   the ones named, and `wjtest test --vms` only the machines; `--keep-failed` keeps a failed
   machine's lease for a look instead of releasing it.
 - A name with a computer in front (`lab1/...`) runs on that computer. A plain name runs on
-  this one, unless you ask for automatic placement (`--auto`, see [Sharing and
+  this one, unless automatic placement is requested (`--auto`, see [Sharing and
   nodes](sharing.md#where-tests-run)).
 - A physical machine is listed by its name.
 - **`reuse = "more"`:** `lease`, `vm up` and `run` may use an environment's layer that has more than
   it asks for, when there's one and not its own (the run says what more). `check` and `test`
   never do: a test shows that what the project lists is enough.
+- **`local = false`:** nothing of the project runs on this computer itself: `wjtest test` refuses
+  its containers (and doesn't offer them), and `wjtest run` refuses `--on host` and container
+  targets. VMs, this computer's included, still run. For a project whose checks must never run
+  outside a VM by accident (Docker's containers share this computer's kernel and files).
 - Entries with another prefix (`container:debian-13-xfce`) are containers, as if under `containers`.
 - **`containers`** lists the containers `wjtest test` runs on: a target (`debian-13-xfce`), an
   alias, or an environment on a target (`qt-dev@debian-13-xfce`, below). They go first, side by
@@ -225,7 +229,7 @@ packages = { apt = ["libsdl2-dev"], dnf = ["SDL2-devel"] }   # where no toolset 
   target share its layer.
 - On a Linux or Windows VM: `qt-dev@vm:debian-13` in `[targets] vms`, `wjtest lease`, `vm up`, `run --on` and
   `test` ([Environments on VMs](machines.md#environments-on-vms)).
-- **An alias of the same name stands in for it** on your computer (a layer you tweaked by hand,
+- **An alias of the same name stands in for it** on this computer (a layer tweaked by hand,
   say: `wjtest alias set qt-dev image:…`). `wjtest targets` and the report say so; elsewhere it's
   built from wjtest.toml.
 - A project may name a bare alias that no `[envs]` defines; it works where that alias is, and
@@ -235,12 +239,12 @@ packages = { apt = ["libsdl2-dev"], dnf = ["SDL2-devel"] }   # where no toolset 
 
 | Key | Meaning |
 |---|---|
-| `dir` | Your checks: a directory with a `run.py` at its top. Required for `test` and `check`. |
+| `dir` | The checks: a directory with a `run.py` at its top. Required for `test` and `check`. |
 | `fixtures` | Optional. A directory mounted read-only at `/fixtures` in containers. |
 
-wjtest copies `dir` into a bundle and adds its guest agent next to your files, so `run.py`
+wjtest copies `dir` into a bundle and adds its guest agent next to the project's files, so `run.py`
 can `from image import ...`, `from drivers.x11 import ...` and `from progress import
-report`. If your directory contains a file with the same name as one of the agent's, it must
+report`. If the directory contains a file with the same name as one of the agent's, it must
 be identical. [Writing checks](checks.md) describes what `run.py` is given and what it must
 write.
 
@@ -264,7 +268,7 @@ wjtest doesn't know is left as it is, so `${HOME}` and PowerShell's `{ ... }` ar
 
 ## [prepare.\<os\>]: the project layer
 
-What your project needs installed before it can be built and tested: compilers, libraries,
+What the project needs installed before it can be built and tested: compilers, libraries,
 toolkits. wjtest installs it once into a **project layer** on each machine, and every fresh
 lease starts on that layer. A project layer is a copy-on-write disk on top of the machine's
 image, so it costs only what it adds.
@@ -301,10 +305,10 @@ dnf = ["cmake", "qt6-qtbase-devel"]
   (`/home/tester`).
 - **Session hooks** are shell scripts run, in order, each time the test user's desktop session
   starts, with its environment (`DISPLAY`, `WAYLAND_DISPLAY`, the D-Bus address). Use them to
-  start what your tests need running beside your app (a test media player, a helper
+  start what the tests need running beside the app (a test media player, a helper
   service). wjtest installs each as `/etc/wjtest/session.d/<project>-<file name>`. Containers
   get `[prepare.linux]`'s hooks too (unless `[prepare.container]` names its own, or `[]`):
-  there they run before the checks, with `WJTEST_CONTAINER=1` set. Your application itself
+  there they run before the checks, with `WJTEST_CONTAINER=1` set. The application itself
   isn't a hook: that's `[check.<os>] app`.
 
 ### Windows
@@ -328,7 +332,43 @@ files = []
 ```
 
 No packages either. The script gets `WJTEST_USER=tester` and `WJTEST_HOME_DIR=/Users/tester`.
-macOS machines don't take session hooks: `session_hooks` there is an error.
+
+`session_hooks` are shell scripts, installed as `/Library/Application Support/wjtest/session.d/<project>-<file name>.sh`
+and run in order, each to its end, in the test user's desktop session at every login (by the
+LaunchAgent `com.wjtest.session`; their output in `~/Library/Logs/wjtest/session-hooks.log`). A
+hook starts what has to keep running in the background, as on Linux. A lease's VM boots the
+layer or resumes a saved state of a boot of it: either way, after that login.
+
+`tcc` grants the privacy permissions macOS would otherwise ask the person at the screen for, so
+a check never stops at a dialog nobody answers. It works on wjtest's macOS machines, where
+System Integrity Protection is off, and never on a real Mac, where they're given once in
+System Settings:
+
+```toml
+[prepare.macos]
+script = "wjtest/prepare-macos.sh"
+tcc = [
+  {service = "AudioCapture", client = "ssh"},                      # what wjtest starts (below)
+  {service = "Microphone", client = "~/.local/bin/player"},        # a program: by its path
+  {service = "ScreenCapture", client = "com.example.MyApp"},       # an app: by its bundle id
+]
+```
+
+**Which client:** macOS asks about the program *responsible* for what runs, and that's not always
+the program itself:
+
+| Started by | Answers to | `client` |
+|---|---|---|
+| wjtest over SSH: `[deploy.macos]`, `[check.macos] app`, the checks | SSH's programs | `"ssh"` |
+| a session hook, or anything launchd starts (`open`, a LaunchAgent) | the program itself | its path, or its app's bundle id |
+
+`service` is TCC's name with or without its `kTCCService` prefix: `Microphone`, `Camera`,
+`ScreenCapture`, `Accessibility`, `AudioCapture`, `AppleEvents`, `ListenEvent`, `PostEvent`,
+... `~/` in `client` is the test user's home; a path is granted by its real path (a link's
+target), after the script has run, so the script can install the program first. The grants go
+in the system's privacy database and the test user's (on macOS 27, in a data container of the
+user's), as macOS asks each service of one or the other. Changing
+`tcc` builds a new layer, as any change to the section does.
 
 ### When it's built
 
@@ -353,7 +393,7 @@ macOS machines don't take session hooks: `session_hooks` there is an error.
 - `wjtest deploy` warns when the instance was made before `[prepare]` last changed. Lease a
   new one (or reset the default VM) to get the current layer.
 - `--no-prepare` (on `lease` and `vm up`) starts on the machine's setup layer instead, and
-  `--on LAYER` on any layer you name.
+  `--on LAYER` on any named layer.
 - Physical machines have no layers: install what `[prepare]` lists on them by hand, once.
 
 Project layers that nothing uses are removed by `wjtest image gc` (or **Remove
@@ -362,8 +402,8 @@ cache.
 
 ## [deploy.\<os\>]
 
-How `wjtest deploy <ref>` puts your application on a running machine. Every deploy first
-copies the source in. When `[check.<os>] app` is set, the deploy ends by restarting your
+How `wjtest deploy <ref>` puts the application on a running machine. Every deploy first
+copies the source in. When `[check.<os>] app` is set, the deploy ends by restarting the
 application with a new log, so the checks always meet the build just deployed.
 
 ### Every OS: [deploy] files
@@ -419,23 +459,23 @@ SDK, `VCPKG_ROOT` when vcpkg is there), so a build script needs no `vcvarsall` o
 
 ### Containers: [deploy.container]
 
-How `wjtest test` builds your application in each container, before its desktop session
+How `wjtest test` builds the application in each container, before its desktop session
 starts. [Containers](containers.md) explains the whole flow.
 
 | Key | Meaning |
 |---|---|
-| `command` | Run in `/src` (your project, read-only). Build into `/build` (kept between runs, per target) and install under `$HOME/.local`. A failure is reported as "build failed". |
+| `command` | Run in `/src` (the project, read-only). Build into `/build` (kept between runs, per target) and install under `$HOME/.local`. A failure is reported as "build failed". |
 | `files` | As on Linux (`~/` is the session's home), after `[deploy] files`: copied in before the build. |
 
 ## [check.\<os\>]
 
-How `wjtest check <ref>` runs your checks. wjtest copies the check bundle in, runs `run.py`
+How `wjtest check <ref>` runs the checks. wjtest copies the check bundle in, runs `run.py`
 in the desktop session with `--driver`, `--target` and `--out`, then copies the results back
 (see [Writing checks](checks.md)).
 
 | Key | Meaning |
 |---|---|
-| `app` | Your application. wjtest starts it in the desktop session after a deploy (and restarts it on each one), makes sure it runs before the checks, and copies its output back to the run's `logs/app.log`. The checks get it as `WJTEST_APP`, and the agent's `app` module stops and starts it (see [Writing checks](checks.md#your-application)). |
+| `app` | The application. wjtest starts it in the desktop session after a deploy (and restarts it on each one), makes sure it runs before the checks, and copies its output back to the run's `logs/app.log`. The checks get it as `WJTEST_APP`, and the agent's `app` module stops and starts it (see [Writing checks](checks.md#the-application)). |
 | `args` | More arguments for `run.py`. `{guest}` and each `host_env` name are replaced first. On Linux and macOS the line is passed through the shell. On Windows each line of a multi-line value becomes one line of the command. |
 | `host_env` | `{NAME = "default"}`: values for `args`, taken from this terminal's `WJTEST_<NAME>` or `<NAME>` when set, else the default. |
 | `env` | Linux and macOS: variable assignments put in front of the command, as one string: `env = "QT_DEBUG_PLUGINS=1 MYAPP_TRACE=1"`. |
@@ -463,7 +503,13 @@ and the checks start with it. On Windows they run through a scheduled task in th
 desktop session, with up to an hour to finish. On macOS they run in the logged-in user's
 session.
 
-`--only C1,C4` (or `WJTEST_ONLY=C1,C4`) passes `--only` through to your `run.py`.
+`--only C1,C4` (or `WJTEST_ONLY=C1,C4`) passes `--only` through to `run.py`.
+
+`--repeat N` (`wjtest check` and `wjtest test`) runs the checks N times on each target, each run
+into `repeat-<i>/` of the target's folder, and makes one `results.json` of them: a check passes
+only if it passed every time, and a flaky one says so ("flaky: passed 4 of 5 runs; failed in
+run 3", with that run's details and evidence). With `--only`, to tell a flaky failure from a
+real one without the whole suite: `wjtest check <ref> --only C12 --repeat 5`.
 
 The checks' environment has:
 
@@ -475,16 +521,16 @@ The checks' environment has:
 
 ### Containers: [check.container]
 
-How `wjtest test` starts your application and runs the checks in each container's session.
+How `wjtest test` starts the application and runs the checks in each container's session.
 
 | Key | Meaning |
 |---|---|
-| `app` | Your application, started in the desktop session before the checks (its output goes to `logs/app.log`; `WJTEST_APP_LOG`). The agent's `app` module can stop and start it, as on a VM. |
+| `app` | The application, started in the desktop session before the checks (its output goes to `logs/app.log`; `WJTEST_APP_LOG`). The agent's `app` module can stop and start it, as on a VM. |
 | `args` | Arguments for `run.py`. `{target}`, `{project}` and `host_env` names are replaced. |
 | `host_env` | As above. |
 | `env` | Set inside the containers: a table (`{NAME = "value"}`) or, as above, one string of assignments. |
 
-### Your own test command instead
+### An existing test command instead
 
 A project without a wjtest runner can check with the test command it already has. With
 `command`, `wjtest check` runs that in the guest over SSH instead of a `run.py`, and needs no
@@ -510,7 +556,7 @@ project), `accent` (a CSS colour), `footer`, `theme` (`light`, `dark`, `auto`: s
 
 ## [network]
 
-Your application's own network use, judged on every `wjtest check`:
+The application's own network use, judged on every `wjtest check`:
 
 ```toml
 [network]
@@ -535,7 +581,7 @@ against names and process names alike.
 
 ## [tasks.\<name\>]
 
-Your own commands, run against a running instance with `wjtest task <name> <ref> [args...]`.
+Custom commands, run against a running instance with `wjtest task <name> <ref> [args...]`.
 Each task is recorded as a run, so its output shows on the UI's Activity page.
 
 ```toml
@@ -560,7 +606,7 @@ A task has either `command` or `host`.
 ## [runs.\<name\>]
 
 Saved [runs](runs.md#recipes) that belong to the project. They take the same keys as a recipe
-file, and a recipe of the same name in your own `~/.config/wjtest/runs.d/` wins.
+file, and a recipe of the same name in `~/.config/wjtest/runs.d/` wins.
 
 Use them for whatever else the project makes: an installer, a package, a disk image,
 screenshots, a video. Each names where it runs, its command (one, or one per system), and the

@@ -229,7 +229,7 @@ export async function init() {
   state.info = await api("/info", { local: true });
   // An AI agent's own session (its link from `wjtest ui --print`): said, so nobody takes it for theirs.
   if (state.info?.agent) {
-    document.querySelector(".brand")?.insertAdjacentHTML("afterend", `<span class="agentmark" title="This page is an AI agent's session: it may do what agents may (wjtest agent status), not everything you may">AI agent: ${esc(state.info.agent.split(":")[0])}</span>`);
+    document.querySelector(".brand")?.insertAdjacentHTML("afterend", `<span class="agentmark" title="This page is an AI agent's session: it is limited to what agents are allowed (wjtest agent status)">AI agent: ${esc(state.info.agent.split(":")[0])}</span>`);
   }
   compSys[""] = state.info?.system || null;          // this computer's (state.info may be another's later)
   // (the lab's errors: counted once the nodes are known, below)

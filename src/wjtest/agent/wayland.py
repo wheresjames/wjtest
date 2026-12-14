@@ -188,6 +188,10 @@ class Client:
         self.send(tid, 4, struct.pack("=I", self.seat))
         self.roundtrip()
 
+    def set_maximized(self, tid: int, on: bool) -> None:
+        self.send(tid, 0) if on else self.send(tid, 1)                       # set_maximized; unset
+        self.roundtrip()
+
     def set_fullscreen(self, tid: int, on: bool) -> None:
         self.send(tid, 8, struct.pack("=I", 0)) if on else self.send(tid, 9)   # any output; unset
         self.roundtrip()

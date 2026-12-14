@@ -129,7 +129,7 @@ The node's data survives it:
 2. Move the home aside and delete the user (a user with a secure token needs an admin's
    credentials): `sudo mv /Users/wjtest /Users/wjtest.old`, then
    `sudo sysadminctl -deleteUser wjtest -adminUser <admin> -adminPassword -`.
-3. Install the node again with a password you keep: `sudo wjtest node install --password -`.
+3. Install the node again with a password that is kept: `sudo wjtest node install --password -`.
 4. Move the node's state back, and give it to the new user (it usually gets the same uid):
    `~/.local/share/wjtest` (images, layers, the node's identity and enrollment),
    `~/.config/wjtest/machines`, and `~/.colima` and `~/.docker` for its containers. Leave the

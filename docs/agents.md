@@ -1,7 +1,7 @@
 # AI agents
 
 An AI agent (Claude Code, Codex, Gemini CLI, Cursor and others) can use wjtest from its
-terminal, as you do. Start it off with:
+terminal, as a person does. Start it off with:
 
 ```
 wjtest agent-info
@@ -13,7 +13,7 @@ That prints a one-page guide, what's on this computer, and the agent's limits.
    AI agent ──┬── its terminal: wjtest … --json ──┐
               └── MCP: wjtest mcp (tools) ────────┼──► wjtestd ──► VMs, containers, screens
                                                   │     ▲
-                   the same rules and limits ─────┘     └── you: allow, refuse, watch
+                   the same rules and limits ─────┘     └── user: allow, refuse, watch
 ```
 
 So an agent finds it without being told, put the guide in the project:
@@ -61,7 +61,7 @@ names with `--json`, under the same rules and limits, and gives back the same JS
 
 ## What an agent may do
 
-| It may | It may not, unless you allow it |
+| It may | It may not, unless the user allows it |
 |---|---|
 | Run commands, checks and tests | Stop or delete what it didn't make |
 | Use fresh VMs and containers, and their screens | Change machines, environments or aliases it didn't make |
@@ -71,11 +71,11 @@ names with `--json`, under the same rules and limits, and gives back the same JS
 
 An agent may have **3 VMs and 3 containers at once, for 2 hours each**. A fourth VM waits its
 turn until one of the three ends. wjtest ends them when the time is up. (Containers it started with Docker directly, and not through wjtest, aren't counted.)
-Your own commands have no such limits.
+The user's own commands have no such limits.
 
 ### Changing that
 
-Run these in your own terminal. They're refused when an agent runs them.
+The user runs these in a terminal. They're refused when an agent runs them.
 
 | Command | Does |
 |---|---|
@@ -89,13 +89,13 @@ Run these in your own terminal. They're refused when an agent runs them.
 |---|---|
 | `others` | Stop and delete VMs, containers, images, runs, layers and pack repositories they didn't make |
 | `change` | Change machines, images, environments, aliases, recipes and settings they didn't make |
-| `keep` | Keep VMs with no time limit, extend them, start the ones you keep |
+| `keep` | Keep VMs with no time limit, extend them, start kept ones |
 | `screen` | Use this computer's own screen, and physical machines |
 | `admin` | Sharing, nodes, users, services, setting up physical machines, `--local` |
 
 ### Asking the user
 
-When an agent is refused, wjtest also asks you:
+When an agent is refused, wjtest also asks the user:
 
 ```
   agent: wjtest vm discard …  ──► refused (exit 77), request q-1a2b3c4d made
@@ -104,7 +104,7 @@ When an agent is refused, wjtest also asks you:
        UI: AI mark glows pink     tray: ⚠ badge blinks,       terminal: wjtest agent
        and a notice               a notification, a menu      requests / grant / refuse
             └───────────────────────────┼─────────────────────────────┘
-                                   you answer
+                                 the user answers
                                         │
   agent: wjtest agent wait q-1a2b3c4d ◄─┴─ 0 allowed (for 30 min) · 77 refused · 75 not yet
 ```
@@ -114,17 +114,17 @@ The request appears:
 - on the UI's **AI agents** page (the **AI** mark at the top), with **Allow for 30 min** and
   **Refuse**. The **▾** beside **Allow** offers 2 hours, the rest of the day, or always;
 - in the tray, as a notification and at the top of its menu, with the same choices;
-- in your terminal: `wjtest agent requests`, then `wjtest agent grant q-… [--for 1h]` or
+- in a terminal: `wjtest agent requests`, then `wjtest agent grant q-… [--for 1h]` or
   `wjtest agent refuse q-…`.
 
-The refusal names the request. The agent waits for your answer with `wjtest agent wait q-…`:
+The refusal names the request. The agent waits for the answer with `wjtest agent wait q-…`:
 exit status 0 means allowed, 77 refused, and 75 no answer yet. Over MCP, the server waits for
-the agent. Only you can answer, never an agent, whatever it's allowed. A request that gets no
+the agent. Only the user can answer, never an agent, whatever it's allowed. A request that gets no
 answer within 30 minutes expires.
 
 ### Allowing ahead of time
 
-Rather than wait for a request, you can allow a permission before agents need it: going out
+Rather than wait for a request, a permission can be allowed before agents need it: going out
 for an hour while an agent works, say. One allowance covers every AI agent on this computer.
 
 ```
@@ -143,27 +143,27 @@ for an hour while an agent works, say. One allowance covers every AI agent on th
 - **A terminal:** `wjtest agent allow change --for 2h` (without `--for`: until
   `wjtest agent deny change`).
 
-Five minutes before a time-limited allowance ends, wjtest tells you: a notice in the UI with
+Five minutes before a time-limited allowance ends, wjtest says so: a notice in the UI with
 **Add 30 min**, and a tray notification. Agents are told too: every `--json` result of a
 command that needed it carries `"allowed_for": {"change": 240}` (seconds left), and in the last
-five minutes a warning, so an agent with more to do can tell you in time. Over MCP the tool's
-result also gets an `allowance_note`. Extending it stays yours: an agent can only ask.
+five minutes a warning, so an agent with more to do can tell the user in time. Over MCP the tool's
+result also gets an `allowance_note`. Only the user can extend it: an agent can only ask.
 
 ```
   allowed for 2 h ──────────────────────────────────┬──── 5 min ────┐
                                                     │               │
-                          you: UI notice + tray ◄───┤               ├── ends: agents ask again
+                          user: UI notice, tray ◄───┤               ├── ends: agents ask again
                           agents: allowed_for, a warning ◄──────────┘
 ```
 
 ### A whole lab
 
-Allowances cover the nodes too. Agents working from your computer may do on every node it has
-**control** of (Settings › Access on the node) what you allow on your computer: one place
+Allowances cover the nodes too. Agents working from this computer may do on every node it has
+**control** of (Settings › Access on the node) what is allowed on this computer: one place
 for the whole lab.
 
 ```
-  you allow "others" here  (one place: the UI, the tray, or wjtest agent allow)
+  the user allows "others" here (one place: the UI, the tray, or wjtest agent allow)
                     │
   agent here ── wjtest … --on lab1 ──► this daemon ─────────────────────────► lab1's daemon
                                        checks this computer's allowances,     the caller has control?
@@ -172,10 +172,10 @@ for the whole lab.
             ◄── refused on lab1: asked HERE, "on lab1: …" ◄──────────────────────┘
 ```
 
-- **Asked where you are.** When a node refuses one of your agents, the request appears on your
+- **Asked on this computer.** When a node refuses one of this computer's agents, the request appears on this
   computer's AI agents page and tray, named "on lab1: …". Allowing it there covers every node.
   The node asks nothing itself.
-- **Jobs too.** What your agent starts on a node (a run, a build) goes by the same allowances.
+- **Jobs too.** What an agent starts on a node (a run, a build) goes by the same allowances.
   An allowance taken back reaches the node with the agent's next request; "always" ones are
   kept there for an hour after the last one.
 - **Who decides.** Only a computer with control of a node speaks for its agents there. One that
@@ -199,21 +199,21 @@ name links to its record.
 
 ### What this doesn't protect against
 
-**It prevents mistakes. It is not a lock.** An agent runs as you, so one that sets out to get
+**It prevents mistakes. It is not a lock.** An agent runs as the user, so one that sets out to get
 around the rules can: it could delete files itself, or call Docker directly. For a real barrier,
 run the agent as another user.
 
 wjtest knows an agent by what its program sets: Claude Code's `CLAUDECODE`, Codex's, Copilot's,
 Gemini CLI's, Cursor's and OpenCode's own variables, or the shared `AI_AGENT` (its name, not its
 version: `goose@1.2.3` is `goose`). `AGENT` counts only when it names an agent program.
-`WJTEST_AGENT=<name>` names one yourself. Two sessions of one agent are two agents, each with
+`WJTEST_AGENT=<name>` names one explicitly. Two sessions of one agent are two agents, each with
 its own VMs: by the session id its program sets (Claude Code, Codex, Copilot), else by the agent
 program's own process.
 
 **The web UI.** An agent that uses a browser gets a link of its own: `wjtest ui --print` in its
 terminal gives one whose session is the agent's, held to the same rules, and the page says
-**AI agent** beside wjtest's name. An agent working in a page you opened yourself acts as you:
-give it its own link instead. For a command of your own in an agent's terminal, put
+**AI agent** beside wjtest's name. An agent working in a page the user opened acts as the user:
+give it its own link instead. For a command of the user's own in an agent's terminal, put
 `WJTEST_AGENT=off` in front.
 
 On another computer (a node), that computer's own rules apply, and it needs to run the same
@@ -241,7 +241,7 @@ On any command: exactly one JSON object on stdout, always this shape. Logs go to
 | 77 | `refused` | An agent isn't allowed to |
 | 130 | `cancelled` | Stopped |
 
-A command you run can itself exit with one of these. For `run`, look at `error` in
+A command that wjtest runs can itself exit with one of these. For `run`, look at `error` in
 `data.runs`: it's set only when wjtest was the problem.
 
 ## `--dry-run`

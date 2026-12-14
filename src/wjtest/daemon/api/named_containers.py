@@ -161,7 +161,7 @@ class Routes:
 
     async def docker_tags(self, request):
         """?repo=: a repository's tags, to pick one (Docker Hub's API, else skopeo). Asked only
-        once a repository is entered: no search as you type."""
+        once a repository is entered: no search while typing."""
         self.node_only(request)
         from ...catalog import blueprints
         from ...containers import imagerefs

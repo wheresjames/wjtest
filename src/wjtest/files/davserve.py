@@ -11,6 +11,22 @@ time across connections (one lock).
 macOS's client stores extended attributes and Finder's state in "._<name>" and ".DS_Store"
 files: those are kept in memory for the session, never written to the folder. Locks (LOCK,
 which macOS needs to mount read-write) are granted and not enforced: the VM is the only client.
+
+What the VM sends back never overwrites a file with an older version of it. macOS's client
+does send such: a file it once memory-mapped keeps its old pages, and when the file changed here
+it fetches the new one (LOCK, GET) and then writes its old pages back (PUT), padded with zeros
+to the new size. So each GET of a whole file remembers what was sent (time, size, sha256; the
+last few versions), and a PUT is put aside when it's an older version zero-padded to the size
+the file has now (dropped: answered as written), or when the file changed here since the VM
+last fetched it (kept as <name>.wjtest-conflict beside it, the file here as it is, and said on
+the terminal).
+
+For wjtest-sync (wjtest term --map sync: sshmap.py), two requests with a query, which macOS's
+client never sends: GET /?wjtest=manifest lists the folder's files (the folder's listing: git's
+files in a repository, as --copy takes them), one "mtime_ns<TAB>size<TAB>mode<TAB>path" line
+each; POST /?wjtest=tar, a body of paths one to a line, answers a tar of those files (followed
+through links that stay inside, the others left out). The VM fetches what changed straight from
+here, past its WebDAV client and what that keeps.
 """
 
 from __future__ import annotations
@@ -18,10 +34,12 @@ from __future__ import annotations
 import contextlib
 import email.utils
 import errno
+import hashlib
 import io
 import os
 import posixpath
 import shutil
+import sys
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler
@@ -33,6 +51,8 @@ MAX_XML = 16 * 1024 * 1024             # a body read into memory (PROPFIND, LOCK
 MAX_VIRTUAL = 4 * 1024 * 1024          # one in-memory file (AppleDouble ._*, .DS_Store: small)
 MAX_VIRTUAL_ALL = 64 * 1024 * 1024     # all of them, for the session
 PIECE = 1024 * 1024
+LOG = os.environ.get("WJTEST_DAV_LOG", "")
+SEEN_VERSIONS = 8                      # the versions of a file remembered as fetched
 
 
 class Outside(Exception):
@@ -48,10 +68,21 @@ def virtual(path: str) -> bool:
 class Folder:
     """The folder, its paths, and the session's in-memory files."""
 
-    def __init__(self, root: str):
+    def __init__(self, root: str, listing=None):
         self.root = os.path.realpath(root)
         self.mem: dict[str, bytes] = {}
         self.lock = threading.Lock()
+        # Its files for wjtest-sync, relative to the root ('/'-separated); None: none served.
+        self.listing = listing
+        # What the VM fetched of each file, whole: [(mtime_ns, size, sha256)], the latest last
+        # (the notes).
+        self.seen: dict[str, list[tuple[int, int, bytes]]] = {}
+
+    def fetched(self, p: str, mtime_ns: int, size: int, digest: bytes) -> None:
+        v = self.seen.setdefault(p, [])
+        if not v or v[-1] != (mtime_ns, size, digest):
+            v.append((mtime_ns, size, digest))
+            del v[:-SEEN_VERSIONS]
 
     def norm(self, path: str) -> str:
         """The VM's path, normalised: '/'-rooted, no '.' or '..', no trailing '/'."""
@@ -80,6 +111,33 @@ class Folder:
         return h
 
 
+def _sha256_of(f, n: int) -> bytes:
+    """sha256 of the next n bytes of f."""
+    h = hashlib.sha256()
+    while n > 0:
+        b = f.read(min(n, PIECE))
+        if not b:
+            break
+        h.update(b)
+        n -= len(b)
+    return h.digest()
+
+
+def _zeros(f, n: int) -> bool:
+    """Whether the next n bytes of f are all zeros."""
+    while n > 0:
+        b = f.read(min(n, PIECE))
+        if not b or b.strip(b"\0"):
+            return False
+        n -= len(b)
+    return True
+
+
+def _sha256(path: str) -> bytes:
+    with open(path, "rb") as f:
+        return _sha256_of(f, os.path.getsize(path))
+
+
 def http_date(t: float) -> str:
     return email.utils.formatdate(t, usegmt=True)
 
@@ -96,6 +154,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *args) -> None:       # quiet: the shell is on the same terminal
         pass
+
+    def log_request(self, code="-", size="-") -> None:
+        # WJTEST_DAV_LOG=<file>: each request and its answer (debugging).
+        if LOG:
+            with open(LOG, "a") as f:
+                f.write(f"{self.command} {self.path} Range={self.headers.get('Range', '')} "
+                        f"len={self.headers.get('Content-Length', '')} -> {code}\n")
 
     # ---- plumbing -------------------------------------------------------------------------------
     def body_to(self, out, limit: int | None = None) -> int:
@@ -167,8 +232,12 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def dispatch(self) -> None:
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         try:
+            if url.query.startswith("wjtest="):
+                self.wjtest(url.query.removeprefix("wjtest="))
+                return
             getattr(self, "do_" + self.command.replace("-", "_"), self.unsupported)(path)
         except Outside:
             self.body_drain()
@@ -189,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def body_drain(self) -> None:
         """What's left of a request's body, read before an error reply (keep-alive needs it)."""
-        if not getattr(self, "_read", False) and self.command in ("PUT", "PROPPATCH", "LOCK", "PROPFIND"):
+        if not getattr(self, "_read", False) and self.command in ("PUT", "PROPPATCH", "LOCK", "PROPFIND", "POST"):
             try:
                 self.body_to(None)
             except (ValueError, OSError):
@@ -197,6 +266,56 @@ class Handler(BaseHTTPRequestHandler):
 
     def unsupported(self, path: str) -> None:
         self.reply(405)
+
+    # ---- wjtest-sync -------------------------------------------------------------------------------
+    def wjtest(self, what: str) -> None:
+        """GET ?wjtest=manifest, POST ?wjtest=tar (the module's notes)."""
+        if self.folder.listing is None:
+            self.body_drain()
+            self.reply(404)
+            return
+        if what == "manifest" and self.command == "GET":
+            lines = []
+            for n in self.folder.listing():
+                if "\n" in n or "\r" in n:
+                    continue
+                p = self.folder.norm(n)
+                try:
+                    st = os.stat(self.folder.followed(p))
+                except (Outside, OSError):
+                    continue
+                if not os.path.isdir(self.folder.host(p)):
+                    lines.append(f"{st.st_mtime_ns}\t{st.st_size}\t{st.st_mode & 0o7777:o}\t{p[1:]}\n")
+            self.reply(200, "".join(lines).encode("utf-8", "surrogateescape"), "text/plain; charset=utf-8")
+            return
+        if what == "tar" and self.command == "POST":
+            import tarfile
+            import tempfile
+            names = self.body(MAX_XML).decode("utf-8", "surrogateescape").splitlines()
+            self._read = True
+            with tempfile.TemporaryFile() as tmp:
+                with tarfile.open(fileobj=tmp, mode="w", format=tarfile.PAX_FORMAT, dereference=True) as t:
+                    for n in names:
+                        p = self.folder.norm(n)
+                        if p == "/" or virtual(p):
+                            continue
+                        try:
+                            h = self.folder.followed(p)
+                            if os.path.isdir(h):
+                                continue
+                            t.add(h, arcname=p[1:], recursive=False)
+                        except (Outside, OSError):
+                            continue        # gone since the listing, or leads out: left out
+                size = tmp.tell()
+                tmp.seek(0)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-tar")
+                self.send_header("Content-Length", str(size))
+                self.end_headers()
+                shutil.copyfileobj(tmp, self.wfile, PIECE)
+            return
+        self.body_drain()
+        self.reply(400, b"wjtest=manifest (GET) or wjtest=tar (POST)")
 
     # ---- what a path is ---------------------------------------------------------------------------
     def entry(self, path: str) -> tuple[str, os.stat_result | None, bytes | None]:
@@ -301,6 +420,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command == "HEAD":
             return
+        whole = hashlib.sha256() if code == 200 else None
         with open(h, "rb") as f:
             f.seek(start)
             left = n
@@ -309,7 +429,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not chunk:
                     break
                 self.wfile.write(chunk)
+                if whole is not None:
+                    whole.update(chunk)
                 left -= len(chunk)
+        if whole is not None and left == 0:
+            self.folder.fetched(p, st.st_mtime_ns, size, whole.digest())
 
     def mem_room(self, key: str, size: int) -> bool:
         """Whether an in-memory file of `size` bytes fits (replacing what `key` holds)."""
@@ -344,9 +468,13 @@ class Handler(BaseHTTPRequestHandler):
             with os.fdopen(fd, "wb") as f:
                 self.body_to(f)
             self._read = True
+            if not new and self.put_aside(p, dest, tmp):
+                return
             if mode is not None:
                 os.chmod(tmp, mode)
             os.replace(tmp, dest)
+            st = os.stat(dest)
+            self.folder.fetched(p, st.st_mtime_ns, st.st_size, _sha256(dest))
         except BaseException:
             self._read = True             # what arrived went to the file; the rest can't be told apart
             self.close_connection = True
@@ -354,6 +482,39 @@ class Handler(BaseHTTPRequestHandler):
                 os.unlink(tmp)
             raise
         self.reply(201 if new else 204)
+
+    def put_aside(self, p: str, dest: str, tmp: str) -> bool:
+        """Whether a PUT (in tmp) is kept from the file (the module's notes); then it's answered
+        here."""
+        seen = self.folder.seen.get(p)
+        if not seen:
+            return False                          # never fetched: written whole, by the VM
+        cur = os.stat(dest)
+        n = os.path.getsize(tmp)
+        with open(tmp, "rb") as f:
+            whole = _sha256_of(f, n)
+            if whole == _sha256(dest):
+                os.unlink(tmp)                    # what's here already: nothing to write
+                self.reply(204)
+                return True
+            for _, size, digest in seen[:-1] if (cur.st_mtime_ns, cur.st_size) == seen[-1][:2] else seen:
+                if n == cur.st_size and n > size:
+                    f.seek(0)
+                    if _sha256_of(f, size) == digest and _zeros(f, n - size):
+                        os.unlink(tmp)            # an older version, zero-padded: the client's stale pages
+                        self.reply(204)           # taken, as far as the VM knows; nothing changes here
+                        return True
+        if (cur.st_mtime_ns, cur.st_size) == seen[-1][:2]:
+            return False                          # written after fetching what's here: the VM's edit
+        if whole == seen[-1][2]:
+            os.unlink(tmp)                        # what it fetched, sent back unchanged
+            self.reply(204)
+            return True
+        os.replace(tmp, dest + ".wjtest-conflict")
+        print(f"\nwjtest: {p[1:]} changed here after the VM last read it, and the VM wrote it back: "
+              f"kept as it is here, the VM's version at {p[1:]}.wjtest-conflict", file=sys.stderr, flush=True)
+        self.reply(412)
+        return True
 
     def do_MKCOL(self, path: str) -> None:
         if self.body():
@@ -381,6 +542,8 @@ class Handler(BaseHTTPRequestHandler):
                 del self.folder.mem[k]
         else:
             os.unlink(h)
+        for k in [k for k in self.folder.seen if k == p or k.startswith(p + "/")]:
+            del self.folder.seen[k]
         self.folder.mem.pop(posixpath.join(posixpath.dirname(p), "._" + posixpath.basename(p)), None)
         self.reply(204)
 
@@ -430,6 +593,8 @@ class Handler(BaseHTTPRequestHandler):
             os.rename(s, d)
             for k in [k for k in self.folder.mem if k == src or k.startswith(src + "/")]:
                 self.folder.mem[dst + k[len(src):]] = self.folder.mem.pop(k)
+            for k in [k for k in self.folder.seen if k == src or k.startswith(src + "/")]:
+                self.folder.seen[dst + k[len(src):]] = self.folder.seen.pop(k)
         elif os.path.isdir(s):
             # Links in it are copied as links; none that leads out is followed.
             shutil.copytree(s, d, symlinks=True)

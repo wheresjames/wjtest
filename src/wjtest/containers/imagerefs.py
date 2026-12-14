@@ -182,7 +182,7 @@ class TagsError(Exception):
 def tags(repo: str, limit: int = 100) -> list[str]:
     """A repository's tags, newest first where the registry says: Docker Hub's API for Hub
     images, else `skopeo list-tags` when it's installed. Nothing is asked before a repository
-    is entered (no search as you type)."""
+    is entered (no search while typing)."""
     r = parse(repo)
     if r.registry == DOCKER_HUB:
         url = (f"https://hub.docker.com/v2/repositories/{urllib.parse.quote(r.repo)}/tags"

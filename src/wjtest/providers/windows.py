@@ -21,7 +21,7 @@ from .. import RECIPES, config
 from ..catalog import disktree
 from .. import ui, util
 from ..project import Project
-from . import qemu, qmp
+from . import checkrun, qemu, qmp
 
 WIN_DIR = RECIPES / "windows"
 WIN_PS = "powershell -NoProfile -ExecutionPolicy Bypass -File"
@@ -406,10 +406,11 @@ def check(vm: qemu.VM, project: Project, out: Path, only: str | None, bundle: Pa
     from .. import progress
     progress.report(5, "check: running the checks", force=True)
     ui.log(f"checks in {g.name} (desktop session, win32 driver)")
-    rc = vm.ssh(f"{WIN_PS} C:\\wjtest\\wjtest-desktop.ps1 run C:\\wjtest\\run\\checks.cmd 3600").returncode
     out.mkdir(parents=True, exist_ok=True)
+    rc = checkrun.run(vm, f"{WIN_PS} C:\\wjtest\\wjtest-desktop.ps1 run C:\\wjtest\\run\\checks.cmd 3600", out)
     if not vm.scp("-r", "tester@127.0.0.1:.cache/wjtest/out/*", f"{out}/"):
         ui.warn("could not copy the results back")
+    rc = checkrun.finish(out, rc)
     if the_app:
         (out / "logs").mkdir(parents=True, exist_ok=True)
         if not vm.scp("tester@127.0.0.1:.cache/wjtest/app.log", f"{out}/logs/app.log"):

@@ -608,7 +608,14 @@ class VM(Target):
         self.status("copying the source")
         self.n = ctx.source.name
         rid = ctx.rid
-        self.home = self.vm.home() if self.physical and not self.node else "/home/tester"
+        # $WJTEST_OUT is absolute: the account's home as the guest has it (/Users/tester on a
+        # Mac: /home isn't writable there, and the command's output never came back).
+        if self.physical and not self.node:
+            self.home = self.vm.home()
+        elif self.os == "windows":
+            self.home = "C:\\Users\\tester"
+        else:
+            self.home = self.vm.ssh_out('printf %s "$HOME"') or "/home/tester"
         if self.os == "windows":
             self.vm.track(f"C:\\src\\{self.n}", f"C:\\out\\{rid}", f"C:\\out\\{rid}.tar", f"C:\\out\\{rid}-list.txt",
                           f"C:\\out\\.wjtest-start-{rid}")

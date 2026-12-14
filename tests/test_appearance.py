@@ -115,3 +115,30 @@ def test_api_patch_applies_to_running_vms(daemon, monkeypatch):  # noqa: F811
         finally:
             await c.close()
     asyncio.run(go())
+
+
+def test_api_a_macos_machines_hardware_is_its_network_and_sound(daemon):  # noqa: F811
+    """A macOS machine's Hardware: none of QEMU's parts, its network access and sound card."""
+    machines.add("macos-26", name="mac-hw")
+    machines.add("debian-13", desktop="xfce", name="lin-hw")
+
+    async def go():
+        c, h = await client_for(daemon)
+        try:
+            hw = await (await c.patch("/api/v1/machines/mac-hw", json={}, headers=h)).json()
+            assert hw["vz"] and hw["sound"] is False and "disk_bus" not in hw
+            hw = await (await c.patch("/api/v1/machines/mac-hw", json={"sound": True}, headers=h)).json()
+            assert hw["sound"] is True
+            text = (machines.user_dir() / "mac-hw.toml").read_text()
+            assert "sound = true" in text and "hardware" not in text
+            assert guests.load("mac-hw", config.Layout())["GUEST_SOUND"]
+            hw = await (await c.patch("/api/v1/machines/mac-hw", json={"sound": False, "network": False}, headers=h)).json()
+            assert hw["sound"] is False and hw["network"] is False
+            assert "sound" not in (machines.user_dir() / "mac-hw.toml").read_text()
+            # QEMU's parts aren't a Mac's; sound isn't a QEMU machine's.
+            assert (await c.patch("/api/v1/machines/mac-hw", json={"nic": "e1000"}, headers=h)).status == 409
+            assert (await c.patch("/api/v1/machines/mac-hw", json={"sound": "yes"}, headers=h)).status == 409
+            assert (await c.patch("/api/v1/machines/lin-hw", json={"sound": True}, headers=h)).status == 409
+        finally:
+            await c.close()
+    asyncio.run(go())

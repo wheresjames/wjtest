@@ -478,7 +478,7 @@ class Commands:
             if lease:
                 job = self._stop_instance(lease, how=sub, force=force)
                 lease.info["no_stop"] = True
-                self._lease_events(self.leases.release(lease, f"vm {sub}"))
+                self._lease_events(self.leases.release(lease, f"wjtest vm {sub}" + (f" by {user}" if user else "")))
                 if job:
                     return job
             # A kill cuts through: it doesn't wait for a stop under way (that one ends as soon

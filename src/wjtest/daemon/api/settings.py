@@ -32,7 +32,7 @@ class Routes:
         try:
             body = await request.json()
         except ValueError:
-            raise web.HTTPBadRequest(text="JSON please") from None
+            raise web.HTTPBadRequest(text="expected a JSON body") from None
         if not isinstance(body, dict) or not body:
             raise web.HTTPBadRequest(text='{"<table>.<key>": value, ...}; null resets one')
         try:

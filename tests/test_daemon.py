@@ -415,6 +415,27 @@ def test_the_ui_session_survives_a_restart(tmp_path, monkeypatch):
     assert oct((layout.state / "ui-token").stat().st_mode & 0o777) == "0o600"
 
 
+def test_a_vm_stopped_by_someone_keeps_who_and_when(daemon):
+    """vm down (the UI's Stop) ends its lease with who ran it, kept with the VM (last_stop)."""
+    fake_image(daemon.layout, "ubuntu-gnome")
+
+    async def go():
+        c, h = await client_for(daemon)
+        try:
+            lease = await (await c.post("/api/v1/leases", json={"target": "qemu:ubuntu-gnome"}, headers=h)).json()
+            await wait_job(c, h, lease["info"]["start_job"])
+            fake_running(daemon.layout, "ubuntu-gnome", lease["instance"])
+            r = await c.post(f"/api/v1/instances/ubuntu-gnome/{lease['instance']}/stop", headers=h)
+            assert r.status == 200
+            x = daemon.leases.all[lease["id"]]
+            assert x.state == "released" and x.reason == f"wjtest vm down by {x.user}"
+            meta = json.loads((daemon.layout.instances / "ubuntu-gnome" / lease["instance"] / "instance.json").read_text())
+            assert meta["last_stop"]["reason"] == x.reason
+        finally:
+            await c.close()
+    asyncio.run(go())
+
+
 def test_a_vm_that_stops_by_itself_ends_its_lease(daemon):
     """The scheduler's watch: a leased VM whose QEMU is gone (the guest shut down, QEMU
     crashed) ends its lease, and a temporary one is discarded; the UI hears of it."""
@@ -432,6 +453,11 @@ def test_a_vm_that_stops_by_itself_ends_its_lease(daemon):
             daemon.watch_instances(daemon.running_refs())             # gone
             x = daemon.leases.all[lease["id"]]
             assert x.state == "released" and x.reason == "the VM stopped by itself"
+            # Kept with the VM, for whoever finds it stopped later (and from another computer).
+            meta = json.loads((daemon.layout.instances / "ubuntu-gnome" / lease["instance"] / "instance.json").read_text())
+            assert meta["last_stop"]["reason"] == "the VM stopped by itself" and meta["last_stop"]["at"] > 0
+            info = await (await c.get(f"/api/v1/instances/ubuntu-gnome/{lease['instance']}", headers=h)).json()
+            assert info["last_stop"] == meta["last_stop"]
             jobs = [j for j in daemon.store.jobs(10) if j["argv"][:2] == ["vm", "discard"]]
             assert jobs and jobs[0]["argv"][2] == lease["ref"]
             kinds = [e["kind"] + ":" + e.get("event", "") for e in daemon.store.events_since(0)]

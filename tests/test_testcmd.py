@@ -34,7 +34,7 @@ class Phases:
         monkeypatch.setattr(cli, "hold", lambda paths, label: _nothing())
         monkeypatch.setattr(envs, "resolve", lambda n, proj=None: type("R", (), {"target": n.split("@")[-1]})())
 
-    def containers(self, proj, layout, names, watch, only, rebuild, run, out):
+    def containers(self, proj, layout, names, watch, only, rebuild, run, out, repeat=1):
         self.calls.append(("containers", list(names), run, out))
         return [{"target": n, "result": self.results.get(n, "passed"), "rc": 0, "checks": None, "dir": str(out / n),
                  "log": "", "why": ""} for n in names]

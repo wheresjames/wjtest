@@ -71,7 +71,7 @@ DWMWA_EXTENDED_FRAME_BOUNDS = 9
 GWL_STYLE, GWL_EXSTYLE = -16, -20
 WS_CAPTION, WS_THICKFRAME, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU = 0x00C00000, 0x00040000, 0x10000, 0x20000, 0x80000
 SWP_NOZORDER, SWP_NOACTIVATE, SWP_FRAMECHANGED, SWP_NOSIZE, SWP_NOMOVE = 0x4, 0x10, 0x20, 0x1, 0x2
-SW_RESTORE = 9
+SW_MAXIMIZE, SW_RESTORE = 3, 9
 INPUT_MOUSE, INPUT_KEYBOARD = 0, 1
 MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x2, 0x4
 KEYEVENTF_KEYUP = 0x2
@@ -281,7 +281,18 @@ class Win32Driver:
             user32.SetWindowLongPtrW(h, GWL_STYLE, style)
             user32.SetWindowPos(h, None, r.x, r.y, r.w, r.h, SWP_NOZORDER | SWP_FRAMECHANGED)
 
+    def set_maximized(self, wid: int, on: bool) -> None:
+        """Maximized (the work area: the screen less the taskbar), or restored."""
+        user32.ShowWindow(_h(wid), SW_MAXIMIZE if on else SW_RESTORE)
+
     # ---- input ----------------------------------------------------------------------
+
+    def click(self, x: int, y: int) -> None:
+        """A left click at (x, y)."""
+        user32.SetCursorPos(x, y)
+        time.sleep(0.05)
+        _send(_mouse(MOUSEEVENTF_LEFTDOWN))
+        _send(_mouse(MOUSEEVENTF_LEFTUP))
 
     def drag(self, x: int, y: int, dx: int, dy: int) -> None:
         """Presses the left button at (x, y), moves by (dx, dy) in steps, releases."""

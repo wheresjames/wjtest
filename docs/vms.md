@@ -1,9 +1,9 @@
 # Using VMs
 
-Once a machine is built (see [Machines](machines.md)), you run it as VMs. A VM is an
+Once a machine is built (see [Machines](machines.md)), it runs as VMs. A VM is an
 instance of the machine: a thin overlay on the machine's image that holds everything the VM
-writes. You can have many VMs of one machine at once: your own default one, fresh leased ones
-for tests, and VMs of your own on any layer (the [workbench](workbench.md)).
+writes. One machine can have many VMs at once: its default one, fresh leased ones
+for tests, and named VMs on any layer (the [workbench](workbench.md)).
 
 Linux and Windows VMs run in QEMU with KVM (or Apple's Hypervisor framework on a Mac). macOS
 VMs run in Apple's Virtualization framework (see [macOS](macos.md#macos-vms)).
@@ -14,7 +14,7 @@ VMs run in Apple's Virtualization framework (see [macOS](macos.md#macos-vms)).
 |---|---|
 | `debian-13-xfce` | The machine's **default VM**. |
 | `debian-13-xfce/l-1a2b3c` | A **leased** VM. |
-| `debian-13-xfce/dbg` | A VM of your own named `dbg` (the workbench). |
+| `debian-13-xfce/dbg` | A named VM, `dbg` (the workbench). |
 | `lab1/debian-13-xfce/l-1a2b3c` | A VM on the node `lab1` (see [Sharing](sharing.md)). |
 
 ## The default VM
@@ -28,14 +28,19 @@ wjtest deploy debian-13-xfce        # from a project
 wjtest vm down debian-13-xfce
 ```
 
-The default VM is kept until you discard it, opens in a window with sound, and belongs to
+When a VM stops, wjtest keeps when and why with it (`wjtest vm down`, and by whom; idle or maximum
+time; the daemon restarting; the VM stopping by itself: its guest shut down, or it crashed).
+A command that finds it stopped, `vm list` and `wjtest term` coming back to it say so: "stopped
+at 11:02: the VM stopped by itself".
+
+The default VM is kept until discarded, opens in a window with sound, and belongs to
 whoever first used the name. Made from a project's directory, it starts on the project's
 layer. `vm reset` puts it back on the machine's current image (the project's layer, from the
 project), and `vm discard` deletes it, so the next use makes a new one.
 
 ## Leased VMs
 
-A lease gives you a fresh VM to use and throw away:
+A lease provides a fresh VM to use and throw away:
 
 ```sh
 wjtest lease debian-13-xfce              # prints debian-13-xfce/l-1a2b3c
@@ -65,10 +70,10 @@ gtk`. It's deleted when it's released.
 | Maximum | 8 hours | The lease ends then at the latest. `wjtest extend <lease>` adds 8 hours, once, if nobody is waiting for the machine. |
 | Grace | 10 minutes | When the holder's daemon sends heartbeats (a lease on another computer) and they stop, the lease ends this long after the last one. |
 
-You're warned 5 minutes before the idle and maximum times run out (in the UI and the tray).
+A warning comes 5 minutes before the idle and maximum times run out (in the UI and the tray).
 
 ```sh
-wjtest leases           # yours: what you hold, what waits, time left
+wjtest leases           # this computer's: what it holds, what waits, time left
 wjtest leases --all     # everyone's, ended ones too
 wjtest extend l-1a2b3c
 wjtest release l-1a2b3c [--force]
@@ -77,7 +82,7 @@ wjtest release l-1a2b3c [--force]
 ### When a lease has to wait
 
 ```
-  wjtest lease ──► memory free?  ──► under your limit? ──► (macOS) a slot free? ──► granted
+  wjtest lease ──► memory free?  ──► under the limit?  ──► (macOS) a slot free? ──► granted
                        │ no               │ no                    │ no
                        └──────────────────┴───────────────────────┴──► queued, first come
                                                                         first served
@@ -133,7 +138,7 @@ wjtest vm session debian-13-gnome x11
 
 ```sh
 wjtest ssh <ref>                        # a shell as tester
-wjtest ssh <ref> -- ls -la              # one command
+wjtest ssh <ref> -- ls -la              # one command (in /bin/sh on macOS too, whose login shell is zsh)
 wjtest cp ./file <ref>:/tmp/            # copy in (exactly one side is <ref>:<path>)
 wjtest cp -r <ref>:/var/log ./logs      # copy out
 wjtest shot <ref> [-o file.png]         # a screenshot, into the current directory by default
@@ -141,7 +146,7 @@ wjtest vm tools-update <ref>            # install the current wjtest tools again
 ```
 
 SSH goes through wjtestd's relay, so it works the same for a VM on another computer. To use
-your own `ssh`, `scp` or `rsync`:
+the system's own `ssh`, `scp` or `rsync`:
 
 ```sh
 ssh -o ProxyCommand="wjtest relay <ref>" tester@guest
@@ -152,7 +157,7 @@ session.
 
 ### Driving its screen from the command line
 
-You can work a VM's desktop from a terminal or a script, with no viewer at all: look, find,
+A VM's desktop can be worked from a terminal or a script, with no viewer at all: look, find,
 click, type, and wait for the screen to settle.
 
 ```
@@ -213,10 +218,10 @@ Click a VM on the Machines page (QEMU or Apple Virt) to open it in a tab of the 
   folded, or **Focus**: the screen alone, without the page's header or tabs (another layout
   button brings them back). Beside them:
   - **Full screen** gives it the whole display. In Chrome and Edge, keys such as Alt+Tab
-    and the Windows key go to the guest, and you hold Esc to leave full screen. In other
+    and the Windows key go to the guest, and holding Esc leaves full screen. In other
     browsers, Esc leaves full screen and the browser keeps those keys.
   - **Pop out** opens the screen in a browser window of its own, for a second monitor.
-    The page's copy disconnects until that window closes, or until you click **Show it here**.
+    The page's copy disconnects until that window closes, or until **Show it here** is clicked.
 
   Container screens and the host's Screen tab have the same buttons; an install's screen
   has Full screen and Pop out.
@@ -236,7 +241,7 @@ and whether anything answered. The tab also lists the guest's DNS lookups, inclu
 `.local` names it asks of the local network by multicast DNS (marked mDNS; service browsing
 such as `_ssh._tcp.local` is left out). wjtest's own
 traffic (SSH, the forwards, progress) and network setup (DHCP, multicast, IPv6 neighbour
-discovery) are hidden unless you ask for them.
+discovery) are hidden unless requested.
 
 In Linux, Windows and macOS guests, the tab also says **which process** made each connection and
 each name lookup, traced inside the guest over SSH for as long as wjtest watches. Hover over a
@@ -296,9 +301,9 @@ blocked guest no default route and no DNS server, though, so most programs give 
 guest without sending anything. What shows up there is traffic on the local subnet: this
 computer (10.0.2.2), DHCP, mDNS and LLMNR.
 
-**Record packets…** writes whole packets to a pcap file (for Wireshark or tcpdump) until you
-stop it or the VM stops. Recordings stay in `net/` with the instance, to download or delete
-from the tab. Only recording keeps packet contents, and only when you ask for it.
+**Record packets…** writes whole packets to a pcap file (for Wireshark or tcpdump) until it is
+stopped or the VM stops. Recordings stay in `net/` with the instance, to download or delete
+from the tab. Only recording keeps packet contents, and only when requested.
 
 **macOS VMs** (Virtualization.framework) have the Network tab while their machine's
 [network is blocked](machines.md#network-access): their network card is then wjtest's, so it sees

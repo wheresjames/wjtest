@@ -1,7 +1,7 @@
 # Runs
 
 `wjtest run` runs one command on one or more targets: this computer, a container, a VM or a
-real computer. It copies your source in, sets up what the command needs, runs it, brings back
+real computer. It copies the source in, sets up what the command needs, runs it, brings back
 its results, and records all of it so the UI can show it while it runs and after. It works
 on any project, with or without a `wjtest.toml`.
 
@@ -26,7 +26,7 @@ A run's life, start to end:
 
 ```
   source ──► target ──► environment ──► command ──► outputs
-  (here,     (host,      (packages,      (your       (log, exit status,
+  (here,     (host,      (packages,      (the        (log, exit status,
    git URL,   container,  setup script:   shell       artifacts, test
    a folder)  VM, a real  cached as a     command,    reports; kept on
               computer)   layer)          steps)      failure if asked)
@@ -47,7 +47,7 @@ A run's life, start to end:
 ```
 
 - **A container target** runs as a container from the target's image (no desktop session is
-  started), as a `runner` user with your user id.
+  started), as a `runner` user with the current user's id.
 - **Any container image** (`image:<ref>`) runs as it is, with nothing of wjtest's added.
   `--packages` works when the image has `apt`, `dnf`, `apk`, `zypper` or `pacman`.
 - **A machine** gets a fresh lease on its setup layer (or a run layer, see below), released
@@ -68,10 +68,10 @@ status.
 | Option | Meaning |
 |---|---|
 | (none) | The current directory. In a git repository, its tracked and untracked files that aren't ignored, uncommitted changes included. Outside git, everything except `.git`, `node_modules`, `build*/`, `target/`, `__pycache__` and `.wjtest/`. |
-| `--git URL[#REF]` | A checkout of URL at REF (branch, tag or commit), cloned on this computer as you, so private repositories work with your credentials. A mirror per URL is kept in `~/.local/share/wjtest/src/` to make later runs fast. |
+| `--git URL[#REF]` | A checkout of URL at REF (branch, tag or commit), cloned on this computer as the current user, so private repositories work with that user's credentials. A mirror per URL is kept in `~/.local/share/wjtest/src/` to make later runs fast. |
 | `--src PATH` | Another directory. |
 | `--no-src` | Nothing copied in. |
-| `--mount` | Containers: mount the source instead of copying it (the build writes into your tree). |
+| `--mount` | Containers: mount the source instead of copying it (the build writes into the source tree). |
 | `--exclude PATTERN` | More to leave out (repeatable). |
 | `--yes` | Copy a source over 500 MB, or run a detected command, without asking. |
 
@@ -114,19 +114,19 @@ and Docker sections of the Machines page and are removed like project layers.
 
 **Docker inside a run.** `--packages docker` on a Linux machine installs Docker in the run
 layer, so a project whose tests start containers (with Docker Compose, say) runs them inside
-the VM, isolated from your Docker. Image pulls go through a pull-through mirror of Docker Hub
+the VM, isolated from the host's Docker. Image pulls go through a pull-through mirror of Docker Hub
 on this computer, which the VMs reach at `10.0.2.2:5000`:
 
 ```sh
 wjtest registry status | start | stop | clean
 ```
 
-wjtest never mounts your Docker socket into a container.
+wjtest never mounts the host's Docker socket into a container.
 
 ## The command
 
 Everything after `--` is the command, as one string. Without one, wjtest uses the recipe's
-command; without a recipe, it looks at the source and proposes one, shown for you to confirm
+command; without a recipe, it looks at the source and proposes one, shown for confirmation
 (`--yes` accepts it):
 
 | Found | Proposed |
@@ -467,10 +467,10 @@ instead, as a Mac VM's screenshots are black while its session is locked.
   `runs.d/<name>/recipe.toml` beside its scripts. `script = "x.ps1"` and `files = ["x"]` name
   them; `src:path` names the repository's. `[runs.<sub>]` in a pack adds recipes named
   `<name>.<sub>`.
-- **Pack repositories**, added by you only: `wjtest recipes add <git URL> [--name N]` clones
+- **Pack repositories**, added only by the user: `wjtest recipes add <git URL> [--name N]` clones
   one and shows each recipe's steps; they run as `N:<recipe>`, in machines and containers,
   never on this computer. `wjtest recipes update`, `remove N`, `show <recipe>`;
-  `wjtest recipes` lists yours, the repositories and the templates.
+  `wjtest recipes` lists custom recipes, the repositories and the templates.
 - **Templates**: `extends = "template:cmake"` (go-cli, rust-cli, python, node, electron,
   tauri, cmake, meson, qt6) or another recipe's name. Tables merge key by key; a step of the
   same name and systems replaces the template's, a new one goes where `before`/`after` says.
@@ -535,14 +535,14 @@ table saying what it is, what it makes, and where it runs (`[[example.targets]]`
 OS, the `--on` spelling, and when it was last built and its app opened, if it has been).
 
 ```sh
-wjtest runs recipes                                        # yours, then the examples
+wjtest runs recipes                                        # custom recipes, then the examples
 wjtest run example:lite-xl                                 # on its default target
 wjtest run example:lite-xl --on msys2-cmake+installer-windows@vm:windows-11
 ```
 
-`example:<name>` always means the example; a bare name finds your recipe of that name first,
+`example:<name>` always means the example; a bare name finds a custom recipe of that name first,
 then the example. In the UI, an example opens in Start's form, filled in: run it as it is, or
-change it and save it under a recipe name of your own. The first one is **Lite XL**, a small code editor: a portable folder on Linux,
+change it and save it under a new recipe name. The first one is **Lite XL**, a small code editor: a portable folder on Linux,
 an Inno Setup installer and a `.zip` on Windows, a `.dmg` on macOS.
 
 ## In the UI
@@ -558,7 +558,7 @@ Runs start from the **Start** page, and show in **Activity**:
   new run's page. A folder on this computer runs the same way: wjtestd copies it in (its
   files git doesn't ignore) as the run starts, for this computer's own user only, and not on a
   node others use (there, Review's **As a command** gives the line for a terminal).
-  **Plan** looks at the project as you arrive: its `wjtest.toml`, its CI jobs, its build files
+  **Plan** looks at the project on arrival: its `wjtest.toml`, its CI jobs, its build files
   (`CMakeLists.txt`, `meson.build`, `package.json`…), each a row to tick, nothing ticked
   ([Suggest](suggest.md)). It reads only the top folder of that
   branch, without its history or its files' contents, then the one or two files it needs (from
@@ -566,15 +566,15 @@ Runs start from the **Start** page, and show in **Activity**:
   goes, and gives up after 60 s, or when the repository asks for a password. The whole
   repository is cloned only when a run starts, and its log says how far that clone is.
 - **Start's sidebar**, laid out as the Blueprints page is: **+ New** (an empty form), then
-  tabs of **Recipes** (yours and the project's), **Examples** and **Recent** (what was started
+  tabs of **Recipes** (custom and the project's), **Examples** and **Recent** (what was started
   here lately, to start again), each a list. One opens in the form beside the list; on a
   narrow window the list is the page, and the form slides in over it (← goes back).
   `#/start/recipes`, `#/start/examples` and `#/start/recent` open a tab; `#/start/new` the
-  empty form. An open recipe of yours has **Delete recipe** in its menu.
+  empty form. An open custom recipe has **Delete recipe** in its menu.
 - **Examples** are wjtest's own: each says what it makes and on which systems. One opens in
   Start's form (`#/start/example/<name>`), filled in, with the targets it has been tried on
   that this computer has picked: **Run** builds it as it is; or change it, give it a **Recipe
-  name** and **Save recipe** to keep your own (a pack's files are copied with it).
+  name** and **Save recipe** to keep it as a custom recipe (a pack's files are copied with it).
 - **Review** (Build and test) is in sections, listed beside the one shown, each saying what's
   set in it: **Review** itself first (the run in sentences, each line's *change* going to where
   it's set), then **Tools and packages** (toolsets and setup per system),
@@ -591,7 +591,7 @@ Runs start from the **Start** page, and show in **Activity**:
   each phase took, the exit status, test counts and failures, the live log with search, its
   artifacts, and for a kept environment **Shell**, **Save as layer** or **Commit image**, and
   **Discard**.
-- **The tray** tells you when a run longer than a minute ends, and how.
+- **The tray** notifies when a run longer than a minute ends, and how.
 
 Runs the daemon starts itself (from Start) take a git source only, never run on
 `host`, never take `--src`, `--mount`, `-o` or secrets. On a computer shared with others

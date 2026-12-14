@@ -31,7 +31,7 @@ from ..catalog import disktree
 from ..host import hostos
 from ..network import netwatch
 from .. import ui, util
-from ..catalog.guests import Guest
+from ..catalog.guests import Guest, stop_note
 from . import qmp
 
 PROVISION_OK = "WJTEST-PROVISION: OK"
@@ -867,7 +867,8 @@ class VM:
 
     def need_running(self) -> None:
         if not self.running():
-            ui.die(f"{self.g.ref} is not running (wjtest vm up {self.g.ref})")
+            why = stop_note(self.g.instance_meta())
+            ui.die(f"{self.g.ref} is not running{f' ({why})' if why else ''} (wjtest vm up {self.g.ref})")
 
     # -- SSH --
     def key_opts(self) -> list[str]:

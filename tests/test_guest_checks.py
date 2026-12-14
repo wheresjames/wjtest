@@ -43,6 +43,7 @@ class FakeDriver:
                      103: ["TB three", Rect(100, 300, 400, 220)]}
         self.active = 101
         self.full: dict[int, object] = {}
+        self.maxed: dict[int, object] = {}
 
     def describe(self):
         return "fake"
@@ -82,7 +83,22 @@ class FakeDriver:
         self.wins[wid][1] = self.Rect(f.x, f.y, w, h)
 
     def states(self, wid):
-        return {"FULLSCREEN"} if wid in self.full else set()
+        return ({"FULLSCREEN"} if wid in self.full else set()) | \
+            ({"MAXIMIZED_VERT", "MAXIMIZED_HORZ"} if wid in self.maxed else set())
+
+    def set_maximized(self, wid, on):        # a 30-pixel panel at the top
+        if on and wid not in self.maxed:
+            self.maxed[wid] = self.wins[wid][1]
+            self.wins[wid][1] = self.Rect(0, 30, self.W, self.H - 30)
+        elif not on and wid in self.maxed:
+            self.wins[wid][1] = self.maxed.pop(wid)
+
+    def click(self, x, y):                   # the topmost window there takes the focus
+        for wid in sorted(self.wins, key=lambda w: w != self.active):
+            f = self.frame_rect(wid)
+            if f.x <= x < f.x + f.w and f.y <= y < f.y + f.h:
+                self.active = wid
+                return
 
     def set_fullscreen(self, wid, on):
         if on and wid not in self.full:
@@ -134,9 +150,20 @@ def test_every_check_passes_on_a_well_behaved_window_system(tmp_path, run_module
     assert not (tmp_path / "report.md").exists() and (tmp_path / "shots" / "G3-screen.png").stat().st_size > 100
     from wjtest.reporting import model
     checks = model.checks_section(tmp_path)
-    assert checks["counts"] == {"PASS": 7, "FAIL": 0, "SKIP": 2, "ERROR": 0}
+    assert checks["counts"] == {"PASS": 9, "FAIL": 0, "SKIP": 2, "ERROR": 0}
     assert ["Screenshot", "shots/G3-screen.png"] in [e for x in checks["results"] for e in x["evidence"]] or \
         any(e[1] == "shots/G3-screen.png" for x in checks["results"] for e in x["evidence"])
+
+
+def test_a_click_that_lands_nowhere_and_a_maximize_that_does_nothing_fail(tmp_path, run_module):
+    run = run_module()
+    d = fake(run)
+    d.click = lambda x, y: None
+    d.set_maximized = lambda wid, on: None
+    assert run.main(ARGS + ["--out", str(tmp_path), "--only", "G10,G11"], driver=d) == 1
+    res = {r["id"]: r for r in json.loads((tmp_path / "results.json").read_text())["results"]}
+    assert res["G10"]["result"] == "FAIL" and res["G11"]["result"] == "FAIL"
+    assert any("focused: 'TB one'" in x for x in res["G11"]["details"])
 
 
 def test_windows_put_back_after_the_moving_checks(tmp_path, run_module):
@@ -184,10 +211,53 @@ def test_the_x11_drivers_frame_size_and_steps(monkeypatch):
     f = d.frame_rect(0x1a)
     assert (f.x, f.y, f.w, f.h) == (127, 112, 547, 295)
     assert d.size_step(0x1a) == (6, 13)
+    monkeypatch.setattr(x11.X11Driver, "_settle", lambda *a, **k: None)
     d.resize(0x1a, 484, 252)
-    assert ran[-1][:4] == ("xdotool", "windowsize", "--sync", str(0x1a)) and ran[-1][4:6] == ("481", "221")
+    assert ("xdotool", "windowsize", str(0x1a), "481", "221") in ran
+    ran.clear()
+    d.resize(0x1a, 550, 295)  # the client would be 547 x 264: within a step of what it is
+    assert not [a for a in ran if a[0] == "xdotool"]
     answers["WM_NORMAL_HINTS"] = "WM_NORMAL_HINTS(WM_SIZE_HINTS):\n\t\tprogram specified size: 10 by 10\n"
     assert d.size_step(0x1a) == (1, 1)
+
+
+def test_the_x11_drivers_move_never_hangs_on_a_window_already_there(monkeypatch):
+    """xdotool's --sync waited for a move that a window already in place never makes, and
+    raised TimeoutExpired (Mutter): move() skips that, and otherwise waits a while for the
+    window to land, or to stop where the window manager put it, without raising."""
+    monkeypatch.syspath_prepend(str(AGENT))
+    sys.modules.pop("drivers.x11", None)
+    from drivers import x11
+    clock = [0.0]
+    monkeypatch.setattr(x11.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(x11.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    where = {"x": 128, "y": 140}   # the client; the frame is 1 left and 28 above it
+    honours = [True]
+    ran = []
+
+    def fake_run(*args, check=True, timeout=10):
+        ran.append(args)
+        if args[:2] == ("xdotool", "windowmove"):
+            assert "--sync" not in args
+            if honours[0]:
+                where.update(x=int(args[3]) + 1, y=int(args[4]) + 28)
+            return ""
+        if args[0] == "xwininfo":
+            return f"  Absolute upper-left X:  {where['x']}\n  Absolute upper-left Y:  {where['y']}\n  Width: 544\n  Height: 264\n"
+        if "_NET_FRAME_EXTENTS" in args:
+            return "_NET_FRAME_EXTENTS(CARDINAL) = 1, 2, 28, 3\n"
+        return ""
+    monkeypatch.setattr(x11, "_run", fake_run)
+    d = x11.X11Driver()
+
+    d.move(0x1a, 127, 112)          # already there: nothing to ask for, nothing to wait for
+    assert not [a for a in ran if a[0] == "xdotool"] and clock[0] == 0
+    d.move(0x1a, 300, 200)
+    assert (d.frame_rect(0x1a).x, d.frame_rect(0x1a).y) == (300, 200) and clock[0] < 0.5
+    honours[0] = False              # a window manager that won't (off screen): gives up, quietly
+    clock[0] = 0.0
+    d.move(0x1a, -5000, -5000)
+    assert 2.0 <= clock[0] < 2.5
 
 
 def test_without_geometry_the_checks_that_need_it_skip_and_the_rest_pass(tmp_path, run_module):
@@ -222,8 +292,9 @@ def test_without_geometry_the_checks_that_need_it_skip_and_the_rest_pass(tmp_pat
     res = {r["id"]: r for r in json.loads((tmp_path / "results.json").read_text())["results"]}
     assert {k: r["result"] for k, r in res.items()} == {"G1": "PASS", "G2": "PASS", "G3": "PASS", "G4": "PASS",
                                                         "G5": "SKIP", "G6": "SKIP", "G7": "PASS", "G8": "SKIP",
-                                                        "G9": "SKIP"}
+                                                        "G9": "SKIP", "G10": "PASS", "G11": "SKIP"}
     assert res["G5"]["details"] == ["no geometry here"]
+    assert any("it says it's maximized" in x for x in res["G10"]["details"])
     assert any("it says it's fullscreen" in x for x in res["G7"]["details"])
     assert any("not told by this window system" in x for x in res["G2"]["details"])
 

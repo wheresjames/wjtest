@@ -1,0 +1,60 @@
+
+## 1.1.0
+
+  - wjtest check/test --repeat N: N runs merged into one result per check,
+    flaky ones said (run/repeat.py)
+  - set_maximized and click in every driver; guest checks G10, G11
+  - $WJTEST_OUT is the guest's real home on macOS, so its files come back
+  - [targets] local = false: a project's checks only in VMs
+  - machine list --node N: a node's machines, read-only; other computers'
+    machines in agent-info and the MCP guide
+  - [prepare.macos] tcc (recipes/macos/tcc-grant.sh, macOS 27's container
+    TCC.db, client = "ssh") and session_hooks (LaunchAgent com.wjtest.session)
+  - sound = true for macOS machines (wjtest-vz --sound); not yet tried in a VM
+  - wjtest ssh on macOS: the command runs in /bin/sh, not the login shell (zsh,
+    which doesn't split an unquoted $VAR into words), so one command works on
+    Linux and macOS alike
+  - wjtest term: a folder still in use when the shell ends is unmounted by
+    force as before, and the programs that held it are named (lsof on macOS,
+    /proc on Linux)
+  - A VM's last stop is kept with it (instance.json's last_stop: when, and why:
+    wjtest vm down by whom, idle, the daemon restarting, the VM stopping by
+    itself), and said by a command that finds it stopped, vm list, and term
+    coming back to a named VM
+  - wjtest term on a Linux VM: sshfs without its own cache (dir_cache=no) and
+    the kernel's attributes asked each time (attr_timeout=0): a file changed
+    here read as it was for up to 20 s, files gone here were still listed, and a
+    read could be cut to the file's old size. The same for a Windows VM over SSH
+    (SSHFS-Win: dir_cache=no, FileInfoTimeout=0), where a header changed here
+    read cut or failed, and one new here wasn't found
+  - wjtest term on macOS: what the WebDAV client writes back never overwrites a
+    file changed here: an older version zero-padded (its memory-mapped pages) is
+    dropped; a write onto a file changed since it was read: <file>.wjtest-conflict
+  - wjtest term --map nfs|webdav|sync for macOS VMs, nfs the default: wjtest-remount in each;
+    sync: ~/sync/<name> and wjtest-sync; nfs: an NFSv3 server (files/nfsserve.py):
+    a handle names a file (an old one reads the old file, kept open, never STALE),
+    reads never past the size the VM was told, times kept to the nanosecond;
+    files' attributes asked each open, folders' each second
+  - A macOS machine's Hardware tab/dialog: network access and Sound, not
+    QEMU's parts (PATCH /machines/<name> {sound}); "sound" on its card
+  - macOS drag starts a pixel at a time (G6); repeats wait for TextEdit to quit
+  - x11 driver: move()/resize() no longer use xdotool --sync, which waited
+    out its timeout and raised TimeoutExpired for a window already in place
+    (Mutter); they skip that case and otherwise wait up to 2 s, never raising.
+  - Checks on Linux, Windows and macOS guests keep run.py's output as
+    logs/checks.log (providers/checkrun.py); a run that writes no
+    results.json gets an ERROR result with its traceback and never passes.
+  - macOS: [check.macos] app is started in the session (deploy restarts it,
+    checks ensure it), with WJTEST_APP, WJTEST_APP_LOG and logs/app.log as on
+    Linux; agent/proc.py works there (ps, lsof, KERN_PROCARGS2).
+  - report.Results(driver=...): a failed check notes the focused window and
+    the windows that appeared while it ran.
+  - click(x, y) in the x11, kwin, gnome, win32 and macos drivers.
+  - Linux setup turns off update prompts (Ubuntu's update-notifier user
+    units, release upgrades, apport, unattended upgrades, GNOME Software,
+    Discover, snap refresh notices); Windows setup turns off Windows Update
+    restarts and toast banners.
+  - Mac nodes keep their display awake (pmset displaysleep 0 at install,
+    caffeinate -d while wjtestd runs): a sleeping display locked the
+    session, and a locked session stops macOS VMs saving and resuming.
+

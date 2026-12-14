@@ -1,33 +1,33 @@
 # wjtest
 
-**Run and check your desktop app on other desktops, from your own computer.**
+**Run and check a desktop app on other desktops, from one computer.**
 
 Does it build on Fedora? Does it start on GNOME on Wayland? Does the installer work on
-Windows 11? Does the window remember its size on macOS? wjtest gives you those desktops
+Windows 11? Does the window remember its size on macOS? wjtest provides those desktops
 (in containers, in virtual machines, or on real computers) and one simple way to build, run
-and check your app on all of them, with a report at the end.
+and check the app on all of them, with a report at the end.
 
 ![A container's live desktop in wjtest's web UI](docs/images/live-desktop.png)
 
-## What you get
+## Features
 
 - **Linux desktops in containers.** Xfce, KDE, GNOME, Cinnamon, i3, sway and more, on
   Debian, Ubuntu, Fedora, Arch, openSUSE and Alpine. They start in seconds and run side by side.
-- **Real installed systems in VMs.** Linux, Windows 11 and macOS, built for you
+- **Real installed systems in VMs.** Linux, Windows 11 and macOS, built
   unattended. Each test gets a fresh copy in a moment, thanks to layered disks.
 - **Real computers too.** This one, a lab PC or a Raspberry Pi, for real GPUs and real
   hardware.
-- **Your checks, your way.** Run your existing test command and get a report from its
+- **Flexible checks.** Run an existing test command and get a report from its
   results. Or write a small Python check runner that finds windows, clicks, takes screenshots
   and compares them, on X11, Wayland, Windows and macOS alike.
 - **A report every time.** HTML and PDF, with every target's verdict, screenshots, test
   results, network activity and output, ready to pass on.
 - **A web console.** Watch any screen live, take over the keyboard and mouse, open a
-  terminal, follow runs as they happen, and manage machines, all in your browser.
+  terminal, follow runs as they happen, and manage machines, all in the browser.
 - **Share machines.** Pair computers securely (no passwords, no accounts) and use each
-  other's VMs as if they were yours.
+  other's VMs as if they were local.
 - **Made for AI agents too.** `wjtest mcp` gives agents such as Claude Code the same
-  tools, under rules you set, and they ask you before doing anything they aren't allowed to.
+  tools, under rules the user sets, and they ask before doing anything they aren't allowed to.
 
 ## Quickstart
 
@@ -51,14 +51,14 @@ On Windows, in PowerShell:
 irm https://raw.githubusercontent.com/wheresjames/wjtest/master/tools/install.ps1 | iex
 ```
 
-It installs for your user only and needs no admin rights. Then ask wjtest what's missing:
+It installs for the current user only and needs no admin rights. Then ask wjtest what's missing:
 
 ```sh
 wjtest doctor
 ```
 
-It names the packages to install for containers (Docker or Podman) and VMs (QEMU). You only
-need what you want to use. [Installing](docs/installing.md) has the details for each system.
+It names the packages to install for containers (Docker or Podman) and VMs (QEMU). Only
+the parts that will be used are needed. [Installing](docs/installing.md) has the details for each system.
 
 ### 2. Run something on another desktop
 
@@ -69,7 +69,7 @@ cd ~/myproject
 wjtest run --on debian-13-xfce -- 'make && make test'
 ```
 
-wjtest builds the Debian 13 Xfce container image the first time (a few minutes), copies your
+wjtest builds the Debian 13 Xfce container image the first time (a few minutes), copies the
 source in, runs the command, and records everything. Try several at once:
 
 ```sh
@@ -82,8 +82,8 @@ wjtest run --on debian-13-xfce,fedora-45-xfce,arch-xfce -- 'make test'
 wjtest ui
 ```
 
-Your machines, what's running, the history of every run, live screens. A small tray icon
-keeps you posted on what's happening.
+Machines, what's running, the history of every run, live screens. A small tray icon
+reports what's happening.
 
 ![The Machines page](docs/images/machines.png)
 
@@ -95,7 +95,7 @@ wjtest machine add debian-13 --desktop xfce    # built unattended, 20-40 minutes
 wjtest vm up debian-13-xfce                    # boots in a window, with sound
 ```
 
-Then use it from your terminal:
+Then use it from a terminal:
 
 ```sh
 wjtest ssh debian-13-xfce                      # a shell
@@ -106,9 +106,9 @@ wjtest lease debian-13-xfce                    # a fresh, throwaway copy for a t
 Windows 11 is `wjtest machine add windows-11`, and on an Apple silicon Mac,
 `wjtest machine add macos-15`.
 
-### 5. Test your project everywhere
+### 5. Test a project everywhere
 
-Put a `wjtest.toml` in your project to say how to build and check it:
+Put a `wjtest.toml` in the project to say how to build and check it:
 
 ```toml
 [project]
@@ -135,14 +135,14 @@ and ends with a report:
 
 ![A run's report](docs/images/report.png)
 
-Containers can be targets too, side by side, and your checks can drive the app's windows
+Containers can be targets too, side by side, and checks can drive the app's windows
 themselves: [Projects](docs/projects.md) and [Writing checks](docs/checks.md) show how.
 [First steps](docs/first-steps.md) walks through all of this in more detail.
 
 ## A few more things it does
 
 **Start from the browser.** Paste a repository's link into Start and wjtest reads the project:
-its `wjtest.toml`, its GitHub Actions jobs, its build files. Tick the steps you want and pick
+its `wjtest.toml`, its GitHub Actions jobs, its build files. Tick the steps to run and pick
 the machines. It comes with over 25 example projects to try.
 
 ![Start, with an example project](docs/images/start.png)
@@ -156,12 +156,12 @@ wjtest type debian-13-xfce "hello" --enter
 wjtest wait debian-13-xfce --still 2 --shot after.png
 ```
 
-**Experiment safely.** The [workbench](docs/workbench.md) starts a VM on any layer, lets you
-change it by hand, and saves the result as a new layer to come back to. Nothing underneath
+**Experiment safely.** The [workbench](docs/workbench.md) starts a VM on any layer, allows it to be
+changed by hand, and saves the result as a new layer to come back to. Nothing underneath
 ever changes.
 
 **Keep AI agents in check.** An agent gets its own limits (3 VMs, 2 hours each, by default),
-can only stop what it made, and asks you before doing more. You answer in the UI, the tray or
+can only stop what it made, and asks before doing more. The user answers in the UI, the tray or
 a terminal, and can look back at every screen it saw and every click it made.
 
 ![The AI agents page](docs/images/agents.png)

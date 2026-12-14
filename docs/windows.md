@@ -17,7 +17,7 @@ and the tray. There are two ways to use a Windows computer with wjtest, and they
   └───────────────────────────────────────────────────────────────────────┘
 ```
 
-- **wjtest on Windows itself**: your CLI, UI and tray on the Windows desktop, runs on this
+- **wjtest on Windows itself**: the CLI, UI and tray on the Windows desktop, runs on this
   computer, and the machines of the computers (nodes) this one is paired with.
 - **A node inside WSL2** ([Running a Windows computer as a test node](windows-node.md)):
   wjtest as on Linux, in a WSL2 distribution, with KVM for its VMs. This is how a Windows
@@ -54,8 +54,8 @@ wjtest keeps its data in `%LOCALAPPDATA%\wjtest` and its settings in `%APPDATA%\
 | The tray | ✓ In the desktop session at the screen. |
 | `wjtest run --on host` | ✓ The command runs in PowerShell (`command_windows` when a run has one), on a pseudo console with its colours, recorded as elsewhere. |
 | The UI's Terminal page for this computer | ✓ PowerShell |
-| `wjtest service install` | ✓ wjtestd starts at your login (the Startup folder). |
-| This computer as a physical machine | ✓ `wjtest physical enable`: tests run here as you, in PowerShell. |
+| `wjtest service install` | ✓ wjtestd starts at the user's login (the Startup folder). |
+| This computer as a physical machine | ✓ `wjtest physical enable`: tests run here as the current user, in PowerShell. |
 | Other computers' machines: leases, deploy, check, runs | ✓ They run there. |
 | `wjtest doctor` | ✓ With Windows' own checks (below). |
 | A Windows computer as a node of its own | ✓ For physical machines, with its Screen through a VNC server (below). |
@@ -65,10 +65,10 @@ wjtest keeps its data in `%LOCALAPPDATA%\wjtest` and its settings in `%APPDATA%\
 ## How it differs from Linux and macOS
 
 - **The daemon** is reached on 127.0.0.1 with the session token in `state\ui.json` (Python on
-  Windows has no Unix sockets). The file is readable by your user only. `WJTEST_TRANSPORT` (see
+  Windows has no Unix sockets). The file is readable by the current user only. `WJTEST_TRANSPORT` (see
   [Configuration](configuration.md)) says which is used.
 - **Private files** (keys, the token) are protected by an ACL, where Linux uses file modes. They
-  are readable by your user, Administrators and SYSTEM (as root reads them on Linux): that's how
+  are readable by the current user, Administrators and SYSTEM (as root reads them on Linux): that's how
   an administrator reaches the node account's daemon.
 - **Commands run on this computer** (`run --on host`, the Terminal page, this computer as a
   physical machine) use PowerShell (`pwsh` when installed, for the Terminal), on Windows' pseudo
@@ -80,12 +80,12 @@ wjtest keeps its data in `%LOCALAPPDATA%\wjtest` and its settings in `%APPDATA%\
 ## wjtestd at login
 
 ```powershell
-wjtest service install       # a launcher in your Startup folder; wjtestd starts now and at each login
+wjtest service install       # a launcher in the user's Startup folder; wjtestd starts now and at each login
 wjtest service status
 wjtest service uninstall
 ```
 
-It starts with your sign-in, not at boot (a logon Scheduled Task would need an administrator to
+It starts with the user's sign-in, not at boot (a logon Scheduled Task would need an administrator to
 create it). Its launcher keeps it running:
 
 ```
@@ -97,7 +97,7 @@ create it). Its launcher keeps it running:
 ## A Windows computer as a node
 
 In an elevated PowerShell (Run as administrator), with Python and wjtest installed where any
-account can read them (not in your profile: for example Python in `C:\Python313` and a venv in
+account can read them (not in a user profile: for example Python in `C:\Python313` and a venv in
 `C:\wjtest`):
 
 ```powershell
@@ -155,4 +155,4 @@ installed, as Chrome or Chromium make them elsewhere; Chrome is used when Edge i
 
 - VMs run on a node inside WSL2, not on Windows itself.
 - QEMU's control connection (QMP) on 127.0.0.1 has no password of its own: anyone signed in to
-  the same computer could reach it. On a computer only you use, that doesn't matter.
+  the same computer could reach it. On a computer with a single user, that doesn't matter.

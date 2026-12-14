@@ -1,6 +1,6 @@
 # Security
 
-This page describes what wjtest protects, how it does it, and what it leaves to you.
+This page describes what wjtest protects, how it does it, and what it leaves to the user.
 
 ## The model
 
@@ -12,16 +12,16 @@ LAN, a VPN or the internet. A VPN is still a good extra layer, but nothing relie
 **Computers paired with a node are trusted** with what the instances they lease hold. wjtest
 doesn't defend team members on the same node against each other.
 
-**Tests are code you run.** In a VM or container, they're contained by it. On a physical
+**Tests are code that runs on the system.** In a VM or container, they're contained by it. On a physical
 machine they run as its account, with everything that account may do (see
 [Physical machines](physical-machines.md#it-is-not-a-sandbox)).
 
 Where the lines are drawn:
 
 ```
-  ┌─ your computer ──────────────────────┐            ┌─ a node ─────────────────────┐
+  ┌─ this computer ──────────────────────┐            ┌─ a node ─────────────────────┐
   │ CLI, tray ── Unix socket (0600) ──┐  │            │                              │
-  │ browser ── 127.0.0.1, your user ──┤  │  TLS 1.3,  │  wjtestd ── paired certs     │
+  │ browser ── 127.0.0.1, same user ──┤  │  TLS 1.3,  │  wjtestd ── paired certs     │
   │ AI agent ── same, with its rules ─┤  │  certs on  │     │        only            │
   │                                   ▼  │  both ends │     ▼                        │
   │                               wjtestd ═══════════════► VMs, containers           │
@@ -37,7 +37,7 @@ Where the lines are drawn:
   (valid 10 years), stored `0600` in `~/.local/share/wjtest/identity/`. `wjtest cert rotate`
   makes new ones.
 - There is **no certificate authority**. Each side pins the other's certificate, like SSH's
-  `known_hosts` and `authorized_keys`: your daemon pins the node's fingerprint, delivered by
+  `known_hosts` and `authorized_keys`: the local daemon pins the node's fingerprint, delivered by
   pairing, and the node keeps a table of paired computers' certificates
 
 - Pairing never trusts on first use blindly: a pairing code carries the node's fingerprint,
@@ -50,7 +50,7 @@ Where the lines are drawn:
 ## Transport
 
 - **TLS 1.3 only, with client certificates required** on the network port. The node trusts
-  only paired computers' certificates; your daemon trusts only the pinned node certificate, and
+  only paired computers' certificates; the local daemon trusts only the pinned node certificate, and
   ignores host names (the fingerprint is the identity).
 - A computer that isn't paired fails the TLS handshake. It never reaches HTTP,
   so all it can talk to is the TLS stack.
@@ -68,14 +68,14 @@ Where the lines are drawn:
   connections at once. Pausing it (both switches off) keeps it paired, but it can only ask
   what it may do.
 
-## Your own computer
+## This computer
 
-Your own daemon holds the key that opens every node you're enrolled on, so its local doors
+The local daemon holds the key that opens every node it's enrolled on, so its local doors
 are kept shut:
 
-- The CLI and the tray use a **Unix socket** only your user can open (`0600`, in a `0700`
+- The CLI and the tray use a **Unix socket** only the current user can open (`0600`, in a `0700`
   directory).
-- The UI on `127.0.0.1` opens **without signing in for your own user**: the daemon looks up
+- The UI on `127.0.0.1` opens **without signing in for the same user**: the daemon looks up
   which user's program each connection comes from (Linux `/proc/net/tcp`, macOS `lsof`,
   Windows the TCP table and the process's owner) and lets in programs of the user it runs as,
   the same trust its Unix socket gives. Another user's program on the computer is refused.
@@ -88,8 +88,8 @@ are kept shut:
   with a one-time code (a minute, used once) that the page trades for a session token, kept in
   the browser's storage and sent as a header. A session ends after 30 days unused;
   `wjtest ui --sign-out` ends them all.
-- The UI on your local network (off by default) needs a paired device's cookie; see
-  [Sharing](sharing.md#the-ui-on-your-local-network).
+- The UI on the local network (off by default) needs a paired device's cookie; see
+  [Sharing](sharing.md#the-ui-on-the-local-network).
 - A compromised computer is a compromised user: it can do whatever that user could do on
   their nodes. The answer is revocation, on each node.
 
@@ -140,15 +140,15 @@ network or take secrets. Imports show every script before saving. See
 
 ## AI agents
 
-An AI agent using wjtest runs as you, so wjtest's rules for agents prevent mistakes but are not
+An AI agent using wjtest runs as the user, so wjtest's rules for agents prevent mistakes but are not
 a barrier: an agent that means to get around them can act outside wjtest. What wjtest does:
 
 - It refuses an agent anything that stops or changes what it didn't make, uses this computer's
-  own screen, or changes sharing, users and services, unless you allow it
+  own screen, or changes sharing, users and services, unless the user allows it
   ([AI agents](agents.md#what-an-agent-may-do)).
-- Answering an agent's request is yours alone: the API that answers refuses agents, and only
+- Answering an agent's request is the user's alone: the API that answers refuses agents, and only
   takes requests from this computer's own user.
-- Every picture an agent takes and every input it sends is recorded for you to look over.
+- Every picture an agent takes and every input it sends is recorded for review.
 
 For a real barrier, run the agent as another user.
 

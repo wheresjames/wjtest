@@ -136,6 +136,32 @@ _AXUIElementGetWindow.restype = c_int32
 TITLE_BAR = 28          # a standard macOS title bar, in points
 
 
+def visible_frame_pt():
+    """The main screen less the menu bar and the Dock (NSScreen's visibleFrame), in points with
+    the origin top-left as Quartz has it; None when AppKit can't be asked."""
+    try:
+        objc = ctypes.CDLL(ctypes.util.find_library("objc"))
+        ctypes.CDLL(ctypes.util.find_library("AppKit"))            # NSScreen's class, loaded
+        objc.objc_getClass.restype = c_void_p
+        objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        objc.sel_registerName.restype = c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        send = ctypes.CFUNCTYPE(c_void_p, c_void_p, c_void_p)(("objc_msgSend", objc))
+        screen = send(objc.objc_getClass(b"NSScreen"), objc.sel_registerName(b"mainScreen"))
+        if not screen:
+            return None
+        # A struct back: objc_msgSend on arm64; objc_msgSend_stret for one this big on x86_64.
+        name = "objc_msgSend" if platform.machine() == "arm64" else "objc_msgSend_stret"
+        frame_of = ctypes.CFUNCTYPE(CGRect, c_void_p, c_void_p)((name, objc))
+        full = frame_of(screen, objc.sel_registerName(b"frame"))
+        vis = frame_of(screen, objc.sel_registerName(b"visibleFrame"))
+    except (OSError, AttributeError, TypeError):
+        return None
+    # Cocoa's origin is bottom-left.
+    top = full.size.height - (vis.origin.y + vis.size.height)
+    return Rect(round(vis.origin.x), round(top), round(vis.size.width), round(vis.size.height))
+
+
 def _attr(el, name: str):
     out = c_void_p()
     if ax.AXUIElementCopyAttributeValue(el, S(name), ctypes.byref(out)) != 0:
@@ -152,6 +178,7 @@ class MacDriver:
         self.scale = (cg.CGDisplayPixelsWide(did) / b.size.width) if b.size.width else 1.0
         self.screen_pt = Rect(0, 0, int(b.size.width), int(b.size.height))
         self._fs_before: dict[int, Rect] = {}
+        self._max_before: dict[int, Rect] = {}   # set_maximized: the frame to go back to (points)
 
     def describe(self) -> str:
         trusted = "" if ax.AXIsProcessTrusted() else " (no Accessibility permission)"
@@ -283,7 +310,37 @@ class MacDriver:
             mini = _attr(el, "AXMinimized")
             if mini and cf.CFBooleanGetValue(mini):
                 out.add("HIDDEN")
+        if "FULLSCREEN" not in out and self._maximized(wid):
+            out |= {"MAXIMIZED_VERT", "MAXIMIZED_HORZ"}
         return out
+
+    def _frame_pt(self, wid: int) -> Rect:
+        f = self.frame_rect(wid)
+        return Rect(round(self._pt(f.x)), round(self._pt(f.y)), round(self._pt(f.w)), round(self._pt(f.h)))
+
+    def _maximized(self, wid: int) -> bool:
+        v = visible_frame_pt()
+        if not v:
+            return False
+        f = self._frame_pt(wid)
+        return all(abs(a - b) <= 2 for a, b in ((f.x, v.x), (f.y, v.y), (f.w, v.w), (f.h, v.h)))
+
+    def set_maximized(self, wid: int, on: bool) -> None:
+        """macOS has no maximized state: the window fills the screen less the menu bar and the
+        Dock (as Window › Fill does), and goes back to its frame before on off."""
+        if on:
+            v = visible_frame_pt()
+            if not v:
+                raise RuntimeError("the screen's visible frame couldn't be read (AppKit)")
+            if not self._maximized(wid):
+                self._max_before[wid] = self._frame_pt(wid)
+            r = v
+        else:
+            r = self._max_before.pop(wid, None)
+            if r is None:
+                return
+        self._set(wid, "AXPosition", kAXValueCGPointType, CGPoint(r.x, r.y))
+        self._set(wid, "AXSize", kAXValueCGSizeType, CGSize(r.w, r.h))
 
     def set_fullscreen(self, wid: int, on: bool) -> None:
         """macOS's own fullscreen (the window gets a Space of its own; it animates)."""
@@ -298,14 +355,29 @@ class MacDriver:
         cg.CGEventPost(kCGHIDEventTap, e)
         cf.CFRelease(e)
 
+    def click(self, x: int, y: int) -> None:
+        """A left click at (x, y) (pixels, as everywhere: the driver converts to points)."""
+        self._mouse(kCGEventMouseMoved, x, y)
+        time.sleep(0.05)
+        self._mouse(kCGEventLeftMouseDown, x, y)
+        time.sleep(0.05)
+        self._mouse(kCGEventLeftMouseUp, x, y)
+
     def drag(self, x: int, y: int, dx: int, dy: int) -> None:
         self._mouse(kCGEventMouseMoved, x, y)
         time.sleep(0.15)
         self._mouse(kCGEventLeftMouseDown, x, y)
         time.sleep(0.1)
+        # Where an app moves its window itself (part of TextEdit's title bar on macOS 27), the
+        # drag starts once the pointer is past a threshold, and the event that crosses it moves
+        # nothing: with 8 even steps the window went 7/8 of the way. A pixel at a time first,
+        # so what's lost is about a pixel.
+        dist = max(abs(dx), abs(dy)) or 1
+        path = [min(k / dist, 1.0) for k in range(1, 6)]
         steps = 8
-        for i in range(1, steps + 1):
-            self._mouse(kCGEventLeftMouseDragged, x + dx * i / steps, y + dy * i / steps)
+        path += [i / steps for i in range(1, steps + 1) if i / steps > path[-1]]
+        for t in path:
+            self._mouse(kCGEventLeftMouseDragged, x + dx * t, y + dy * t)
             time.sleep(0.03)
         time.sleep(0.15)
         self._mouse(kCGEventLeftMouseUp, x + dx, y + dy)

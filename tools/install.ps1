@@ -238,7 +238,7 @@ $WjtestScript = $PSCommandPath    # empty under `irm | iex`
         Write-Host "`nGood to know" -ForegroundColor White
         $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
         if (-not ($userPath -split ';' | Where-Object { $_ -eq $bindir })) {
-            Say "- The wjtest command isn't on your PATH for new windows: run '$uv tool update-shell', then open"
+            Say "- The wjtest command isn't on the PATH for new windows: run '$uv tool update-shell', then open"
             Say '  a new window (this one has it already).'
         } else {
             Say '- Open a new window for the wjtest command (this one has it already).'

@@ -23,7 +23,7 @@ from .. import config, ui
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,47}$")
 # Entry keys that aren't provider settings.
 META_KEYS = {"desktops", "verified", "notes", "from", "desktop", "made_by"}
-MADE_BY = ("start",)     # made_by: what added a machine for you (Start: a pick it had to make)
+MADE_BY = ("start",)     # made_by: what added a machine on the user's behalf (Start: a pick it had to make)
 # No desktop: a console machine (SSH, the text console), offered by every Linux entry. Its
 # GUEST_DESKTOP is empty: the base installs no desktop, the setup no session (base.sh, linux.sh).
 CONSOLE = "console"
@@ -345,7 +345,7 @@ def add(entry: str, *, desktop: str | None = None, name: str | None = None, memo
         overwrite: bool = False, made_by: str = "") -> tuple[str, Path]:
     """Writes <config>/machines/<name>.toml; returns (name, file). theme (light | dark) and
     background (#rrggbb): its desktop's look (appearance.py), applied as each VM starts.
-    made_by: what added it for you ("start": Start made it for a pick), kept in its file."""
+    made_by: what added it on the user's behalf ("start": Start made it for a pick), kept in its file."""
     if made_by and made_by not in MADE_BY:
         ui.die(f"made_by: {' or '.join(MADE_BY)}")
     from . import appearance
@@ -424,6 +424,8 @@ def add(entry: str, *, desktop: str | None = None, name: str | None = None, memo
 
 
 def _toml(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
     if isinstance(v, list):
         return "[" + ", ".join(_toml(x) for x in v) + "]"
     s = str(v).replace("\\", "\\\\").replace('"', '\\"')

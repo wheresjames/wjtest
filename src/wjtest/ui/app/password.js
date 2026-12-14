@@ -1,5 +1,5 @@
 // tester's password (catalog/passwords.py): a machine's Sign-in… dialog
-// (what it has, copy it, choose its own) and the password field Settings' "Your own" asks for.
+// (what it has, copy it, choose its own) and the password field Settings' "Custom" asks for.
 import { api, esc, toast } from "./helpers.js";
 import { copyText } from "./errors.js";
 import { dialog } from "./workbench.js";
@@ -23,7 +23,7 @@ function wirePw(dlg) {
   });
 }
 
-// "Your own" for this computer's machines: the password, or null (cancelled).
+// "Custom" for this computer's machines: the password, or null (cancelled).
 export async function ownPasswordDialog(current = "") {
   const r = await dialog("Custom password", `<p class="muted" style="margin-top:0">tester's password on this computer's VMs, from each one's next setup. Any OS takes it: up to 64 characters, no line breaks; Windows Server wants upper- and lower-case letters and a digit or symbol.</p>
     ${passwordField("password", current)}`, { submit: "Use it", onOpen: wirePw });

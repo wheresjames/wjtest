@@ -73,7 +73,7 @@ export const addEnvLink = (target) => (state.where ? "" : `<button type="button"
 // An unnamed one: built from a list of tools, which isn't in Environments. Naming puts it there.
 const nameEnvAttrs = (target, tools) => ({ envname: target, envtoolset: JSON.stringify({ toolsets: tools.toolsets || [], packages: tools.packages || [] }) });
 // copy: a project's environment (its wjtest.toml); `from` names the project(s) when known.
-export const nameEnvItem = (target, tools, copy = false, from = "") => btn(copy ? "Copy to my environments…" : "Name it…", { ...nameEnvAttrs(target, tools),
+export const nameEnvItem = (target, tools, copy = false, from = "") => btn(copy ? "Copy to environments…" : "Name it…", { ...nameEnvAttrs(target, tools),
   title: copy ? `Defined in ${from ? `${from}'s` : "a project's"} wjtest.toml, so it's changed there. This keeps a copy of its list of tools in Environments (config.toml), under a custom name: the project's stays as it is` : "Keep its list of tools in Environments, under a name" });
 // An environment defined in a project's wjtest.toml: the project's name beside it ("project": not
 // recorded which).

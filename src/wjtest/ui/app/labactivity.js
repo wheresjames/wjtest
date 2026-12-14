@@ -62,7 +62,7 @@ function actRunPaint(busy) {
   el.parentElement.dataset.running = String(n);
   actTip(el.parentElement);
 }
-// Activity's tooltip: what the page is, what's under way, what failed since you last looked.
+// Activity's tooltip: what the page is, what's under way, what failed since Activity was last opened.
 const actTip = (tab) => navTip(tab, [...tab.querySelectorAll(".navcount:not([hidden])")].map((b) => b.title).filter(Boolean).join("\n"), "\n");
 // Jobs that failed lately on any computer (each one's /status), and those not seen yet: a red
 // count on Activity's tab, until Activity is opened. Seen: kept in this browser.

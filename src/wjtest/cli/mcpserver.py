@@ -39,13 +39,13 @@ VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 
 INSTRUCTIONS = """\
 wjtest runs commands and desktop apps on fresh containers and VMs. Start with wjtest_guide: what's
-on this computer and what you may do. Each tool gives back wjtest's one JSON object ({ok, status,
+on this computer and what agents are allowed to do. Each tool gives back wjtest's one JSON object ({ok, status,
 exit, data, output, error}); status refused (exit 77) means ask the user, don't work around it;
 busy (75) means try later; a refusal asks the user and waits a while for their answer. Pictures
 come back smaller: X and Y are always pixels of the last picture of that screen. Find a button
 with wjtest_find (or click it with on: "Save") before guessing from a picture. Long commands:
-detach: true, then wjtest_wait with the id. Stop and delete only what you made; when you're
-done, wjtest_cleanup."""
+detach: true, then wjtest_wait with the id. Stop and delete only what the session made; when finished,
+run wjtest_cleanup."""
 
 _REF = {"type": "string", "description": "a VM's ref (<machine>/<lease>, from wjtest_lease) or container:<name>"}
 _SHOT = {"type": "boolean", "description": "a picture of the screen after it, given back as an image"}
@@ -347,8 +347,8 @@ class Server:
             res = self.shaped(name, args, res, last)
             if soon := {k: v for k, v in (res.get("allowed_for") or {}).items() if v <= 300}:
                 res["allowance_note"] = ("; ".join(f"{k} ends in {max(1, v // 60)} min" for k, v in soon.items())
-                                         + ": the user allowed this for a while. If you need longer, tell the user "
-                                         "now; extending it is theirs to do (the Agents page or the tray).")
+                                         + ": the user allowed this for a while. If more time is needed, tell the user "
+                                         "now; only the user can extend it (the Agents page or the tray).")
             if name == "wjtest_compare" and picture is not None:
                 res, picture = compared(res, before, picture, last == self.views.get(ref))
             content = [{"type": "text", "text": json.dumps(res, separators=(",", ":"), default=str)}]
@@ -567,8 +567,9 @@ def guide_data(d: dict) -> dict:
     out["environments"] = {e["name"]: " ".join(e.get("tools") or []) + (f" (on {', '.join(x['target'] for x in e['on'])})" if e.get("on") else "")
                            for e in d.get("environments") or []}
     out["machines"] = [{k: v for k, v in m.items() if v not in ([], None, "") and k != "physical"} for m in d.get("machines") or []]
-    if not out.get("made"):
-        out.pop("made", None)
+    for k in ("made", "elsewhere"):
+        if not out.get(k):
+            out.pop(k, None)
     return out
 
 

@@ -108,7 +108,11 @@ async function machineHw(name) {
 }
 // The settings themselves (the VM page's Hardware tab, and the machine card's dialog). `side`:
 // what goes at the right of the preset's row (the tab's Save buttons, pinned there).
+// A macOS machine's sound card (wjtest-vz --sound): virtio sound to the Mac's own output.
+const HW_SOUND = [["off", "None", "as a Mac VM has by default: some apps and videos stall without one"],
+  ["on", "Sound card", "plays through the Mac's own output (not to this page); output only, no microphone. Its VMs may boot instead of resuming a saved state: a minute or two slower"]];
 function hwFormHtml(hw, vm, side = "") {
+  if (hw.vz) return macHwFormHtml(hw, vm, side);
   const fws = HW_FIRMWARE.filter(([v]) => v !== "uefi-secure" || hw.windows || hw.firmware === "uefi-secure")
     .map(([v, l, h]) => [v, v === hw.firmware_default ? `${l} (as built)` : l, h]);
   const sel = (key, label, opts, cur) => `<label class="fld hwfld"><span>${esc(label)}</span><select name="${key}">${opts.map(([v, l, h]) =>
@@ -127,8 +131,21 @@ function hwFormHtml(hw, vm, side = "") {
     <p class="muted hwnote">For the machine's VMs from their next start. ${vm?.suspended ? "This VM is suspended: it resumes on the hardware it was saved with (discard its saved memory to start it on these). " : ""}Changing
       the firmware or the disk of an installed system can stop it from booting.</p>`;
 }
+// A macOS machine's (Virtualization.framework's): none of QEMU's parts, its network and sound only.
+function macHwFormHtml(hw, vm, side) {
+  const sel = (key, label, opts, cur) => `<label class="fld hwfld"><span>${esc(label)}</span><select name="${key}">${opts.map(([v, l, h]) =>
+    `<option value="${v}" data-hint="${esc(h)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>
+    <small class="muted hwhint">${esc((opts.find(([v]) => v === cur) || opts[0])[2])}</small></label>`;
+  return `${side ? `<div class="hwhead"><div class="spacer"></div>${side}</div>` : ""}
+    <div class="hwgrid">${hw.network_supported ? sel("network", "Network access", HW_NETWORK, hw.network === false ? "off" : "on") : ""}
+      ${hw.sound_supported ? sel("sound", "Sound", HW_SOUND, hw.sound ? "on" : "off") : ""}</div>
+    <div class="hwfoot"><div class="hwrun"></div></div>
+    <p class="muted hwnote">For the machine's VMs from their next start. ${vm?.suspended ? "This VM is suspended: it resumes on the hardware it was saved with (discard its saved memory to start it on these). " : ""}</p>`;
+}
 // A preset fills in its parts; the custom badge follows what differs from it.
 function wireHwForm(root, hw) {
+  const hint = (sel) => { sel.closest(".hwfld").querySelector(".hwhint").textContent = sel.selectedOptions[0]?.dataset.hint || ""; };
+  if (hw.vz) { root.querySelectorAll(".hwfld select").forEach((x) => x.addEventListener("change", () => hint(x))); return; }
   const custom = () => {
     const p = root.querySelector("[name=hardware]:checked").value;
     const differs = Object.keys(HW_PARTS).some((k) => root.querySelector(`[name=${k}]`).value !== hw.presets[p][k])
@@ -141,11 +158,13 @@ function wireHwForm(root, hw) {
   }));
   root.querySelectorAll("select, [name=qemu_args]").forEach((x) => x.addEventListener("input", custom));
   // Each choice's note under its setting.
-  const hint = (sel) => { sel.closest(".hwfld").querySelector(".hwhint").textContent = sel.selectedOptions[0]?.dataset.hint || ""; };
   root.querySelectorAll(".hwfld select").forEach((x) => x.addEventListener("change", () => hint(x)));
   root.querySelectorAll("[name=hardware]").forEach((r) => r.addEventListener("change", () => root.querySelectorAll(".hwfld select").forEach(hint)));
 }
-const readHwForm = (root) => Object.fromEntries(["disk_bus", "nic", "video", "firmware", "qemu_args"].map((k) => [k, root.querySelector(`[name=${k}]`).value])
+// A macOS machine's form gives its network and sound only.
+const readHwForm = (root) => (!root.querySelector("[name=hardware]") ? Object.fromEntries(["network", "sound"]
+  .filter((k) => root.querySelector(`[name=${k}]`)).map((k) => [k, root.querySelector(`[name=${k}]`).value !== "off"])) : readQemuHwForm(root));
+const readQemuHwForm = (root) => Object.fromEntries(["disk_bus", "nic", "video", "firmware", "qemu_args"].map((k) => [k, root.querySelector(`[name=${k}]`).value])
   .concat([["hardware", root.querySelector("[name=hardware]:checked").value]],
     root.querySelector("[name=network]") ? [["network", root.querySelector("[name=network]").value !== "off"]] : []));
 // Saves them; with a running VM and restart, stops it cleanly and starts it again to try them.
@@ -214,9 +233,10 @@ export async function machineHardware(name) {
   const f = await dialog(`Hardware of ${name}`, `<div class="hwform">${hwFormHtml(hw)}</div>`,
     { submit: "Save", onOpen: (dlg) => wireHwForm(dlg, hw) });
   if (!f) return;
-  const { hardware, disk_bus, nic, video, firmware, qemu_args, network } = f;
-  if (await saveHardware(name, { hardware, disk_bus, nic, video, firmware, qemu_args,
-    ...(network ? { network: network !== "off" } : {}) })) refreshSoon(0);
+  const { hardware, disk_bus, nic, video, firmware, qemu_args, network, sound } = f;
+  const values = hw.vz ? { ...(network ? { network: network !== "off" } : {}), ...(sound ? { sound: sound === "on" } : {}) }
+    : { hardware, disk_bus, nic, video, firmware, qemu_args, ...(network ? { network: network !== "off" } : {}) };
+  if (await saveHardware(name, values)) refreshSoon(0);
 }
 // The VM page's Hardware tab: the machine's settings (Save pinned at the top), and what this
 // VM runs with.
@@ -427,6 +447,11 @@ async function showRun(guest, inst, el) {
   }
   const label = (k, v) => ([...(HW_PARTS[k]?.[1] || []), ...(k === "firmware" ? HW_FIRMWARE : [])].find(([x]) => x === v)?.[1] || v || "");
   const text = (r.cmd || []).map(shq).join(" ").replace(/ (?=-[a-z])/g, " \\\n  ");
+  if (r.provider === "vz") {     // a macOS VM: Virtualization.framework's, no QEMU command line
+    el.innerHTML = `<p class="muted">${r.running ? "Running with" : "Last started with"}: ${r.sound ? "a sound card" : "no sound card"}
+      · ${esc(r.memory || "")} · ${esc(r.cpus || "")} CPUs</p>`;
+    return;
+  }
   el.innerHTML = `<details class="qcmd"><summary>${r.running ? "Running with" : "Last started with"}: <span class="muted">${esc(label("disk_bus", r.disk_bus))}
       · ${esc(label("nic", r.nic))} · ${esc(label("video", r.video))} · ${esc(label("firmware", r.firmware))} · ${esc(r.memory || "")} · ${esc(r.cpus || "")} CPUs${r.qemu_args ? " · extra arguments" : ""}</span></summary>
     ${r.cmd ? `<div class="row qcmdhead"><strong>QEMU command line</strong>${btn("Copy", { qcopy: "1" }, "small")}</div><pre class="log">${esc(text)}</pre>` : ""}</details>`;
@@ -485,7 +510,7 @@ export async function saveLayer(d, checkpoint) {
       switched on: running programs, unsaved work and anything that lives only in memory aren't in it (a live CD's whole session is).</p>`
     : `<p class="muted">${d.running ? "The VM shuts down cleanly, and its disk becomes a saved layer that other VMs can start on."
       : "Its disk becomes a saved layer that other VMs can start on."}</p>`}
-    ${field("Name", '<input name="name" required pattern="[a-z0-9][a-z0-9_.\\-]{0,80}" placeholder="my-fix" autocomplete="off">', "lowercase letters, digits, . _ -")}
+    ${field("Name", '<input name="name" required pattern="[a-z0-9][a-z0-9_.\\-]{0,80}" placeholder="login-fix" autocomplete="off">', "lowercase letters, digits, . _ -")}
     ${field("Note", '<input name="note" placeholder="what is in it" autocomplete="off">')}
     ${checkpoint ? "" : `<label class="opt"><input type="checkbox" name="cont" checked><span>Start it again on the new layer</span></label>`}`,
   { submit: checkpoint ? "Checkpoint disk" : "Save" });

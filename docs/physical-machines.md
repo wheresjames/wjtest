@@ -1,12 +1,12 @@
 # Physical machines
 
 A real computer can be a test machine too: Linux, macOS or Windows, this computer or another
-one on your network. There's no VM and no container. Your tests run on it directly, as one of
+one on the network. There's no VM and no container. Tests run on it directly, as one of
 its accounts, over SSH (or locally, for this computer). Use a physical machine for what a VM
-can't give you: a real GPU, real hardware and drivers, a Raspberry Pi's own desktop, or a
-machine already set up the way your users' are.
+can't give: a real GPU, real hardware and drivers, a Raspberry Pi's own desktop, or a
+machine already set up the way the application's users' are.
 
-Physical machines are off until you set one up, on purpose, per computer. The Physical engine
+Physical machines are off until one is set up, on purpose, per computer. The Physical engine
 itself starts off, `run --on host` included: `wjtest physical enable` or `add` turns it on for
 this computer's own user, and the **Enabled** and **Remote access** switches beside the
 Physical page's title (Machines) turn it on, off, or share it with paired computers.
@@ -15,8 +15,8 @@ Physical page's title (Machines) turn it on, off, or share it with paired comput
   this computer                              another computer
   ┌───────────────────────────┐              ┌───────────────────────────┐
   │ wjtestd                   │     SSH      │ an account (tester)       │
-  │  ├─ this-<hostname> ──────┼─ directly ─► │   your app, your checks,  │
-  │  │  (as you, no SSH)      │              │   its real GPU, its real  │
+  │  ├─ this-<hostname> ──────┼─ directly ─► │   the app, the checks,    │
+  │  │  (as the user, no SSH) │              │   its real GPU, its real  │
   │  └─ lab-pc ───────────────┼────────────► │   desktop                 │
   └───────────────────────────┘ wjtest's key └───────────────────────────┘
        no VM, no container: tests run on the real thing (not a sandbox)
@@ -25,15 +25,15 @@ Physical page's title (Machines) turn it on, off, or share it with paired comput
 ## This computer
 
 ```sh
-wjtest physical enable          # this computer as the machine this-<hostname>, as your account
+wjtest physical enable          # this computer as the machine this-<hostname>, as the current account
 wjtest physical enable --name bench
 wjtest physical enable --ssh    # through SSH to 127.0.0.1 instead of directly
 wjtest physical disable         # undo it
 ```
 
-`enable` adds a machine named `this-<hostname>` that runs tests here directly, as you
+`enable` adds a machine named `this-<hostname>` that runs tests here directly, as the current user
 (`transport = "local"`): no SSH server and no key needed. With `--ssh` it goes through SSH to
-`127.0.0.1` instead, the way other computers are reached, with wjtest's key added to your
+`127.0.0.1` instead, the way other computers are reached, with wjtest's key added to the current user's
 `authorized_keys`, limited to connections from this computer.
 
 On a computer with neither QEMU nor Docker, `enable` also sets `[host] features =
@@ -56,7 +56,7 @@ wjtest physical remove lab-pc
 as. It adds wjtest's key to that account, limited to this computer's addresses (`--from
 ADDR,...` for others, `--from any` for no limit), and prepares the account (see [What setup
 changes](#what-setup-changes)). Then `add` defines the machine. It asks the computer for its
-OS and CPU unless you give `--os` and `--arch`.
+OS and CPU unless `--os` and `--arch` are given.
 
 A physical machine's definition is in `~/.config/wjtest/machines/<name>.toml`:
 
@@ -134,7 +134,7 @@ browser profiles, network and desktop; root wherever `sudo` asks no password; on
 an elevated administrator if the account is one.
 
 On a computer people use, give the tests an account of their own: a dedicated user without
-sudo that logs in to the desktop, added with `physical add`, rather than `enable` as yourself.
+sudo that logs in to the desktop, added with `physical add`, rather than `enable` as the current user.
 
 ## Who can get in
 
@@ -174,7 +174,7 @@ wjtest check pi/this-raspberrypi
   machine through the node's relay, which only opens for the lease's holder. So the key alone
   gets nowhere. wjtest's own key for physical machines never leaves the node.
 - **It's still not a sandbox:** whoever holds the lease has a shell as that account. Share it
-  only with people you'd give that account to.
+  only with people trusted with that account.
 - **An SSH server is needed:** the relay connects to the machine's SSH server. For the node's
   own computer (`physical enable`), that's 127.0.0.1:22, even though wjtest itself doesn't use
   SSH there; `share` says when none answers.

@@ -10,7 +10,7 @@ tray and the widget are part of it and start from it, so there's only one thing 
 
 ## The quick way
 
-An install script gets everything for your user only: no root, nothing system-wide. Running it
+An install script gets everything for the current user only: no root, nothing system-wide. Running it
 again upgrades.
 
 ```sh
@@ -33,7 +33,7 @@ What the script does:
    (`%USERPROFILE%\.local\bin` on Windows).
 4. Offers to start wjtest at login (`wjtest service install`).
 5. Runs `wjtest doctor`, which names any system packages still missing. Installing those is
-   left to you, as they need an administrator.
+   left to the user, as they need an administrator.
 
 Its options, each also an environment variable (on Windows, only the variables, set first):
 
@@ -41,7 +41,7 @@ Its options, each also an environment variable (on Windows, only the variables, 
 |---|---|---|
 | `--ref REF` | `WJTEST_REF` | Install a tag or a branch (default `master`). |
 | `--source SRC` | `WJTEST_SOURCE` | Install from a checkout's folder, or a source archive's URL. Run from a checkout, that checkout is the default. |
-| `--editable` | `WJTEST_EDITABLE=1` | Install a checkout in place, so your edits take effect. |
+| `--editable` | `WJTEST_EDITABLE=1` | Install a checkout in place, so edits take effect. |
 | `--qt pyside6\|none` | `WJTEST_QT` | Qt for the tray. Default: PySide6 on macOS and Windows; on Linux, the distribution's `python3-pyqt6`. |
 | `--stop` | `WJTEST_STOP=1` | Stop a running wjtestd for the upgrade and start it again. Its tests and leases stop with it. |
 | `--service` / `--no-service` | `WJTEST_SERVICE=1\|0` | Start wjtest at login, or not, without asking. |
@@ -86,18 +86,18 @@ uv tool install -e /path/to/wjtest        # or: pipx install -e /path/to/wjtest
 wjtest doctor
 ```
 
-## What you need
+## Requirements
 
 wjtest itself needs **Python 3.11 or newer**. Its only Python dependencies are `aiohttp` and
 `cryptography`, which the installer brings.
 
-The rest depends on what you want to test on. You don't need all of it: `wjtest doctor` checks
+The rest depends on what will be tested. Not all of it is needed: `wjtest doctor` checks
 what is there and says what's missing.
 
-| For | You need |
+| For | Requirement |
 |---|---|
 | Everything | `ssh`, `scp`, `ssh-keygen`, `rsync`, `curl` |
-| Containers | Docker or Podman, usable by your user (not only as root) |
+| Containers | Docker or Podman, usable by the current user (not only as root) |
 | Linux VMs | QEMU with KVM (`qemu-system-x86_64`, `qemu-img`, and access to `/dev/kvm`), UEFI firmware (OVMF), an ISO tool (`genisoimage`, `xorriso` or `cloud-localds`) |
 | Windows VMs | All of the above, plus `swtpm` (a virtual TPM) and Secure Boot OVMF firmware |
 | Watching | A VNC viewer, for `wjtest test --watch`. The web UI shows screens without one. |
@@ -119,7 +119,7 @@ sudo usermod -aG kvm,docker "$USER"       # then log out and in again
 
 ```
   This computer        what it's used for (see "Only physical machines" below)
-  Containers           Docker or Podman, and whether your user can use it
+  Containers           Docker or Podman, and whether the current user can use it
   Virtual machines     KVM access, QEMU and its version, OpenGL in guests,
                        the audio backend, qemu-img, UEFI firmware, the seed tool
   Windows guest        swtpm and the Secure Boot firmware
@@ -131,7 +131,7 @@ It exits with an error when something required is missing, and names the package
 
 ## On macOS
 
-wjtest runs on a Mac with Apple silicon, as your own computer and as a shared node:
+wjtest runs on a Mac with Apple silicon, as a development computer and as a shared node:
 
 | What | Runs on |
 |---|---|
@@ -147,7 +147,7 @@ uv tool install -e /path/to/wjtest --with PySide6-Essentials    # Qt for the tra
 wjtest doctor                               # says what's missing, as one `brew install` line
 ```
 
-`wjtest doctor install qemu` and `wjtest doctor install docker` do the Homebrew part for you.
+`wjtest doctor install qemu` and `wjtest doctor install docker` do the Homebrew part automatically.
 [macOS](macos.md) has the details: Homebrew's `rsync`, Colima's shared folders, amd64 images,
 and macOS VMs.
 
@@ -200,7 +200,7 @@ three are on when the setting is missing.
 
 ## Running the daemon as a service
 
-The daemon starts by itself when a command needs it, and stops when you log out. To keep it
+The daemon starts by itself when a command needs it, and stops at logout. To keep it
 running and have it start at login (or at boot), install it as a service:
 
 ```sh
@@ -213,17 +213,17 @@ wjtest service uninstall
                           when does wjtestd start?
   ┌───────────────────────┬─────────────────────────────────────────────┐
   │ no service            │ with the first command that needs it        │
-  │ service installed     │ when you log in                             │
+  │ service installed     │ at login                                    │
   │ physical-only + svc   │ at boot, before anyone logs in (lingering)  │
   └───────────────────────┴─────────────────────────────────────────────┘
 ```
 
 On a computer used only for physical machines (`[host] features = ["physical"]`, such as a
 Raspberry Pi testing on itself), it starts at boot: `service install` turns on systemd's
-lingering for your user, or prints the `sudo loginctl enable-linger` line when it can't.
+lingering for the current user, or prints the `sudo loginctl enable-linger` line when it can't.
 Installing again restarts the service on the current code.
 
-You can also control it directly:
+It can also be controlled directly:
 
 ```sh
 wjtest daemon status            # running? where? which version?
@@ -240,14 +240,14 @@ wjtest tray uninstall           # remove only that login entry
 ```
 
 On a computer with a desktop the tray is on by default: when wjtestd starts, it sets the tray
-to start at login, and starts it if you're at the desktop and none is running.
+to start at login, and starts it if someone is at the desktop and none is running.
 `wjtest tray uninstall` turns that off for good (it records `[host] tray = "off"`);
 `wjtest tray install` turns it on again.
 
 The tray needs Qt for Python: PySide6, which the install script and `wjtest[tray]` bring, or
 the distribution's PyQt6 or PySide6. It uses whichever Python has one, so the distribution's
 package works even when wjtest's own environment has no Qt. Without the tray, `wjtest ui`
-opens the console in your browser. [The web UI and the tray](web-ui.md#the-tray) shows what
+opens the console in the default browser. [The web UI and the tray](web-ui.md#the-tray) shows what
 the tray does.
 
 ## The widget
@@ -259,12 +259,12 @@ wjtest widget uninstall         # remove only that login entry
 ```
 
 A small panel on the desktop, handy on computers used for testing: who tests what on it, AI
-agents at work, its load, and the other computers you use. It needs Qt for Python, as the tray
+agents at work, its load, and the other computers in use. It needs Qt for Python, as the tray
 does. See [The widget](web-ui.md#the-widget).
 
 ## Working on wjtest itself
 
-If you change wjtest's own code, one command puts the change into use:
+After a change to wjtest's own code, one command puts it into use:
 
 ```sh
 wjtest dev reload               # reinstall from this checkout, install or restart the service,
@@ -272,12 +272,12 @@ wjtest dev reload               # reinstall from this checkout, install or resta
 wjtest dev reload --no-reinstall --no-tray
 ```
 
-It refuses while tests or leases are active, unless you add `--force`. Changes to the web UI's
+It refuses while tests or leases are active, unless `--force` is added. Changes to the web UI's
 files show on a page reload; changes to the daemon need the daemon restarted, which
 `dev reload` does.
 
 `wjtest dev lab up` builds a lab of nodes inside this computer's own VMs, to try shared nodes
-without a second computer: a node VM with wjtest installed from your checkout, and optionally a
+without a second computer: a node VM with wjtest installed from this checkout, and optionally a
 second developer's VM, on a private network. `wjtest dev lab check` runs the lab's checks
 (pairing, leases on the node, queueing, unpairing, network exposure), `dev lab update`
 installs the checkout again, and `dev lab down` removes it all.

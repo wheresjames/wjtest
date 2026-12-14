@@ -573,8 +573,21 @@ class Daemon(Commands, Holds, Transfers):
                 for f in self.waiters.pop(ev.lease.id, []):
                     if not f.done():
                         f.set_result(False)
-                if ev.lease.target.startswith("qemu:") and not ev.lease.info.get("no_stop"):
-                    self._stop_instance(ev.lease)
+                if ev.lease.target.startswith("qemu:"):
+                    self._note_stop(ev.lease, ev.detail)
+                    if not ev.lease.info.get("no_stop"):
+                        self._stop_instance(ev.lease)
+
+    def _note_stop(self, lease: Lease, reason: str) -> None:
+        """When the VM's lease ended and why, kept with the VM (instance.json's last_stop): a
+        command that finds it stopped later can say why (guests.stop_note)."""
+        with contextlib.suppress(Exception):            # a machine since removed, a disk gone
+            g = self._guest(lease.ref)
+            if g.physical or not g.instance.is_dir():
+                return
+            m = g.instance_meta()
+            m["last_stop"] = {"at": int(time.time()), "reason": reason or "released"}
+            (g.instance / "instance.json").write_text(json.dumps(m, indent=2) + "\n")
 
     def _wait_granted(self, lease: Lease) -> asyncio.Future:
         f = asyncio.get_event_loop().create_future()
@@ -1525,6 +1538,7 @@ class Daemon(Commands, Holds, Transfers):
             with contextlib.suppress(Exception):
                 port = g.port()
         hold = self.holds.get(self._key(g))
+        m = g.instance_meta()                      # read once: one version of the file throughout
         uptime = None
         if running:
             with contextlib.suppress(OSError):
@@ -1532,15 +1546,15 @@ class Daemon(Commands, Holds, Transfers):
         return {"ref": g.ref, "guest": g.name, "instance": g.instance_name, "os": g.os, "running": running, "port": port,
                 # The key its image trusts when not this computer's own (one copied here).
                 "guest_key": g.image_meta().get("guest_key", ""),
-                "layer": g.instance_meta().get("layer"), "on": g.instance_meta().get("on"),
-                "life": g.life,
-                "owner": g.instance_meta().get("owner"), "disk": g.disk.exists(),
+                "layer": m.get("layer"), "on": m.get("on"),
+                "life": g.life_in(m), "last_stop": m.get("last_stop"),
+                "owner": m.get("owner"), "disk": g.disk.exists(),
                 # It boots an ISO (started with one, or its machine is a live CD): what's done in
                 # a live system is in its memory, not on its disk.
-                "boots_iso": bool(g.instance_meta().get("iso") or g.image_meta().get("cdrom")),
+                "boots_iso": bool(m.get("iso") or g.image_meta().get("cdrom")),
                 # Suspended: its memory saved (vm suspend), resumed by its next start.
                 **self._suspend_info(g, running),
-                "forwards": g.instance_meta().get("forwards") or [], "lab": g.instance_meta().get("lab"),
+                "forwards": m.get("forwards") or [], "lab": m.get("lab"),
                 "progress": self.progress.get(g.ref),
                 "vnc": running and g.vnc.exists(), "uptime_s": uptime,
                 "netwatch": netwatch_ok(g),
@@ -1548,8 +1562,20 @@ class Daemon(Commands, Holds, Transfers):
 
     def machine_hw(self, g: guests.Guest) -> dict:
         """A machine's hardware for its Hardware… dialog: the parts it gets now, each preset's
-        parts, the firmware it has without its own setting, its extra QEMU arguments."""
+        parts, the firmware it has without its own setting, its extra QEMU arguments. A macOS
+        machine (vz: true) has none of those: its network access and sound card only."""
         from ..providers import qemu
+        from ..catalog import appearance
+        from ..catalog.aliases import of as aliases_of
+        theme, bg = appearance.of(g)
+        common = {"theme": theme, "background": bg or appearance.PICTURE,     # the colour its VMs get, or picture
+                  "aliases": aliases_of(g.name), "os": g.os, "windows": g.windows,
+                  "console": g["GUEST_DESKTOP_NAME"] == "console",
+                  "network": qemu.machine_network(g), "network_supported": True}
+        if g.os == "macos" and not g.physical:
+            # Virtualization.framework's (providers/vz.py): none of QEMU's parts, but a sound card
+            # or not (`sound`: virtio sound, played through this Mac's output).
+            return {**common, "vz": True, "sound": bool(g["GUEST_SOUND"]), "sound_supported": True, "custom": False}
         try:
             parts = qemu.hardware_parts(g)
         except ui.Fatal as e:
@@ -1561,15 +1587,8 @@ class Daemon(Commands, Holds, Transfers):
             entry = machines.definitions().get(g.name, ({}, None))[0].get("from")
             cat = machines.catalog().get(entry or "", {})
             fw_default = cat.get("firmware") or qemu.firmware_of(without)
-        # Network access: QEMU's restrict=on, or for a macOS machine a card nothing answers.
-        from ..catalog import appearance
-        theme, bg = appearance.of(g)
-        from ..catalog.aliases import of as aliases_of
-        return {**parts, "firmware_default": fw_default, "windows": g.windows, "theme": theme,
-                "background": bg or appearance.PICTURE,     # the colour its VMs get, or picture
-                "aliases": aliases_of(g.name),
-                "os": g.os, "console": g["GUEST_DESKTOP_NAME"] == "console",
-                "network": qemu.machine_network(g), "network_supported": True,
+        # Network access: QEMU's restrict=on.
+        return {**common, **parts, "firmware_default": fw_default, "sound_supported": False,
                 "presets": {p: qemu.preset_parts(p, g.windows) for p in qemu.HARDWARE},
                 "custom": any(k in own for k in ("disk_bus", "nic", "video", "qemu_args"))}
 
@@ -2700,7 +2719,7 @@ def make_enrol_app(d: Daemon) -> web.Application:
         try:
             body = await request.json()
         except ValueError:
-            raise web.HTTPBadRequest(text="JSON please") from None
+            raise web.HTTPBadRequest(text="expected a JSON body") from None
         try:
             row = d.paired.redeem(str(body.get("secret", "")), str(body.get("cert", "")),
                                   str(body.get("name") or ""), str(body.get("device") or ""), ip=request.remote or "")
@@ -2717,7 +2736,7 @@ def make_enrol_app(d: Daemon) -> web.Application:
         try:
             body = await request.json()
         except ValueError:
-            raise web.HTTPBadRequest(text="JSON please") from None
+            raise web.HTTPBadRequest(text="expected a JSON body") from None
         try:
             r = d.paired.request(str(body.get("name") or body.get("user") or ""), str(body.get("cert", "")),
                                  str(body.get("device") or ""), request.remote or "", d.identity.fingerprint)

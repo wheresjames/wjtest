@@ -180,7 +180,7 @@ async function clicked(e, redraw) {
     b.disabled = true;
     try {
       if (b.dataset.agchoice) {
-        const c = JSON.parse(b.dataset.agchoice), how = c.always ? "until you take it back" : `for ${left(Date.now() / 1000 + c.minutes * 60)}`;
+        const c = JSON.parse(b.dataset.agchoice), how = c.always ? "until revoked" : `for ${left(Date.now() / 1000 + c.minutes * 60)}`;
         if (b.dataset.agreq) {
           await api(`/agents/requests/${enc(b.dataset.agreq)}`, { local: true, method: "POST", body: { grant: true, ...c } });
           toast(`Allowed ${how}`);

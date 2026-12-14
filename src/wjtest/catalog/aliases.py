@@ -1,4 +1,4 @@
-"""Nicknames for Docker targets and machines: short names of your own for their
+"""Nicknames for Docker targets and machines: custom short names for their
 standard ones (<distribution>-<desktop>: debian-13-xfce), accepted wherever one is named
 (wjtest test, run, term, container, lease, vm, check, ssh, the API) and changed any time. One
 table for both, so a nickname means one thing.

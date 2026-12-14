@@ -430,8 +430,8 @@ async function engineSwitched(el) {
   route();
 }
 // An install panel's commands, where they can be run from here: in a terminal on that computer
-// (Running's Terminal tab: when its daemon's user may use sudo, and you may open one there), or
-// typed on its own screen (another computer's, when you have control of it). Typed, not run.
+// (Running's Terminal tab: when its daemon's user may use sudo, and this computer may open one there), or
+// typed on its own screen (another computer's, when this one has control of it). Typed, not run.
 const hostActsSeen = {};                  // base -> {at, info, screen}
 export async function fillHostActions() {
   const els = [...document.querySelectorAll("[data-ehostacts]")];

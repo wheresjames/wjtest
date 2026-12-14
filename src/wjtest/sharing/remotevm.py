@@ -64,7 +64,7 @@ class RemoteGuest(guests.Guest):
         return bool(self.detail.get("built"))
 
     def instance_meta(self) -> dict:
-        return {"layer": self.info.get("layer")} if self.info else {}
+        return {"layer": self.info.get("layer"), "last_stop": self.info.get("last_stop")} if self.info else {}
 
     def expires(self) -> str | None:
         return None

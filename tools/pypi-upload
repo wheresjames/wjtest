@@ -19,7 +19,7 @@
 #      this repository's workflow);
 #   4. twine check --strict; and that PyPI hasn't got this version already (it never takes a
 #      second, different file under a name it has);
-#   5. asks, then twine upload (your ~/.pypirc, or TWINE_USERNAME=__token__ and TWINE_PASSWORD);
+#   5. asks, then twine upload (~/.pypirc, or TWINE_USERNAME=__token__ and TWINE_PASSWORD);
 #   6. waits for PyPI to list the version.
 # Needs gh (signed in), uv, curl.
 set -eu

@@ -623,7 +623,7 @@ def test_recipes_api(daemon):
 
 def test_examples_are_recipes_shipped_with_wjtest(tmp_path, monkeypatch):
     """Start › Examples: each example is a recipe (its [example] apart); example:<name> finds it,
-    and a bare name does when no recipe of yours has it."""
+    and a bare name does when no custom recipe has it."""
     monkeypatch.setenv("WJTEST_CONFIG", str(tmp_path / "cfg"))
     ex = recipes.load_examples()
     assert "lite-xl" in ex
@@ -637,7 +637,7 @@ def test_examples_are_recipes_shipped_with_wjtest(tmp_path, monkeypatch):
     assert recipes.find("example:lite-xl")["_from"] == lx["_from"]
     assert recipes.find("lite-xl")["_from"] == lx["_from"]
     recipes.save("lite-xl", {"git": "https://e.com/mine.git", "command": "make"})
-    assert recipes.find("lite-xl")["git"] == "https://e.com/mine.git"           # yours first
+    assert recipes.find("lite-xl")["git"] == "https://e.com/mine.git"           # custom first
     assert recipes.find("example:lite-xl")["_from"] == lx["_from"]
     o = core.from_recipe(lx)
     assert o.steps == lx["steps"] and o.git.endswith("#" + lx["ref"])

@@ -61,7 +61,7 @@ Var WasInstalled   ; 1: an upgrade
 !define MUI_UNFINISHPAGE_NOAUTOCLOSE
 !define MUI_WELCOMEFINISHPAGE_BITMAP "${STAGE}\side.bmp"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "${STAGE}\side.bmp"
-!define MUI_WELCOMEPAGE_TEXT "This installs wjtest ${VERSION} for you, in your own folder: no administrator is needed.$\r$\n$\r$\nIt brings its own Python and the tray's Qt, and adds the wjtest command.$\r$\n$\r$\nIf wjtest is already installed, it is upgraded; its settings, machines and VMs stay."
+!define MUI_WELCOMEPAGE_TEXT "This installs wjtest ${VERSION} for the current user, in the user's own folder: no administrator is needed.$\r$\n$\r$\nIt brings its own Python and the tray's Qt, and adds the wjtest command.$\r$\n$\r$\nIf wjtest is already installed, it is upgraded; its settings, machines and VMs stay."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${STAGE}\LICENSE.txt"
 Page custom OptionsPage OptionsLeave
@@ -93,7 +93,7 @@ Function .onInit
 FunctionEnd
 
 Function OptionsPage
-  !insertmacro MUI_HEADER_TEXT "Starting wjtest" "Whether wjtest starts when you log in"
+  !insertmacro MUI_HEADER_TEXT "Starting wjtest" "Whether wjtest starts at login"
   nsDialogs::Create 1018
   Pop $0
   ${NSD_CreateLabel} 0 0 100% 48u "wjtest runs in the background (wjtestd), with an icon in the taskbar corner that shows what it's doing and opens its page.$\r$\n$\r$\nWithout this, the wjtest command or the Start menu entry starts it when it's needed."
@@ -190,14 +190,14 @@ Section "wjtest" SecMain
   ; The Start menu entry opens the page (wjtest ui starts wjtestd when it isn't running).
   CreateShortcut "$SMPROGRAMS\wjtest.lnk" "${PYW}" "-m wjtest ui" "$INSTDIR\wjtest.ico" 0 SW_SHOWNORMAL "" "Open wjtest's page"
 
-  DetailPrint "Adding $INSTDIR\bin to your PATH"
+  DetailPrint "Adding $INSTDIR\bin to the PATH"
   nsExec::ExecToLog '${HELPER} path add "$INSTDIR\bin"'
   Pop $0
   nsExec::ExecToStack '${HELPER} others'
   Pop $0
   Pop $1
   ${If} $1 != ""
-    DetailPrint "Another wjtest is on your PATH too: $1"
+    DetailPrint "Another wjtest is on the PATH too: $1"
     DetailPrint "  New terminal windows run this one ($INSTDIR\bin comes first)."
   ${EndIf}
 

@@ -14,7 +14,7 @@ export const RUN_OPT_SECS = [
   ["build", "Build and test", "What runs in each machine, in the repository's folder: one command, or steps, each with its own shell and systems. A system's tab: where it differs."],
   ["packages", "Tools and packages", "wjtest's toolsets (go, node=22.*, rust, msvc2022…), the system's packages and a setup. Kept with the machine's image: done once, not on every run."],
   ["artifacts", "Artifacts", "Files copied back with the results, and which one Try it installs on each system."],
-  ["try", "Install check", "After the build, with nobody at the screen: what it made, installed on a fresh machine without the build's tools, started, its window waited for, a screenshot; the machine released after. To use it yourself: Try it, on the run's page."],
+  ["try", "Install check", "After the build, with nobody at the screen: what it made, installed on a fresh machine without the build's tools, started, its window waited for, a screenshot; the machine released after. To try it interactively: Try it, on the run's page."],
   ["variables", "Variables", "Environment variables, and parameters: {name} in the other fields."],
   ["run", "Run", "How long it may take, what's kept when it fails, the source's extras, and what a machine needs."],
   ["files", "Files", "The pack's own files: scripts its steps run, files they need. A recipe with files is saved as a folder (a pack)."],

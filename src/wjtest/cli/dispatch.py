@@ -30,13 +30,15 @@ Any project, no wjtest.toml needed (wjtest run --help for all options):
                                   folder mapped in at the same path; removed on exit unless
                                   --keep (the same folder comes back to it); --desktop: its
                                   desktop too (the Docker page shows it, apps open there)
-  term --on VM [--copy] [--keep] [-- command]
+  term --on VM [--copy] [--keep] [--map nfs|webdav|sync] [-- command]
                                   a shell in a fresh VM (a machine, env@vm:machine or an alias:
                                   win11-msys2) in this folder: mapped in (Windows: W:; Linux,
                                   macOS: ~/work/<name>; from another computer over SSH) or with
                                   --copy copied in (nothing comes back); released on
                                   exit unless --keep; VM/<name>: a persistent one by
-                                  that name, kept, come back to (on a node too: mac1/macos-27/x)
+                                  that name, kept, come back to (on a node too: mac1/macos-27/x);
+                                  --map (macOS): NFS (default), WebDAV, or sync (WebDAV
+                                  and a copy at ~/sync/<name>: wjtest-sync); wjtest-remount
   alias list | set <name> <value> | rm <name> | log [name]
                                   custom short names: a target, a machine, or a container layer
                                   (env:<env>@<target>, image:<id>); every change logged
@@ -53,7 +55,8 @@ A project's tests (run here, in the project's directory; results in <project>/.w
                                   one run, one report. Containers: --watch, --rebuild; machines:
                                   --keep-failed, --emulated, --node N, --auto
   deploy <ref>                    copy the project over, build, install
-  check <ref> [--only C1,C4]      the project's checks on a running, held instance
+  check <ref> [--only C1,C4] [--repeat N]
+                                  the project's checks on a running, held instance
   task <name> <ref> [args...]     a project task from wjtest.toml ([tasks.<name>])
   prepare <machine> [--force]     build the project's layer ([prepare]) on the machine; lease
                                   and vm up do this when needed
@@ -429,7 +432,7 @@ def guarded(argv: list[str]) -> int:
         for perm, left in agents.relied_on().items():
             if left <= agents.WARN_S:
                 ui.warn(f"the user's allowance for agents to {perm} ends in {max(1, left // 60)} min: tell the user "
-                        "before it does if you need longer (they extend it on the Agents page or the tray)")
+                        "before it does if more time is needed (the user extends it on the Agents page or the tray)")
     if detach:
         from . import background
         return background.start(argv, layout)
@@ -769,10 +772,13 @@ def dispatch(argv: list[str]) -> int:
                                         "fresh lease: wjtest test.")
             p.add_argument("guest", help="the running instance (<machine>/<name>, <node>/<machine>/<name>)")
             p.add_argument("--only", help="only these checks, e.g. C1,C4")
+            from .testcmd import repeat_count
+            p.add_argument("--repeat", type=repeat_count, default=1, metavar="N",
+                           help="run them N times: a flaky check shows as passed k of N")
             a = p.parse_args(rest)
             proj = project.need()
             with hold_instance(a.guest, f"{proj.name} check"):
-                return guestcmds.check(a.guest, proj, layout, a.only)
+                return guestcmds.check(a.guest, proj, layout, a.only, repeat=a.repeat)
         if cmd == "shot":
             p = argparse.ArgumentParser(prog="wjtest shot")
             p.add_argument("guest")
@@ -803,7 +809,7 @@ def dispatch(argv: list[str]) -> int:
     import difflib
     from . import clihelp
     near = difflib.get_close_matches(cmd, clihelp.commands(USAGE), 1)
-    ui.die(f"no command {cmd}" + (f": did you mean {near[0]}?" if near else "") + " (wjtest help)", code=ui.USAGE)
+    ui.die(f"no command {cmd}" + (f": the closest is {near[0]}" if near else "") + " (wjtest help)", code=ui.USAGE)
 
 
 def with_target(argv: list[str]):

@@ -83,7 +83,7 @@ class Routes:
         try:
             return await request.json() if request.can_read_body else {}
         except ValueError:
-            raise web.HTTPBadRequest(text="JSON please") from None
+            raise web.HTTPBadRequest(text="expected a JSON body") from None
 
     async def add_paired(self, request):
         """A certificate paired directly (scripts and tests; the UI and CLI pair by request or code)."""

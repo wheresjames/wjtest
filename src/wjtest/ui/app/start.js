@@ -24,13 +24,13 @@ import { cliExtras, formFields, OSES, readSteps, recipeKeys, RUN_OPT_SECS, runOp
 import { isPrep, mergePlan, ownRow, planSystems, rowOf, rowParts, rowSystems, suggestMachines, SYSTEM_LABEL, systemOf, tryMakers, tryState } from "./startplan.js";
 
 // ---- Start: test something, there ------------------------------------------------
-// Numbered as Add machine is: 1 what to test, 2 what to do, 3 where (machines you have, each
+// Numbered as Add machine is: 1 what to test, 2 what to do, 3 where (the machines available, each
 // with its environments, or one to make), 4 its options; the footer starts it. Picks that need
 // something made first (a machine, its build, an environment's layer) go to this computer's
 // POST /start/staged, which makes them and then starts; the page shows how it goes.
 //   #/start  #/start/on/<machine>  #/start/edit/<run>  #/start/recipe/<name>  #/start/again/<job>
 //   #/start/path/<path> (Try it on a machine…)  #/start/example/<name> (one, in the form: run it,
-//   or change it and save it as a recipe of your own)  #/start/new (the form, empty)
+//   or change it and save it as a custom recipe)  #/start/new (the form, empty)
 //   #/start  #/start/recipes  #/start/examples  #/start/recent: the sidebar's tab (narrow: the
 //   list, the page; wide: the empty form beside it)
 // A repository's branches and tags (Start's ref list), by its URL: asked once while the UI is open.
@@ -52,7 +52,7 @@ export async function viewStart(mode, arg) {
   const recipe = mode === "recipe" ? recs.find((x) => x.name === arg) : null;
   const manualRecipe = recipe?.action ? recipe : null;
   // An example: its recipe in the form, on its targets that have been tried (those this computer
-  // has: below); not yours to save over, so a name of your own saves it as a recipe.
+  // has: below); not the user's to save over, so a new name saves it as a recipe.
   const example = mode === "example" ? (await loadExamples()).find((x) => x.name === arg) || null : null;
   const exTargets = example?.example?.targets || [];
   const data = await runFormData(mode === "again" || mode === "staged" || mode === "path" || manualRecipe ? "" : example ? "recipe" : mode, arg,
@@ -132,7 +132,7 @@ export async function viewStart(mode, arg) {
   // to pick (testing an example on every system is rarely what's wanted).
   startState.seenPicks = [];
   startState.firstPicks = example ? startState.picks.splice(0) : [];
-  // A staged start's picks: a machine it made is now one of yours; one to make, made again.
+  // A staged start's picks: a machine it made is now the user's; one to make, made again.
   if (rec) startState.picks.push(...rec.picks.map((p) => ({ where: p.where, kind: p.kind, machine: p.made || p.machine, env: p.env,
     ...(p.make && !p.made ? { make: p.make } : {}) })));
   const images = on.filter((s) => String(s).startsWith("image:")).map((s) => s.slice(6));
@@ -325,7 +325,7 @@ export async function viewStart(mode, arg) {
     if (!step) return "";
     const q = T.text.trim().toLowerCase();
     tbOpts = tbOptions().filter((o) => !q || o.label.toLowerCase().includes(q));
-    // The environments' list has nothing highlighted until you move in it: Enter adds the tag.
+    // The environments' list has nothing highlighted until the user moves in it: Enter adds the tag.
     if (T.hi >= tbOpts.length) T.hi = step === "env" ? -1 : Math.max(0, tbOpts.length - 1);
     if (step !== "env" && T.hi < 0) T.hi = 0;
     const back = (step === "machine" && tbMulti()) || step === "env";
@@ -472,7 +472,7 @@ export async function viewStart(mode, arg) {
     startState.specText = "";
     drawWhere(); drawFoot();
   };
-  // Your machines: each computer's, a row each, its environments as chips beside it.
+  // The user's machines: each computer's, a row each, its environments as chips beside it.
   const haveHtml = (only) => {
     const build = startState.action === "build";
     const lab = startData.lab.length > 1;
@@ -531,7 +531,7 @@ export async function viewStart(mode, arg) {
     return sections || `<p class="muted stnone">${only === "docker" ? "No Docker targets built yet" : "No VMs yet"}: make one (Make one, above), or add one on the <a href="${link("")}">Machines</a> page.</p>`;
   };
   // Make one: a VM machine from a blueprint (found there when it's had already), or a Docker
-  // target built; with an environment if you like.
+  // target built; optionally with an environment.
   const makeHtml = () => {
     const mk = startState.make ||= { kind: "vm", where: state.where, blueprint: "", desktop: "", env: "", target: "" };
     const comps = startData.lab.map((x) => x.w);
@@ -652,7 +652,7 @@ export async function viewStart(mode, arg) {
   };
   // The steps changed (added, moved, removed, or the command made into them): drawn again.
   const editSteps = (f) => { keepOpts(); f(startState.opts); drawOpts(); drawFoot(); };
-  // A pack's file: shown (yours: changed here, saved with the recipe).
+  // A pack's file: shown (a custom one: changed here, saved with the recipe).
   const openFile = async (path, isNew = false) => {
     let text = startState.files[path], editable = !data.from.recipe || !!data.from.editable || isNew;
     if (text === undefined && !isNew) {
@@ -723,7 +723,7 @@ export async function viewStart(mode, arg) {
           data-plpart="${i}:${k}" aria-pressed="${p.on}" title="${p.on ? "Leave it out" : "Run it"}">${esc(p.name)}${sysOf(p.oses)}</button>`).join("")}${ts
         ? `<button type="button" class="plpart try${ts === "on" ? " on" : ""}" data-pltry="${i}" aria-pressed="${ts === "on"}"${ts === "blocked" ? " disabled" : ""}
           title="${ts === "blocked" ? `It installs what ${esc(makers)} makes: tick ${makers.includes(",") ? "one of them" : "it"} first`
-            : `${ts === "on" ? "Leave it out" : "Run it"}: after the build, with nobody at the screen, what it made installed on a fresh machine, started and checked, a screenshot; the machine released after (Review › Install check). To use it yourself: Try it, on the run's page`}">Install check</button>` : ""}</div>` : "";
+            : `${ts === "on" ? "Leave it out" : "Run it"}: after the build, with nobody at the screen, what it made installed on a fresh machine, started and checked, a screenshot; the machine released after (Review › Install check). To try it interactively: Try it, on the run's page`}">Install check</button>` : ""}</div>` : "";
       return `<li class="plrow${r.ticked ? " on" : ""}${r.open ? " open" : ""}" data-plrow="${i}">
         <div class="plhead"><span class="stgrip plgrip" title="Drag to reorder" aria-hidden="true">⠿</span>
           <label class="pltick" title="${r.ticked ? "Leave it out" : "Run it"}"><input type="checkbox" data-pltick="${i}"${r.ticked ? " checked" : ""} aria-label="Run ${esc(r.title)}"></label>
@@ -747,7 +747,7 @@ export async function viewStart(mode, arg) {
       ${!empty || P.looked ? `<div class="pladd"><button type="button" class="linkish" data-pladd="1">+ Add a custom step</button>
 </div>` : ""}`);
   };
-  // Looking at the project: everything it found, as rows, none ticked (your own rows stay).
+  // Looking at the project: everything it found, as rows, none ticked (custom rows stay).
   const lookAtProject = async () => {
     const x = runValues();
     if (!x.git && !x.source) { showStep("source"); msg("what to test first (1)"); return; }
@@ -779,9 +779,9 @@ export async function viewStart(mode, arg) {
     drawPlan();
     if (ex) toast(`wjtest's example ${ex.example} builds this repository: Start › Examples`);
   };
-  // The ticked rows into the run: its steps always; its other fields unless you've changed them
-  // since they were filled (P.applied: what was put there). Then its machines, unless you've
-  // picked them yourself.
+  // The ticked rows into the run: its steps always; its other fields unless the user changed them
+  // since they were filled (P.applied: what was put there). Then its machines, unless the user
+  // picked them by hand.
   const applyPlan = () => {
     const m = mergePlan(P.rows, startData.lab);
     P.left = m.left;
@@ -802,7 +802,7 @@ export async function viewStart(mode, arg) {
     drawWhere(); drawOpts(); drawFoot();
   };
   // The plan's machines, picked as Machines opens (not before: the plan's tab picks nothing),
-  // until you pick or drop one yourself.
+  // until the user picks or drops one.
   const pickForPlan = () => {
     if (P.picksTouched || startState.action !== "build" || !P.rows.some((r) => r.ticked)) return;
     startState.picks = suggestMachines(P.rows, startData.lab).map((g) => g.tick?.p).filter(Boolean).map((p) => ({ ...p }));
@@ -1042,7 +1042,7 @@ export async function viewStart(mode, arg) {
       const x = runValues();
       if (!x.git && !x.source) { showStep("source"); msg("a repository or a folder (1)"); return; }
       if (packFiles().length && x.steps?.some((st) => st.script || (st.files || []).length)) {
-        // A pack's steps read its files, which are in its folder: the recipe runs by its name (yours
+        // A pack's steps read its files, which are in its folder: the recipe runs by its name (a custom one
         // saved first, with what's changed here), on the machines picked.
         const own = !!data.from.editable && x.save === data.from.recipe;
         const name = own ? data.from.recipe : mode === "example" && !Object.keys(startState.files).length ? `example:${arg}` : "";
@@ -1125,7 +1125,7 @@ export async function viewStart(mode, arg) {
     poll();
   };
   // Another source (or branch): what the Plan found was another project's; looked at again on
-  // arriving there (your own rows stay).
+  // arriving there (custom rows stay).
   const sourceChanged = () => {
     if (!P.looked) return;
     P.rows = P.rows.filter((r) => r.own || r.id === "recipe");
@@ -1447,7 +1447,7 @@ export async function viewStart(mode, arg) {
       if (sum) sum.textContent = r.file.split("/").slice(r.pack ? -2 : -1).join("/");
     }, 300);
   };
-  // A recipe: a run's form, or a manual start; machines you have (made ones aren't, yet).
+  // A recipe: a run's form, or a manual start; the machines available (made ones aren't, yet).
   const saveRecipe = async (quiet = false) => {
     keepOpts();
     const name = (document.querySelector("input[name=st-save]")?.value || "").trim();

@@ -399,7 +399,7 @@ async function drawTry(el, r) {
   const m = await tryMachine(r);
   const path = `${r.dir}/artifacts/${a.path}`, name = a.path.split("/").pop();
   const app = (() => { const x = r.options?.try?.app; const v = x && typeof x === "object" ? x[r.target?.os] : x; return v ? String(v).split(/[/\\]/).pop() : ""; })();
-  const how = `${esc(name)} ${INSTALLER_RE.test(name) ? "installed" : "unpacked"} on a fresh ${m ? `<strong>${esc(m)}</strong>` : ""} VM, ${app ? `<code>${esc(app)}</code>` : "its program"} started, then its screen is yours`;
+  const how = `${esc(name)} ${INSTALLER_RE.test(name) ? "installed" : "unpacked"} on a fresh ${m ? `<strong>${esc(m)}</strong>` : ""} VM, ${app ? `<code>${esc(app)}</code>` : "its program"} started, then its screen is handed over for interactive use`;
   const html = `<section class="panel trypanel">${sico("install")}
     <div class="trytext"><strong>Try it</strong><div class="muted">${m ? how : `${esc(name)}: no built ${esc(r.target?.os || "")} VM here to try it on: pick or make one`}</div></div>
     <span class="spacer"></span>

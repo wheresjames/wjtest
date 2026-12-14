@@ -469,5 +469,5 @@ def test_wjtest_runs_with_no_streams_as_under_pythonw(monkeypatch, capsys):
     for name in ("stdin", "stdout", "stderr"):
         monkeypatch.setattr(sys, name, None)
     cli.no_streams()
-    wui.log("opening the UI in your browser")
+    wui.log("opening the UI in the browser")
     assert sys.stdout is not None and sys.stderr is not None and sys.stdin.read() == ""

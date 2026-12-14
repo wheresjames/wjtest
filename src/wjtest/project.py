@@ -42,13 +42,13 @@ _CHECK = {"app", "require", "require_message", "args", "host_env", "env", "comma
 _PREPARE = {"packages", "script", "files", "toolsets", "session_hooks", "restarts"}
 SCHEMA: dict = {
     "project": {"name", "exclude", "gitignore", "output"},
-    "targets": "*",
+    "targets": "*",                # target lists by any name; and reuse, local (not lists)
     "envs": {"*": {"toolsets", "packages", "vcpkg", "base"}},
     "checks": {"dir", "fixtures"},
     "report": {"title", "logo", "accent", "footer", "theme", "pdf", "junit"},
     "network": {"processes", "expect", "system"},
     "vars": "*",
-    "prepare": {"linux": _PREPARE, "windows": _PREPARE, "macos": _PREPARE, "container": _PREPARE},
+    "prepare": {"linux": _PREPARE, "windows": _PREPARE, "macos": _PREPARE | {"tcc"}, "container": _PREPARE},
     "deploy": {"files": None,
                "linux": {"dest", "command", "relogin_on_change", "files"},
                "windows": {"dest", "scripts", "commands", "files"},
@@ -247,3 +247,20 @@ def need(start: Path | None = None) -> Project:
     if not p:
         ui.die(f"no {FILE} here or in a parent directory (run wjtest from the project's folder)")
     return p
+
+
+def local_allowed(project) -> bool:
+    """[targets] local: false says nothing of the project runs on this computer itself (its
+    containers, --on host): only in VMs, which may be this computer's. True without it."""
+    if project is None:
+        return True
+    v = (project.section("targets") or {}).get("local", True)
+    return v is not False and str(v).lower() not in ("false", "no", "0")
+
+
+def refuse_local(project, what: str) -> None:
+    """ui.die when the project says local = false and `what` would run on this computer."""
+    if not local_allowed(project):
+        from . import ui
+        ui.die(f"{what} would run on this computer, and {project.root / 'wjtest.toml'} says [targets] "
+               "local = false (VMs only): name a machine instead, or remove the key to allow it")

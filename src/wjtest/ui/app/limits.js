@@ -21,7 +21,7 @@ function controlHtml(s, ro) {
       step="${s.step}" min="${s.zero ? 0 : s.low ?? ""}" max="${s.high ?? ""}" aria-label="${esc(s.label)}"${s.value == null ? ' title="The default"' : ""}${dis}><span class="sunit">${esc(s.unit)}</span></span>`;
 }
 
-// tester's password: "Your own" asks for it (kept outside config.toml: catalog/passwords.py).
+// tester's password: "Custom" asks for it (kept outside config.toml: catalog/passwords.py).
 const OWN_PW = "guests.password";
 
 function rowHtml(s, ro) {
@@ -89,7 +89,7 @@ export function wireSettings(root, data, ro) {
     if (raw === "") { save(s.key, null); return; }          // emptied: its default again
     const n = Number(raw);
     const low = s.zero ? 0 : s.low;
-    if (!Number.isFinite(n)) { fail(s.key, "A number, please."); return; }
+    if (!Number.isFinite(n)) { fail(s.key, "Enter a number."); return; }
     if (low != null && n < low) { fail(s.key, `At least ${fmt(low)} ${s.unit}.`); return; }
     if (s.zero && n > 0 && s.low != null && n < s.low) { fail(s.key, `0, or at least ${fmt(s.low)} ${s.unit}.`); return; }
     if (s.high != null && n > s.high) { fail(s.key, `At most ${fmt(s.high)} ${s.unit}.`); return; }
@@ -111,7 +111,7 @@ export function wireSettings(root, data, ro) {
     if (b) save(b.dataset.sreset, null);
     if (ev.target.closest("[data-sownpw]")) ownPassword();
   });
-  // Your own: the password first (cancelled: the row as it was), then the choice with it.
+  // Custom: the password first (cancelled: the row as it was), then the choice with it.
   async function ownPassword() {
     const { ownPasswordDialog } = await import("./password.js");
     const cur = await api("/guest-password", { quiet: true }).catch(() => ({}));

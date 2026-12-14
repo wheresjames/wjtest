@@ -18,6 +18,8 @@ const XML = `<node><interface name="${NAME}">
   <method name="Active"><arg type="s" direction="out"/></method>
   <method name="Activate"><arg type="s" direction="in"/></method>
   <method name="SetFullscreen"><arg type="s" direction="in"/><arg type="b" direction="in"/></method>
+  <method name="SetMaximized"><arg type="s" direction="in"/><arg type="b" direction="in"/></method>
+  <method name="Resize"><arg type="s" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
   <method name="Move"><arg type="s" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
   <method name="Pointer"><arg type="i" direction="out"/><arg type="i" direction="out"/></method>
   <method name="PointerMove"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
@@ -44,7 +46,17 @@ function info(w) {
         frame: rect(frame), client: rect(w.frame_rect_to_client_rect(frame)),
         fullScreen: w.is_fullscreen(), minimized: w.minimized,
         normal: NORMAL_TYPES.includes(w.get_window_type()),
+        maximized: maximized(w),
+        // An X11 client's window ("0x1a00003 (xterm)"): its size hints are X's to tell.
+        x11: w.get_client_type() === Meta.WindowClientType.X11 ? (w.get_description() ?? '') : '',
     };
+}
+
+// Maximized both ways: Mutter 49's is_maximized(), else the two properties before it.
+function maximized(w) {
+    if (typeof w.is_maximized === 'function')
+        return w.is_maximized();
+    return Boolean(w.maximized_horizontally && w.maximized_vertically);
 }
 
 function windows() {
@@ -81,6 +93,26 @@ class Service {
             w.make_fullscreen();
         else if (w)
             w.unmake_fullscreen();
+    }
+
+    SetMaximized(id, on) {
+        const w = byId(id);
+        if (!w)
+            return;
+        // Mutter up to 48 takes which ways (MaximizeFlags); 49 dropped the flags.
+        const both = Meta.MaximizeFlags?.BOTH;
+        if (on)
+            both === undefined ? w.maximize() : w.maximize(both);
+        else
+            both === undefined ? w.unmaximize() : w.unmaximize(both);
+    }
+
+    Resize(id, width, height) {
+        const w = byId(id);
+        if (w) {
+            const f = w.get_frame_rect();
+            w.move_resize_frame(true, f.x, f.y, width, height);
+        }
     }
 
     Move(id, x, y) {

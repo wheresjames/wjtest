@@ -119,7 +119,7 @@ def run(vm: qemu.VM, layout: config.Layout, file: str, fname: str, dest: str, t:
                   command=f"wjtest open {vm.g.ref} --file {file} --install --check" + (" --hand-over" if hand_over else "")) as rec:
         rec.rc = check(vm, layout, file, fname, dest, out, t)
         if hand_over:
-            say(f"{vm.g.ref} stays up for you: its screen is in Running (released when you're done, or when it's idle)")
+            say(f"{vm.g.ref} stays up for interactive use: its screen is in Running (released when closed there, or when idle)")
     reporting.finish(root, "check", None)        # never fails the run: a warning at worst
     return rec.rc
 

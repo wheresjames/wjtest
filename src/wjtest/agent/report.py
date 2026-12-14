@@ -12,7 +12,10 @@ report shows them as its Checks section. In the check bundle next to the runner:
     sys.exit(r.exit_code())
 
 Each check's progress goes to wjtest's UI as it starts (progress.report), when r knows how
-many there are (total=, or the count of `plan`). Standard library only.
+many there are (total=, or the count of `plan`). With the session's driver (driver=), a check
+that fails says which window had the focus when it ended, and which windows appeared while it
+ran (an update notifier taking the focus explains most focus-dependent failures). Standard
+library only.
 
 The file, wjtest-results/1:
 
@@ -61,6 +64,7 @@ class Check:
         self.seconds = 0.0
         self.network = None              # what the VM's network did during it (write() fills it in)
         self.marks = (None, None)
+        self.windows_before = None       # the session's windows at its start (with a driver)
 
     def note(self, text):
         self.details.append(str(text))
@@ -124,10 +128,12 @@ class Check:
 
 
 class Results:
-    def __init__(self, out, info=None, total=None, network=True):
+    def __init__(self, out, info=None, total=None, network=True, driver=None):
         """network: each check's network use, in a VM wjtest watches (marks at its start and
-        end; nothing elsewhere)."""
+        end; nothing elsewhere). driver: the session's (drivers.get()), for what a failed
+        check's notes say about the windows."""
         self.out = out
+        self.driver = driver
         self.info = dict(info or {})
         self.total = total
         self.checks = []
@@ -152,6 +158,7 @@ class Results:
             n = len(self.checks)
             _progress(100 * n / self.total, f"{cid} ({n + 1}/{self.total}): {name}")
         start = self._mark()
+        c.windows_before = self._windows()
         t0 = time.monotonic()
         try:
             yield c
@@ -163,11 +170,48 @@ class Results:
         finally:
             c.seconds = time.monotonic() - t0
             c.marks = (start, self._mark() if start else None)
+            self._window_notes(c)
             self.checks.append(c)
 
     def add(self, check):
         """A check run some other way (the runner's own loop)."""
+        self._window_notes(check)
         self.checks.append(check)
+
+    def _windows(self):
+        """The session's windows (the driver's clients()), None without a driver that lists them."""
+        clients = getattr(self.driver, "clients", None)
+        if clients is None:
+            return None
+        try:
+            return set(clients())
+        except Exception:  # noqa: BLE001 - only ever a note's worth
+            return None
+
+    def _window_notes(self, c):
+        """A failed check's notes: the window with the focus as it ended, and the windows that
+        appeared while it ran. Never fails the check itself."""
+        d = self.driver
+        if d is None or c.result not in ("FAIL", "ERROR"):
+            return
+
+        def describe(wid):
+            title, app = d.title(wid), d.app(wid)
+            return f"{title!r}" + (f" ({app})" if app else "")
+        try:
+            wid = d.active_window()
+            c.note(f"the focus, as it ended: {describe(wid)}" if wid else "the focus, as it ended: no window")
+        except Exception as e:  # noqa: BLE001
+            c.note(f"the focus, as it ended: unknown ({type(e).__name__}: {e})")
+        before = getattr(c, "windows_before", None)
+        if before is None:
+            return
+        try:
+            new = sorted((self._windows() or set()) - before)
+            if new:
+                c.note("windows that appeared during it: " + ", ".join(describe(w) for w in new))
+        except Exception:  # noqa: BLE001
+            pass
 
     def counts(self):
         out = {"PASS": 0, "FAIL": 0, "SKIP": 0, "ERROR": 0}

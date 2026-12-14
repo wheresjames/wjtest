@@ -183,9 +183,9 @@ async def serve(layout: config.Layout, *, ui: bool = True) -> None:
     asyncio.get_running_loop().run_in_executor(None, tray_default)
     with contextlib.suppress(Exception):       # macOS only (nodemac needs pwd)
         from ..sharing import nodemac
-        note = nodemac.firewall_note()
-        if note:
-            print(f"wjtestd: {note}", flush=True)
+        for note in (nodemac.firewall_note(), nodemac.keep_awake()):
+            if note:
+                print(f"wjtestd: {note}", flush=True)
     # An update switched to (POST /daemon/update): this start confirms it (its watchdog stops).
     from ..sharing import nodeupdate
     for rec in nodeupdate.started(layout):

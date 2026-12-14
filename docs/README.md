@@ -1,13 +1,13 @@
 # wjtest documentation
 
 wjtest runs and checks desktop applications on other desktops: Linux desktops in containers;
-Linux, Windows and macOS in virtual machines; and real computers. You work from your own
-computer, in your project's directory, with one command line tool and a web console. When you
-need more machines than your own computer can run, you add a shared test machine (a *node*)
-and use its machines the same way.
+Linux, Windows and macOS in virtual machines; and real computers. Work starts on the developer's
+computer, in the project's directory, with one command line tool and a web console. When
+more machines are needed than that computer can run, a shared test machine (a *node*) is added
+and its machines are used the same way.
 
 ```
-                         ┌──────────────── you ────────────────┐
+                         ┌─────────────── user ────────────────┐
                          │  wjtest (CLI)    web UI    tray/widget │
                          └──────────────────┬──────────────────┘
                                             │
@@ -28,7 +28,7 @@ New to wjtest? Read these in order:
 2. [Installing](installing.md): one script on Linux, macOS, Windows and a Raspberry Pi.
 3. [First steps](first-steps.md): add a machine, start a VM, run a project's checks on it.
 
-Then pick your path:
+Then pick a path:
 
 ```
   "I want to test my app on many desktops"   ──► Projects ──► Writing checks ──► Containers
@@ -48,7 +48,7 @@ Then pick your path:
   of build tools.
 - [Runs](runs.md): `wjtest run`, any command on any target, recorded, with or without a
   `wjtest.toml`.
-- [Suggest](suggest.md): what Start's **Plan** finds in a project, and how the steps you tick
+- [Suggest](suggest.md): what Start's **Plan** finds in a project, and how the ticked steps
   become the run.
 - [Reports](reports.md): the report every run ends with, its PDF, its sections and branding,
   and the results format.
@@ -62,7 +62,7 @@ Then pick your path:
 - [The workbench](workbench.md): VMs on any layer, saved layers, checkpoints, and looking
   inside disks.
 - [Blueprints](blueprints.md): what machines and container targets are made from, and how to
-  write, change and share your own.
+  write, change and share custom ones.
 - [Physical machines](physical-machines.md): tests on real computers (Linux, macOS, Windows,
   Raspberry Pi) instead of VMs.
 - [macOS](macos.md): wjtest on a Mac, and macOS VMs.
@@ -76,14 +76,14 @@ Then pick your path:
 ## AI agents
 
 - [AI agents](agents.md): the guide for them, the MCP server, what they may do and how they
-  ask you, `--json`, exit statuses, `--dry-run` and `--detach`.
+  ask the user, `--json`, exit statuses, `--dry-run` and `--detach`.
 
 ## The service and its console
 
 - [The daemon: wjtestd](daemon.md): leases, holds, jobs, the build queue, progress.
 - [The web UI, the tray and the widget](web-ui.md): every page and what it does.
-- [Sharing and nodes](sharing.md): sharing your machines, using someone else's, where tests
-  run, the UI on your phone, the host's own screen.
+- [Sharing and nodes](sharing.md): sharing machines, using someone else's, where tests
+  run, the UI on a phone, the host's own screen.
 - [Security](security.md): what wjtest protects, how, and what it doesn't.
 
 ## Reference

@@ -18,7 +18,7 @@ import { refreshSoon } from "./theme.js";
 // or a shell to look around in.
 // Containers on another computer are its admins' (the daemon refuses the others): Start shows,
 // disabled, saying so, to anyone else.
-// Whether you're an admin there: its /info says (asked once per computer, by knowAdmin()).
+// Whether this computer is an admin there: its /info says (asked once per computer, by knowAdmin()).
 const adminOn = {};
 export const adminThere = () => !state.where || !!adminOn[state.where];
 export async function knowAdmin() {

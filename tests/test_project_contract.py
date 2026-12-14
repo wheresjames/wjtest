@@ -114,6 +114,50 @@ def test_container_images_get_the_hooks(tmp_path):
     assert container.prepare_section(p)["session_hooks"] == []                # unless the container's says
 
 
+# ---- macOS: session hooks and tcc ----------------------------------------------------------------
+
+class _MacVM:
+    def __init__(self):
+        self.cmds, self.staged = [], []
+
+    def rsync(self, *a):
+        from pathlib import Path
+        self.staged = sorted(p.name for p in Path(a[-2].rstrip("/")).iterdir())
+        return True
+
+    def ssh(self, cmd, **kw):
+        self.cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0)
+
+
+def test_macos_grants_and_hooks_go_in_after_the_script(tmp_path):
+    sec = {"script": "p.sh", "session_hooks": ["wjtest/player.sh"],
+           "tcc": [{"service": "Microphone", "client": "~/.local/bin/my app"},
+                   {"service": "kTCCServiceScreenCapture", "client": "com.example.App"}]}
+    assert prepare.tcc(sec) == [("kTCCServiceMicrophone", "/Users/tester/.local/bin/my app"),
+                                ("kTCCServiceScreenCapture", "com.example.App")]
+    vm = _MacVM()
+    (tmp_path / "stage").mkdir()
+    prepare._macos(vm, tmp_path / "stage", sec, project_name="demo")
+    assert vm.staged == [".wjtest-com.wjtest.session.plist", ".wjtest-tcc-grant.sh", ".wjtest-wjtest-session.sh"]
+    script, grant, hooks = vm.cmds
+    assert "sh p.sh" in script
+    assert "tcc-grant.sh kTCCServiceMicrophone '/Users/tester/.local/bin/my app' kTCCServiceScreenCapture com.example.App" in grant
+    assert "/Library/LaunchAgents/com.wjtest.session.plist" in hooks
+    assert "wjtest/player.sh '/Library/Application Support/wjtest/session.d/demo-player.sh'" in hooks
+
+
+def test_a_wrong_tcc_entry_is_said(tmp_path):
+    assert prepare.tcc({"tcc": {"service": "AudioCapture", "client": "ssh"}}) == [
+        ("kTCCServiceAudioCapture", "/usr/libexec/sshd-keygen-wrapper"), ("kTCCServiceAudioCapture", "/usr/libexec/sshd-session")]
+    with pytest.raises(ui.Fatal, match="isn't a TCC service"):
+        prepare.tcc({"tcc": [{"service": "Mic phone", "client": "/x"}]})
+    with pytest.raises(ui.Fatal, match="a table"):
+        prepare.tcc({"tcc": ["Microphone"]})
+    assert not project.unknown_keys({"prepare": {"macos": {"tcc": []}}})
+    assert not prepare._only_tools({"toolsets": ["c"], "tcc": [{"service": "Camera", "client": "/x"}]})
+
+
 # ---- Windows ------------------------------------------------------------------------------------
 
 def test_windows_deploy_script_sets_the_compiler_up_and_stops_on_a_failure():

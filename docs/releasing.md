@@ -76,7 +76,7 @@ wjtest run release-check-windows --src build/release/<stamp>/src --yes
 ```
 
 The files and logs stay in `build/release/<stamp>/` (`summary.txt`, `logs/`); delete old ones
-when you're done with them.
+when no longer needed.
 
 It never pushes, tags or uploads anything.
 
@@ -93,7 +93,7 @@ It never pushes, tags or uploads anything.
 | `check-macos` | macOS 15 | `tools/release/check-macos.sh`, with the tap's formula (`<owner>/homebrew-tap`) when the tap exists |
 | `release` | Ubuntu | Tags only, after all of the above pass: build provenance attestations for the files, then a **draft** GitHub Release with them and `SHA256SUMS` |
 
-- **A pushed tag `v*`** runs all of it. The Release stays a draft until you publish it on
+- **A pushed tag `v*`** runs all of it. The Release stays a draft until it is published on
   GitHub.
 - **Run workflow** (Actions, by hand) builds and checks without a Release; the files are
   the run's `release-files` artifact.
@@ -104,7 +104,7 @@ It never pushes, tags or uploads anything.
 
 ## Publishing
 
-1. `tools/release-check` passes (on the commit you'll tag).
+1. `tools/release-check` passes (on the commit to be tagged).
 2. Bump `PROJECT.txt` if needed, commit, tag `v<version>`, push the commit and then the tag.
 3. The release workflow builds, checks and makes the draft Release. Look at it, then publish it.
 4. The Homebrew tap's formula: the Release's source package as `url`

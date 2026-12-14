@@ -88,6 +88,10 @@ def parse(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
                                                        "a VM: leave it running")
     p.add_argument("--desktop", action="store_true", help="run the target's desktop too (its screen on the Docker page)")
     p.add_argument("--copy", action="store_true", help="work on a copy of this folder, not the folder itself")
+    p.add_argument("--map", choices=("webdav", "sync", "nfs"),
+                   help="a macOS VM: how the folder is mapped in: nfs (the default: its NFS client), "
+                        "webdav (its WebDAV client), sync (WebDAV, and a copy of its files at ~/sync/<name> "
+                        "kept up to date by wjtest-sync); each has wjtest-remount")
     p.add_argument("--root", action="store_true", help="as root, not as the current user")
     p.add_argument("--shell", metavar="PATH", help="the shell (default: bash if there, else sh)")
     return p.parse_args(argv), cmd
@@ -118,7 +122,7 @@ def resolve(e: str, on: str) -> tuple[str | None, str]:
         ui.die(f"no machine, environment or Docker target {on} here."
                + (f" Machines (VMs): {', '.join(vms)}." if vms else "")
                + f" Docker targets, named after their desktop: {', '.join(cp.TARGETS)}"
-               + _image_hint(on) + "; any image: --on image:<ref> (or just debian:13, fedora:45...)")
+               + _image_hint(on) + "; any image: --on image:<ref> (or a short name: debian:13, fedora:45...)")
     image = cp.image_name(on)
     if subprocess.run([e, "image", "inspect", image], capture_output=True).returncode != 0:
         ui.log(f"building the {on} image (first use)")
@@ -128,7 +132,7 @@ def resolve(e: str, on: str) -> tuple[str | None, str]:
 
 
 def _user_name() -> str:
-    """Your user name, as a container's passwd takes it (letters, digits, . _ -)."""
+    """The current user's name, as a container's passwd takes it (letters, digits, . _ -)."""
     import getpass
     try:
         n = getpass.getuser()
@@ -251,7 +255,7 @@ def run(argv: list[str]) -> int:
         uid, gid = ("0", "0") if a.root else (util.container_ids() if not hostos.WINDOWS else ("0", "0"))
         subprocess.run([e, *ex, f"mkdir -p {HOME} {shlex.quote(inside)} && chown {uid}:{gid} {HOME}"], capture_output=True)
         if str(uid) != "0":
-            # A name for your user id there (else the prompt says "I have no name!"): yours.
+            # A name for the user's id there (else the prompt says "I have no name!"): the user's own.
             who = shlex.quote(_user_name())
             subprocess.run([e, *ex, f"getent passwd {uid} >/dev/null || echo {who}:x:{uid}:{gid}:{who}:{HOME}:/bin/sh >>/etc/passwd; "
                                     f"getent group {gid} >/dev/null || echo {who}:x:{gid}: >>/etc/group"], capture_output=True)
@@ -333,7 +337,7 @@ def is_vm(on: str) -> bool:
     node, local = nodes.split(on, layout)
     if node:
         return True
-    name = aliases.resolve(on.partition("/")[0], "vm")          # <machine>/<name>: a VM of your own on it
+    name = aliases.resolve(on.partition("/")[0], "vm")          # <machine>/<name>: a named VM on it
     return name in machines.names() and (name not in cp.TARGETS or "/" in on)
 
 
@@ -394,7 +398,8 @@ def prompt_env(label: str) -> str:
 
 
 def vm_shell(vm, dest: str, windows: bool, shell: str | None, cmd: list[str], *, port: int = 0,
-             extra: tuple[str, ...] = (), mac: bool = False, label: str = "", drive: str = "") -> int:
+             extra: tuple[str, ...] = (), mac: bool = False, label: str = "", drive: str = "",
+             mac_map: str = "nfs") -> int:
     """A shell (or the command) in the VM, in the copy or the mapped folder; its exit code. With
     a port, the folder is mounted over this connection first (sshmap.py): at dest (Linux, under
     the home folder) or as the drive (Windows), and on Linux unmounted when the shell ends. A
@@ -422,8 +427,8 @@ def vm_shell(vm, dest: str, windows: bool, shell: str | None, cmd: list[str], *,
         else:
             run = (prompt_env(label) if label else "") + (shlex.quote(shell) if shell else '"${SHELL:-/bin/sh}"') + " -l"
         if port:
-            where = f'"$HOME"/{shlex.quote(dest)}'
-            mount, unmount = ((sshmap.mac_mount(port, dest), sshmap.mac_unmount(dest)) if mac
+            where = sshmap.mac_start(dest, mac_map) if mac else f'"$HOME"/{shlex.quote(dest)}'
+            mount, unmount = ((sshmap.mac_mount(port, dest, mac_map), sshmap.mac_unmount(dest)) if mac
                               else (sshmap.linux_mount(port, dest), sshmap.linux_unmount(dest, port)))
             remote = f"{mount}; cd {where} && {run}; wjrc=$?; {unmount}; exit $wjrc"
         else:
@@ -573,6 +578,11 @@ def open_in(vm, a, cmd: list[str], how: str, folder: Path, layout, ref: str, at:
     if how == "ssh":
         map_how(at, vm.g)        # known only now (a name the node resolved): refused as before
     windows = vm.g.windows
+    mac_map = getattr(a, "map", None)
+    if mac_map and not (how == "ssh" and vm.g.macos):
+        ui.die("--map is for a macOS VM's mapped folder (webdav, sync or nfs)"
+               + ("; --copy copies it in instead" if how == "copy" else ""))
+    mac_map = mac_map or "nfs"
     if not vm.wait_ssh(900 if windows else 300):
         ui.die(f"{ref}: no SSH after boot")
     port, extra, served = 0, (), None
@@ -590,25 +600,33 @@ def open_in(vm, a, cmd: list[str], how: str, folder: Path, layout, ref: str, at:
             mac = vm.g.macos
             if not mac:
                 sshmap.ensure_sshfs(vm, layout, windows)
-            served, port = sshmap.Served(folder, dav=mac), sshmap.pick_port()
+            served = sshmap.Served(folder, dav=mac and mac_map != "nfs", nfs=mac and mac_map == "nfs",
+                                   listing=(lambda: files_of(folder)) if mac and mac_map == "sync" else None)
+            port = sshmap.pick_port()
             extra = sshmap.forward(served, port)
             dest = (drive or sshmap.DRIVE) + "\\" if windows else sshmap.linux_dest(folder)
             where = dest if windows else f"~/{dest}"
+            name = folder.name or "root"
             said = (f"{folder} mapped in at {where} over SSH (what changes there changes here; "
-                    + ("macOS runs nothing from it (it mounts WebDAV noexec): build into a folder of the VM's own, "
-                       f"e.g. cmake -B ~/build/{folder.name or 'root'})" if mac else
+                    + (f"macOS runs nothing from it (it mounts {'NFS' if mac_map == 'nfs' else 'WebDAV'} noexec): "
+                       f"build into a folder of the VM's own, e.g. cmake -B ~/build/{name}" if mac else
                        "every file goes over the network: build into a folder of the VM's own)"))
+            if mac:
+                said += {"webdav": "; wjtest-remount mounts it afresh, if a file there reads as it was before)",
+                         "sync": f"; a copy at ~/{sshmap.sync_dest(dest)} to build from, the shell in it: "
+                                 "wjtest-sync brings it up to date, one way; wjtest-remount mounts the folder afresh)",
+                         "nfs": "; over NFS; wjtest-remount mounts it afresh)"}[mac_map]
         ui.log(f"{ref}: {said}{said_after}")
         ui.emit({"vm": ref, **(emit or {}), "folder": where})
         return vm_shell(vm, dest, windows, a.shell, cmd, port=port, extra=extra, mac=how == "ssh" and vm.g.macos,
-                        label="/".join(ref.split("/")[:2]) if at else "", drive=drive)
+                        label="/".join(ref.split("/")[:2]) if at else "", drive=drive, mac_map=mac_map)
     finally:
         if served:
             served.close()
 
 
 def own_vm(on: str):
-    """--on naming a VM of your own, <machine>/<name> or <env>@vm:<machine>/<name> (an alias of
+    """--on giving a named VM, <machine>/<name> or <env>@vm:<machine>/<name> (an alias of
     either): (its ref, the environment it's on: vmenvs.Named, or None). None: not one (a fresh
     VM is leased)."""
     from ..catalog import aliases
@@ -639,7 +657,7 @@ def own_vm(on: str):
 
 
 def run_own(a, cmd: list[str], ref: str, named) -> int:
-    """wjtest term on a VM of your own by name (<machine>/<name>, <env>@vm:<machine>/<name>): made
+    """wjtest term on a named VM (<machine>/<name>, <env>@vm:<machine>/<name>): made
     the first time, kept (its layer, the environment's, built first when missing), started when
     it's stopped, joined when it's running; never removed when the shell ends (wjtest vm discard
     does). The folder goes in as for a leased one; a Windows VM running with another folder as W:
@@ -665,7 +683,7 @@ def run_own(a, cmd: list[str], ref: str, named) -> int:
     if named and not made:
         key = vmenvs.ensure(named, layout, c)       # the environment as it is (term builds no project layer)
     elif named:
-        # Made on the environment as it was: said, not replaced (it's yours, with what you did in it).
+        # Made on the environment as it was: said, not replaced (it's the user's, with what was done in it).
         with contextlib.suppress(ui.Fatal, ValueError):
             now = vmenvs.chain_key(guests.load(named.machine, layout), [lv["request"] for lv in named.levels] or [named.request])
             have = g.instance_meta().get("layer") or ""
@@ -683,7 +701,9 @@ def run_own(a, cmd: list[str], ref: str, named) -> int:
     else:
         argv = ["vm", "up", ref, "--keep", *(["--layer", key] if key else []),
                 *(["--share", str(folder), "--share-rw"] if how == "virtiofs" else [])]
-        ui.log(f"{ref}: {'starting it' if made else 'making it' + (f' on {named.env}' if named else '')} (persistent)")
+        why = guests.stop_note(g.instance_meta()) if made else ""
+        ui.log(f"{ref}: {'starting it' if made else 'making it' + (f' on {named.env}' if named else '')} (persistent)"
+               + (f"; it {why}" if why else ""))
         if c.run_job(argv) != 0:
             ui.die(f"{ref} did not start")
         g = guests.load(ref, layout)
@@ -698,7 +718,7 @@ def run_own(a, cmd: list[str], ref: str, named) -> int:
 
 
 def remote_name(you: str, name: str) -> str:
-    """A VM of your own's name on a node: lowercase, and starting with your computer's name there
+    """A named VM's name on a node: lowercase, and starting with this computer's name there
     (the node adds it: two computers' VMs never collide), so the same name finds it again."""
     name = name.strip().lower()
     mine = f"{you.replace('_', '-')}-"
@@ -706,7 +726,7 @@ def remote_name(you: str, name: str) -> str:
 
 
 def run_own_remote(a, cmd: list[str], node: str, ref: str, named) -> int:
-    """wjtest term on a VM of your own by name on a node (<node>/<machine>/<name>,
+    """wjtest term on a named VM on a node (<node>/<machine>/<name>,
     <env>@vm:<node>/<machine>/<name>): made the first time (kept, on the environment's layer
     there, built first when missing), started when it's stopped, joined when it's running. Its
     name there starts with this computer's name on the node, as the node gives it. The folder
@@ -758,7 +778,8 @@ def run_own_remote(a, cmd: list[str], node: str, ref: str, named) -> int:
         if info.get("os") == "windows":
             drive = "X:"             # W: may be another terminal's, mapped over its own connection
     elif made:
-        ui.log(f"{ref}: starting it (persistent)")
+        why = guests.stop_note(info)
+        ui.log(f"{ref}: starting it (persistent)" + (f"; it {why}" if why else ""))
         if c.follow(ask("POST", f"/instances/{machine}/{inst}/start", {}), at) != 0:
             ui.die(f"{ref} did not start")
     else:

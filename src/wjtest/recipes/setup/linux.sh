@@ -197,9 +197,59 @@ disable-user-extensions=false
 
 [org/gnome/desktop/notifications]
 show-banners=false
+
+[org/gnome/software]
+download-updates=false
+download-updates-notify=false
+allow-updates=false
 EOF
 fi
 wjtest-gnome-extensions   # enabled-extensions, with dconf update
+
+# ---- no update prompts --------------------------------------------------------------------
+# A test machine is a fixed image: nothing in it looks for updates or offers an upgrade. Their
+# windows pop up mid-run and take the focus from the window under test (Ubuntu 24.04's "Ubuntu
+# 26.04.1 LTS Upgrade Available" failed a focus check once in three runs), and a crash
+# reporter's dialog does the same. Disabled, not removed: removing update-notifier would take
+# Ubuntu's desktop metapackage with it.
+for entry in update-notifier ubuntu-advantage-notification org.kde.discover.notifier org.gnome.Software \
+             gnome-software-service apport-gtk; do
+  f=/etc/xdg/autostart/$entry.desktop
+  if [ -f "$f" ] && ! grep -q '^Hidden=true' "$f"; then
+    sed -i '/^\[Desktop Entry\]/a Hidden=true' "$f"
+  fi
+done
+if [ -f /etc/update-manager/release-upgrades ]; then
+  sed -i 's/^Prompt=.*/Prompt=never/' /etc/update-manager/release-upgrades
+fi
+# Ubuntu's upgrade window comes from systemd user units, not autostart: a path unit watching
+# this flag starts check-new-release-gtk in every session.
+rm -f /var/lib/ubuntu-release-upgrader/release-upgrade-available
+if [ -d /etc/apt/apt.conf.d ]; then
+  cat >/etc/apt/apt.conf.d/99wjtest-no-updates <<'EOF'
+APT::Periodic::Update-Package-Lists "0";
+APT::Periodic::Download-Upgradeable-Packages "0";
+APT::Periodic::Unattended-Upgrade "0";
+EOF
+fi
+if [ -f /etc/default/apport ]; then
+  sed -i 's/^enabled=.*/enabled=0/' /etc/default/apport
+fi
+if command -v systemctl >/dev/null; then
+  for unit in unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer apport.service \
+              dnf-makecache.timer packagekit-offline-update.service; do
+    systemctl disable --now "$unit" >/dev/null 2>&1 || true
+  done
+  for unit in update-notifier-release update-notifier-crash update-notifier-livepatch; do
+    if [ -f "/usr/lib/systemd/user/$unit.path" ]; then
+      systemctl --global mask "$unit.path" "$unit.service" >/dev/null 2>&1 || true
+    fi
+  done
+fi
+# Snaps refresh themselves and say so ("Pending update of ..."): held for good (snapd 2.58+).
+if command -v snap >/dev/null; then
+  snap refresh --hold >/dev/null 2>&1 || true
+fi
 
 install -d -o $user -g $user "$home/.config" "$home/.cache" "$home/.cache/wjtest"
 echo yes >"$home/.config/gnome-initial-setup-done"

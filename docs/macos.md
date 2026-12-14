@@ -1,6 +1,6 @@
 # macOS
 
-wjtest runs on a Mac with Apple silicon in every role it has on Linux: as your own computer
+wjtest runs on a Mac with Apple silicon in every role it has on Linux: as a development computer
 (CLI, daemon, UI, tray), with Linux desktop containers, with Linux and Windows VMs, as a shared
 node, and with macOS itself as a test machine, in VMs or on a real Mac.
 
@@ -39,7 +39,7 @@ wjtest doctor                               # says what's missing, as one `brew 
 
 The Linux desktop targets run in Colima's Docker.
 
-- Colima shares your home directory. A project elsewhere needs `colima start --mount
+- Colima shares the home directory. A project elsewhere needs `colima start --mount
   <dir>:w`.
 - Images are built for arm64. `WJTEST_CONTAINER_PLATFORM=linux/amd64` builds them for amd64
   instead, through Rosetta (`softwareupdate --install-rosetta`, then `colima start
@@ -84,7 +84,7 @@ the base (no extra space). This is the same split Linux and Windows machines hav
 wjtest's setup changes, **Rebuild setup** (`wjtest vm setup <machine>`) makes a new
 version on the same base in a few minutes, without installing macOS or going through Setup
 Assistant again. **Rebuild base** (`wjtest vm update`) starts again from the restore image.
-`WJTEST_IPSW=<file>` uses a restore image you downloaded already.
+`WJTEST_IPSW=<file>` uses an already downloaded restore image.
 
 ### Setting one up by hand
 
@@ -93,20 +93,20 @@ wjtest machine add macos-26 --by-hand
 ```
 
 Or tick **Set it up by hand** in **Add machine**. macOS still installs by itself; then the
-build waits on its install screen (the Machines page opens it), where Setup Assistant is yours:
-your language and region, an Apple Account if you want one, and so on. Two things it needs:
+build waits on its install screen (the Machines page opens it), where Setup Assistant is done by hand:
+language and region, an optional Apple Account, and so on. Two things it needs:
 
 1. **The account `tester`, password `tester`.** wjtest's setup and its tests use it. (A
    password chosen in Sign-in… replaces `tester` in the setup layer: [Sign-in](machines.md#sign-in-testers-password).)
 2. **One line in Terminal** (Finder › Applications › Utilities), shown on the install screen,
    something like `curl -fsSL http://192.168.64.1:51234/bootstrap | sudo sh`. **Type it in**
-   types it into the Mac's screen for you. It lets wjtest in, and wjtest carries on by itself:
+   types it into the Mac's screen. It lets wjtest in, and wjtest carries on by itself:
    its setup, System Integrity Protection off, its permissions, and the disk becomes the
    machine's base.
 
 **Stop install** ends it, keeping nothing. A blueprint can ask for this itself with
 `access.kind = "bootstrap"`. On a macOS 27 Mac, a machine set up by hand isn't provisioned
-by Virtualization.framework: you see Setup Assistant as on a new Mac.
+by Virtualization.framework: Setup Assistant shows as on a new Mac.
 
 Using them:
 
@@ -120,6 +120,13 @@ Using them:
   doesn't reach the UI; the check's own steps do.
 - Projects use `[prepare.macos]`, `[deploy.macos]` and `[check.macos]` (see
   [Projects](projects.md)).
+- **No sound card**, unless the machine asks for one: `sound = true` in its definition
+  (`~/.config/wjtest/machines/<name>.toml`, or **Sound** on the VM page's Hardware tab and the
+  machine's **Hardware…**) gives its leases a virtio sound card that plays
+  through the Mac's own output, so an app can play sound and a check can capture it (a Core
+  Audio tap). Output only: no microphone. Its leases may not resume from a saved state; when
+  saving fails with it, wjtest notes that for the layer and its leases boot instead (a
+  minute or two slower).
 
 ## A real Mac as a test machine
 
@@ -150,7 +157,7 @@ Options:
 
 | Option | Effect |
 |---|---|
-| `--password <pw>` (or `--password -` to read stdin) | The `wjtest` user's password. Without it, a password automatic login already has is kept, else a random one is set and printed once. Changing it for an existing user asks for your admin password (macOS's secure token). |
+| `--password <pw>` (or `--password -` to read stdin) | The `wjtest` user's password. Without it, a password automatic login already has is kept, else a random one is set and printed once. Changing it for an existing user asks for an admin password (macOS's secure token). |
 | `--no-autologin` | Don't log the user in at boot. |
 | `--no-containers` | No Colima for the node. |
 | `--screen` | Put the node's own desktop on the UI's Screen tab (Running): Screen Sharing on with a VNC password wjtestd holds, and a `pf` rule so it's reachable only through wjtestd. |

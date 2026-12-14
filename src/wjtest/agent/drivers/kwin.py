@@ -35,7 +35,16 @@ function info(w) {
   if (!w) return null;
   return {id: String(w.internalId), caption: w.caption, app: w.resourceClass,
           frame: rectOf(w.frameGeometry), client: rectOf(w.clientGeometry),
-          fullScreen: w.fullScreen, minimized: w.minimized, normal: w.normalWindow || w.dialog};
+          fullScreen: w.fullScreen, minimized: w.minimized, normal: w.normalWindow || w.dialog,
+          maximized: maximized(w)};
+}
+// Maximized both ways: KWin's maximizeMode where scripts see it (3: both), else the frame
+// filling the area a maximized window gets.
+function maximized(w) {
+  if (typeof w.maximizeMode === "number") return w.maximizeMode === 3;
+  const a = workspace.clientArea(KWin.MaximizeArea, w), g = w.frameGeometry;
+  return Math.abs(g.x - a.x) < 2 && Math.abs(g.y - a.y) < 2 && Math.abs(g.width - a.width) < 2
+    && Math.abs(g.height - a.height) < 2;
 }
 function byId(id) { return workspace.windowList().find(w => String(w.internalId) === id) || null; }
 """
@@ -165,6 +174,11 @@ class KWinDriver:
         c = self._info(wid)["client"]
         return Rect(round(c["x"]), round(c["y"]), round(c["w"]), round(c["h"]))
 
+    def frame_rect(self, wid: int) -> Rect:
+        """The whole window as drawn, KWin's decoration included."""
+        f = self._info(wid)["frame"]
+        return Rect(round(f["x"]), round(f["y"]), round(f["w"]), round(f["h"]))
+
     def frame_extents(self, wid: int) -> tuple[int, int, int, int]:
         w = self._info(wid)
         f, c = w["frame"], w["client"]
@@ -190,13 +204,27 @@ class KWinDriver:
 
     def states(self, wid: int) -> set[str]:
         w = self._info(wid)
-        return {s for s, on in (("FULLSCREEN", w["fullScreen"]), ("HIDDEN", w["minimized"])) if on}
+        out = {s for s, on in (("FULLSCREEN", w["fullScreen"]), ("HIDDEN", w["minimized"])) if on}
+        return out | ({"MAXIMIZED_VERT", "MAXIMIZED_HORZ"} if w.get("maximized") else set())
 
     def set_fullscreen(self, wid: int, on: bool) -> None:
         uuid = self._uuids.get(wid)
         self.script(f"const w = byId({json.dumps(uuid)}); if (w) w.fullScreen = {'true' if on else 'false'}; return true;")
 
+    def set_maximized(self, wid: int, on: bool) -> None:
+        uuid = self._uuids.get(wid)
+        flag = "true" if on else "false"
+        self.script(f"const w = byId({json.dumps(uuid)}); if (w) w.setMaximize({flag}, {flag}); return true;")
+
     # ---- input and screenshots ----------------------------------------------------------
+
+    def click(self, x: int, y: int) -> None:
+        """A left click at (x, y)."""
+        if self.screen:
+            return self.screen.click(x, y)
+        self._pointer_to(x, y)
+        time.sleep(0.05)
+        self._ydotool("click", "0xC0")  # left button down and up
 
     def drag(self, x: int, y: int, dx: int, dy: int) -> None:
         if self.screen:

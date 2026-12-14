@@ -7,7 +7,7 @@
 //                                          install macOS into D; prints "progress <0..1>" lines
 //   wjtest-vz run --dir D --control SOCK [--vnc-socket SOCK] [--forward HOST:GUEST]...
 //                 [--mac M] [--recovery] [--restore STATE] [--cpus N] [--memory-mib N] [--pid FILE]
-//                 [--network off] [--capture FILE] [--suspendable] [--guest-endpoint PORT=COMMAND]
+//                 [--network off] [--capture FILE] [--suspendable] [--sound] [--guest-endpoint PORT=COMMAND]
 //                 [--provision-user U --provision-password P [--provision-name N]]
 //                                          run it until it stops; SOCK takes JSON lines:
 //                                          {"cmd":"state"} {"cmd":"ip"} {"cmd":"stop"} {"cmd":"kill"}
@@ -79,7 +79,7 @@ while i < argv.count {
     let a = argv[i]
     if a.hasPrefix("--") {
         let k = String(a.dropFirst(2))
-        if ["recovery", "suspendable"].contains(k) {
+        if ["recovery", "suspendable", "sound"].contains(k) {
             flags.insert(k)
         } else {
             guard i + 1 < argv.count else { die("\(a) needs a value") }
@@ -107,7 +107,7 @@ struct Machine {
 
 func macConfig(_ m: Machine, platform: VZMacPlatformConfiguration, cpus: Int, memory: UInt64, mac: String?,
                attachment: VZNetworkDeviceAttachment = VZNATNetworkDeviceAttachment(),
-               suspendable: Bool = false) throws
+               suspendable: Bool = false, sound: Bool = false) throws
     -> VZVirtualMachineConfiguration {
     let c = VZVirtualMachineConfiguration()
     c.platform = platform
@@ -132,6 +132,18 @@ func macConfig(_ m: Machine, platform: VZMacPlatformConfiguration, cpus: Int, me
     // Nor an entropy device (as tart's --suspendable: "disables audio and entropy devices, and
     // switches to only Mac-specific input devices").
     c.entropyDevices = suspendable ? [] : [VZVirtioEntropyDeviceConfiguration()]
+    // A sound card (--sound, a machine's sound = true): virtio sound with an output stream to
+    // this Mac's default output, so what the guest plays can be played and captured in it (a
+    // Core Audio tap). No input stream: that would need this Mac's microphone permission. tart
+    // leaves audio out of saved states; if saving fails with it, wjtest marks the layer
+    // unsavable and its leases boot instead.
+    if sound {
+        let out = VZVirtioSoundDeviceOutputStreamConfiguration()
+        out.sink = VZHostAudioOutputStreamSink()
+        let card = VZVirtioSoundDeviceConfiguration()
+        card.streams = [out]
+        c.audioDevices = [card]
+    }
     c.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration()]
     c.socketDevices = [VZVirtioSocketDeviceConfiguration()]
     return c
@@ -706,7 +718,8 @@ case "run":
         config = try macConfig(m, platform: platform, cpus: Int(opt("cpus") ?? "4") ?? 4,
                                memory: (UInt64(opt("memory-mib") ?? "8192") ?? 8192) << 20, mac: mac,
                                attachment: frames?.attachment ?? VZNATNetworkDeviceAttachment(),
-                               suspendable: flags.contains("suspendable") || opt("restore") != nil)
+                               suspendable: flags.contains("suspendable") || opt("restore") != nil,
+                               sound: flags.contains("sound"))
         try config.validate()
     } catch { die("config: \(error)") }
     let vm = VZVirtualMachine(configuration: config)

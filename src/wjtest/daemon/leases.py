@@ -216,7 +216,6 @@ class Leases:
             most = self.agent_rule(CLIENT.get()["agent"], target, kept)
             if not kept:
                 lease.max_s = min(max_s or most, most)
-                lease.info["agent_limit"] = True
         # The per-user limit counts leased VM instances; kept default instances, the
         # containers of a test run and the node's own screen (host:screen) don't count.
         most = self.per_user if limit is None else limit

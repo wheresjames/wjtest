@@ -2,12 +2,12 @@
 
 A blueprint is what a machine or a container target is made from: where its OS comes from,
 how wjtest gets in, which packages and desktops it has, and any scripts to run while it's
-built. Blueprints are plain files you can read, copy, change and share. Every built-in
+built. Blueprints are plain files that can be read, copied, changed and shared. Every built-in
 machine and container target is a blueprint too, so nothing about how wjtest builds a
 machine is hidden.
 
 ```sh
-wjtest blueprint list                     # built in and yours, and which machines use each
+wjtest blueprint list                     # built-in and custom, and which machines use each
 wjtest blueprint show debian-13           # the resolved manifest and its files
 wjtest blueprint preview debian-13 --desktop xfce   # the settings and cloud-init a build would use
 ```
@@ -17,7 +17,7 @@ wjtest blueprint preview debian-13 --desktop xfce   # the settings and cloud-ini
 | | Where | |
 |---|---|---|
 | Built in | inside wjtest (`recipes/blueprints/`) | read-only |
-| Yours | `~/.config/wjtest/blueprints/<name>/` | made, copied or imported |
+| Custom | `~/.config/wjtest/blueprints/<name>/` | made, copied or imported |
 
 A blueprint is a directory:
 
@@ -48,7 +48,7 @@ format = 1
 
 [blueprint]
 name = "my-debian"
-version = "1"                  # yours to bump; part of what the base is built from
+version = "1"                  # bump it on changes; part of what the base is built from
 description = "Debian 13 with our certificates"
 author = "me"
 licence = "MIT"                # of the blueprint's own files, not of the OS
@@ -108,11 +108,11 @@ script = "desktops/gnome/desktop.sh"   # optional: run after this desktop's pack
 |---|---|---|
 | `cloud-image` | An installed disk, configured on first boot by cloud-init. Most Linux distributions publish one. | `cloud-init` |
 | `iso` | An installer. | `unattended` (an answer file: Windows), `bootstrap` (install by hand, then run one line), `none` |
-| `disk` | A disk image you have (qcow2, raw, vmdk, vdi, vhd, vhdx, ova). | `cloud-init`, `bootstrap`, `none` |
+| `disk` | A disk image (qcow2, raw, vmdk, vdi, vhd, vhdx, ova). | `cloud-init`, `bootstrap`, `none` |
 | `container` | A container image (`image = "debian:13"`, optionally `digest = "sha256:..."`). | `cloud-init` |
 | `ipsw` | A macOS restore image (`url = "latest"`: the newest this Mac runs). | `unattended` |
 
-`none` makes a **plain** machine: wjtest never gets in, and you use its screen only.
+`none` makes a **plain** machine: wjtest never gets in, and only its screen is used.
 `bootstrap` machines are installed on their screen in the UI and then let wjtest in with one
 command (see [Other sources](machines.md#other-sources)).
 
@@ -155,9 +155,9 @@ admin_group = "wheel"                          # the group the test user goes in
 ```
 
 The same keys can override a known family's commands. The commands run as root in the guest,
-never on your computer. A console machine (no desktop) needs only Python and rsync.
+never on the host. A console machine (no desktop) needs only Python and rsync.
 
-**Add machine** › **Your own image** in the UI looks inside a disk image without booting it,
+**Add machine** › **Custom image** in the UI looks inside a disk image without booting it,
 and suggests a blueprint from what it finds: the closest built-in's desktops for apt, dnf,
 zypper and pacman systems, these commands filled in for portage and apk systems, or empty
 fields to fill in.
@@ -187,7 +187,7 @@ when present. They are the escape hatch, and the UI marks them "replaces wjtest'
 ```
   a copy                                   a layer (extends = "debian-13")
   ┌──────────────────────┐                 ┌──────────────────────┐
-  │ my-debian            │                 │ my-debian            │  only what you set:
+  │ my-debian            │                 │ my-debian            │  only what is set:
   │ everything, its own  │                 │ certificates, proxy  │  merged over ▼
   └──────────────────────┘                 ├──────────────────────┤
    doesn't follow debian-13                │ debian-13 (built in) │  follows its changes
@@ -199,11 +199,11 @@ when present. They are the escape hatch, and the UI marks them "replaces wjtest'
 - **A layer** (`extends = "debian-13"`): only what it sets overrides the original. Its
   tables merge over the original's (a value or a list replaces the original's), and its files
   over the original's files of the same path. It follows the original's changes. This is
-  usually what you want: "Debian 13, plus our certificates and a proxy".
+  usually what is wanted: "Debian 13, plus our certificates and a proxy".
 
 ```sh
 wjtest blueprint copy debian-13 ./my-debian    # a copy, as files to edit
-wjtest blueprint save ./my-debian              # save it as one of yours (validated first)
+wjtest blueprint save ./my-debian              # save it as a custom blueprint (validated first)
 wjtest blueprint save ./my-debian --name other
 wjtest blueprint delete my-debian              # refused while a machine uses it
 wjtest machine add my-debian --desktop xfce
@@ -264,7 +264,7 @@ on.
 
 A blueprint that needs a secret at build time (a registration key, a proxy password) names
 it in `[needs]`, with a description. The values live only on the computer that builds, in
-`~/.config/wjtest/blueprint-secrets.toml`, which must be readable by you alone (`chmod
+`~/.config/wjtest/blueprint-secrets.toml`, which must be readable by the owner alone (`chmod
 600`):
 
 ```toml
@@ -357,17 +357,17 @@ wjtest blueprint updates theirs                       # is there a newer version
   everything the blueprint brings, its scripts included, before anything is saved, and asks
   (`--yes` saves after printing). The import records where it came from.
 - **Updates** checks an imported blueprint's origin for a newer version. Nothing is ever
-  updated without you importing it again.
+  updated without importing it again.
 
 The UI's Blueprints page has **Import** with the same review.
 
 ### Trust
 
-A blueprint never runs anything on your computer. Its scripts run inside the VM being built,
+A blueprint never runs anything on the host. Its scripts run inside the VM being built,
 or inside `docker build`. Everything the host does (downloading, checking hashes, converting
 disks, generating cloud-init and Dockerfiles) is wjtest's own code, driven by the
 blueprint's values, which are validated. Still, a blueprint's scripts run as root in the
-machines built from it, so read an imported one before you build from it.
+machines built from it, so read an imported one before building from it.
 
 ## Verifying a blueprint
 
@@ -389,14 +389,14 @@ takes its turn in the [build queue](daemon.md#the-build-queue).
 VM and Docker ones. Pick one to see, on the right:
 
 - **Files:** its own files, those it inherits, and wjtest's own files a build from it uses
-  (read-only), with syntax highlighting. Your own blueprints' files can be edited, added and
+  (read-only), with syntax highlighting. Custom blueprints' files can be edited, added and
   saved here.
 - **Changes:** what it changes against the blueprint it extends, or against its earlier
   saves.
 - **Preview:** what a build would use. For a VM blueprint, per desktop: the `GUEST_*`
   settings, the files that go into the machine, the cloud-init user-data and the base script.
   For a container blueprint: the generated (or its own) Dockerfile and wjtest's setup on it,
-  with your unsaved edits when there are any.
+  with unsaved edits when there are any.
 - **Values:** its manifest with what it extends merged in.
 
 Actions there: **Add a machine from it** (or **Build it**, for a container target),

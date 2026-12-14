@@ -28,7 +28,7 @@
 #      computer has none;
 #   3. `uv tool install`s wjtest: ~/.local/share/uv/tools/wjtest, the command in ~/.local/bin;
 #   4. runs `wjtest doctor`, which names the system packages still missing (QEMU, Docker, ...).
-#      Installing those is left to you: they need sudo.
+#      Installing those is left to the user: they need sudo.
 #
 # `uv tool uninstall wjtest` removes it; wjtest's data and settings stay.
 set -eu
@@ -240,7 +240,7 @@ printf "\n${green}✓ %s is installed${off} (%s)\n" "${version:-wjtest}" "$wj"
 printf "\n${bold}Good to know${off}\n"
 case ":$PATH:" in
     *":$bindir:"*) ;;
-    *) say "- The wjtest command isn't on your PATH yet: run '$uv tool update-shell' and open a new"
+    *) say "- The wjtest command isn't on the PATH yet: run '$uv tool update-shell' and open a new"
        say "  terminal (until then: $wj)." ;;
 esac
 case "$checked" in

@@ -2,7 +2,7 @@
 cached layer, and build caches.
 
 - Container targets and images: an image FROM the target's (or any) image, with the packages,
-  the setup script and the `runner` user (the host's uid, so files in /src are yours):
+  the setup script and the `runner` user (the host's uid, so files in /src are the user's):
   `wjtest-<target>:run-<name>-<hash>`, or `wjtest-run:<name>-<hash>` on any image. Docker
   caches it; the same inputs give the same image.
 - Machines: a layer `run-<name>-<hash>` built by the project-layer machinery (prepare.py) from a [prepare] made of the run's packages and setup.

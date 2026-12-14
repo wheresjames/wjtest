@@ -31,6 +31,7 @@ import hashlib
 import json
 import os
 import platform
+import shlex
 import shutil
 import socket
 import subprocess
@@ -43,7 +44,7 @@ from ..catalog import disktree
 from ..host import hostos
 from .. import ui, util
 from ..catalog.guests import Guest
-from . import qemu
+from . import checkrun, qemu
 
 HERE = Path(__file__).resolve().parent.parent
 HELPER_SRC = HERE / "vz" / "wjtest-vz.swift"
@@ -750,7 +751,7 @@ class MacVM(qemu.VM):
 
     def start(self, port: int, *, cpus: str, memory_mib: int, log: Path, forwards: list | None = None,
               recovery: bool = False, blocked: bool = False, restore: Path | None = None,
-              suspendable: bool = False, provision: bool = False) -> None:
+              suspendable: bool = False, provision: bool = False, sound: bool = False) -> None:
         """wjtest-vz run for this instance: SSH on 127.0.0.1:port, the screen on vnc.sock.
         blocked: the machine's network is off (a card nothing answers), its attempts watched
         from boot (net/boot.pcap, as qemu.boot_capture)."""
@@ -773,6 +774,8 @@ class MacVM(qemu.VM):
             cmd += ["--restore", str(restore)]
         elif suspendable:
             cmd.append("--suspendable")           # no USB devices: its state can be saved
+        if sound:
+            cmd.append("--sound")                 # a machine's sound = true: a sound card
         if blocked:
             cmd += ["--network", "off"]
             boot = qemu.boot_capture(g)
@@ -805,7 +808,8 @@ class MacVM(qemu.VM):
             ui.log(f"{g.ref} already running (ssh port {g.port()})")
             return
         run = {"cpus": config.env("VM_CPUS") or g["GUEST_CPUS"] or "4",
-               "memory": config.env("VM_MEMORY") or g["GUEST_MEMORY"] or "8G", "provider": "vz"}
+               "memory": config.env("VM_MEMORY") or g["GUEST_MEMORY"] or "8G", "provider": "vz",
+               "sound": bool(g["GUEST_SOUND"])}
         net = "nat" if qemu.network_of(g) else "off"
         # A new instance: from a saved snapshot of its layer when there's one that fits, else
         # booted with a snapshot's MAC so that it can become one (warm: where it would go).
@@ -826,7 +830,7 @@ class MacVM(qemu.VM):
                 "forwards": [tuple(f) for f in meta.get("forwards") or []], "blocked": net == "off",
                 # A lease's machine as its saved states have it (no USB devices), whether this
                 # one is restored, saved or neither: every lease's configuration is the same.
-                "suspendable": warm is not None}
+                "suspendable": warm is not None, "sound": run["sound"]}
         t0 = time.time()
         if restore and not self._restore(port, restore, opts):
             restore = None                           # it didn't fit after all: booted instead
@@ -869,6 +873,10 @@ class MacVM(qemu.VM):
                     want = json.loads(meta.read_text())
                 except ValueError:
                     want = {}
+                if bool(want.get("sound")) != bool(run.get("sound")):
+                    ui.log(f"{self.g.ref}: its layer's saved state is {'with' if want.get('sound') else 'without'} "
+                           "a sound card, and the machine now isn't: booting")
+                    return None, None
                 if (want.get("cpus"), want.get("memory")) != (run["cpus"], run["memory"]):
                     ui.log(f"{self.g.ref}: its layer's saved state is for {want.get('cpus')} CPUs and "
                            f"{want.get('memory')}, not {run['cpus']} and {run['memory']}: booting")
@@ -966,7 +974,8 @@ class MacVM(qemu.VM):
             clone_vm(self.vm_dir, tmp / "vm")
             hostos.clone_file(state, tmp / STATE_FILE)
             (tmp / "warm.json").write_text(json.dumps(
-                {"cpus": run["cpus"], "memory": run["memory"], "network": net, "mac": g.instance_meta().get("mac"),
+                {"cpus": run["cpus"], "memory": run["memory"], "sound": run.get("sound", False), "network": net,
+                 "mac": g.instance_meta().get("mac"),
                  "saved": dt.datetime.now().isoformat(timespec="seconds"), "from": g.ref,
                  "macos_host": platform.mac_ver()[0]},
                 indent=2) + "\n")
@@ -1114,6 +1123,16 @@ class MacVM(qemu.VM):
 IN_SESSION = 'sudo launchctl asuser "$(id -u tester)" sudo -u tester -H '
 
 
+def session_python(vm) -> tuple[str, str]:
+    """How a command gets into a Mac's desktop session (its prefix), and the Python the agent
+    runs with there. A physical Mac: its own account's session (providers/physical.py) and its
+    own Python. A VM: tester's, and the blueprint's Python."""
+    if vm.g.physical:
+        from .physical import mac_session, python
+        return mac_session(vm), python(vm)
+    return IN_SESSION, "/usr/local/bin/python3.12"
+
+
 def start_way_back(vm: MacVM) -> str:
     """The relay in a macOS guest to wjtest-vz's guest endpoint (vsock-back.pl), started as
     tester and left running (a second start leaves at once): the URL the agent posts to, or ""
@@ -1142,22 +1161,31 @@ def check(vm: MacVM, project, out: Path, only: str | None, checks: Path) -> int:
         ui.die("rsync failed")
     ui.log(f"checks in {g.name} (macOS session, macos driver)")
     args = " ".join(util.expand(sec.get("args", ""), values).split())
-    # A physical Mac: its own account's session (providers/physical.py), its own Python, and no
-    # way back to wjtestd (G8 skips). A VM: back over vsock, through the relay started here.
-    if g.physical:
-        from .physical import mac_session, python
-        in_session, py, url = mac_session(vm), python(vm), ""
-    else:
-        in_session, py = IN_SESSION, "/usr/local/bin/python3.12"
-        url = start_way_back(vm)
-    cmd = ("rm -rf ~/.cache/wjtest/out; cd ~/.cache/wjtest && " + in_session + f"env WJTEST_PROGRESS_URL={url} {sec.get('env', '')} "
+    # A physical Mac has no way back to wjtestd (G8 skips). A VM: back over vsock, through the
+    # relay started here.
+    in_session, py = session_python(vm)
+    url = "" if g.physical else start_way_back(vm)
+    from ..cli.guestcmds import app_command, deploy_command, mac_app
+    app = app_command(project, "macos", values)
+    if app:
+        mac_app(vm, project, values, "ensure")
+    redeploy = deploy_command(project, "macos", values)
+    app_env = " ".join(x for x in (f"WJTEST_APP={shlex.quote(app)}" if app else "",
+                                   'WJTEST_APP_LOG="$HOME/.cache/wjtest/app.log"' if app else "",
+                                   f"WJTEST_DEPLOY={shlex.quote(redeploy)}" if redeploy else "") if x)
+    cmd = ("rm -rf ~/.cache/wjtest/out; cd ~/.cache/wjtest && " + in_session + f"env WJTEST_PROGRESS_URL={url} {app_env} {sec.get('env', '')} "
            f"{py} checks/run.py --driver macos --target {g.name} --out out {args}"
-           + (f" --only {only}" if only else ""))
+           + (f" --only {only}" if only else "") + " 2>&1")
     progress.report(5, "check: running the checks", force=True)
-    rc = vm.ssh(cmd).returncode
+    rc = checkrun.run(vm, cmd, out)
     progress.report(95, "check: copying the results", force=True)
     if not vm.rsync("-a", "tester@127.0.0.1:.cache/wjtest/out/", f"{out}/"):
         ui.warn("could not copy the results back")
+    rc = checkrun.finish(out, rc)
+    if app:
+        (out / "logs").mkdir(parents=True, exist_ok=True)
+        if not vm.rsync("-a", "tester@127.0.0.1:.cache/wjtest/app.log", f"{out}/logs/app.log"):
+            ui.warn("could not copy the app's log back")
     shot = out / "shots" / "screen.png"
     if not vm.screenshot(shot):
         shot.unlink(missing_ok=True)

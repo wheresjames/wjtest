@@ -101,7 +101,7 @@ chown -R wjtest:wjtest /opt/wjtest
   how to pair the first computer with control of it (see [Sharing and nodes](sharing.md#setting-up-a-dedicated-node)).
 - **It also does the Windows side**, through WSL's interop: it sets `.wslconfig`'s keys (2;
   the rest of the file is kept, `wsl --shutdown` from Windows puts them in force), and writes
-  `wjtest-wsl-node.ps1` in your Windows profile with the Hyper-V firewall rule (4) and the
+  `wjtest-wsl-node.ps1` in the Windows user's profile with the Hyper-V firewall rule (4) and the
   startup task (5). When WSL runs elevated (started from an elevated terminal) it runs that
   script at once; otherwise it prints the one line to run it as an administrator. Sections
   2, 4 and 5 below are what it does, for doing it by hand.
@@ -124,7 +124,7 @@ New-NetFirewallHyperVRule -Name wjtest -DisplayName wjtest -Direction Inbound `
     -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 7311,7312
 ```
 
-7311 is the node's network port, 7312 the pairing port (open while remote access is on). Use your own if you changed them. `node install` prints this command, and
+7311 is the node's network port, 7312 the pairing port (open while remote access is on). Use the configured ones if they were changed. `node install` prints this command, and
 `wjtest doctor` on the node checks that a rule covers both.
 
 ## 5. Starting at boot
@@ -151,7 +151,7 @@ and the node answers within about a minute.
 
 ## 6. Pairing
 
-On your computer, `wjtest pair <the Windows computer's name>` (or Settings › Remote computers ›
+On the controlling computer, `wjtest pair <the Windows computer's name>` (or Settings › Remote computers ›
 Add a computer), as for any node. Then allow it in the distribution, with the prefix
 `node install` printed, once the codes match:
 
@@ -233,7 +233,7 @@ and its Storage line counts the Windows drive's free space, not the virtual disk
 |---|---|
 | Others can't reach the node; `doctor` says networking: nat | `networkingMode=mirrored` missing in `.wslconfig`, or WSL not restarted (`wsl --shutdown`) |
 | A fresh connection gets no answer, though wjtestd listens | No Hyper-V firewall rule for the port (`doctor` says which); an open connection can keep working without one |
-| The node goes offline a while after you close WSL | An idle timeout isn't -1 (`vmIdleTimeout`, `instanceIdleTimeout`) |
+| The node goes offline a while after WSL is closed | An idle timeout isn't -1 (`vmIdleTimeout`, `instanceIdleTimeout`) |
 | The node is offline after Windows restarts | No startup task (5), or it failed: its last result in Task Scheduler |
 | `Register-ScheduledTask`: No mapping between account names and security IDs | Give `-UserId (whoami)` |
 | `doctor`: no /dev/kvm in WSL | `nestedVirtualization=true` missing, virtualization off in the firmware, or Windows 10 |

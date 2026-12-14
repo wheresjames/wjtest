@@ -3,9 +3,9 @@
 ## The web UI
 
 The UI is wjtest's management console. `wjtestd` serves it at `http://127.0.0.1:7310`, and
-you open it like any page (a bookmark works): your own browser needs no sign-in, as the daemon
-checks that the connection comes from your user ([Security](security.md)). `wjtest ui` and the
-tray open it for you; where the daemon can't tell whose a browser is, their link carries a
+it opens like any page (a bookmark works): the user's own browser needs no sign-in, as the daemon
+checks that the connection comes from the same user ([Security](security.md)). `wjtest ui` and the
+tray open it directly; where the daemon can't tell whose a browser is, their link carries a
 one-time code that signs that browser in (`wjtest ui --print` prints it; `wjtest ui --sign-out`
 ends those sessions). It's plain HTML and JavaScript served from the package, so it works in any
 browser, and it updates live from the daemon's event stream.
@@ -24,7 +24,7 @@ page), opens repositories and web pages in fresh VMs, and shows every run's reco
   computer in its sidebar (folded beyond three computers). Running, Start, Errors and
   Activity's "All" cover the whole lab. Activity's sidebar has a row of computers for one
   computer's whole history; Settings' sidebar has a group per computer. Blueprints has a
-  computer selector in its header. What you do on a node's page goes there, through your
+  computer selector in its header. What is done on a node's page goes there, through this computer's
   own daemon.
 - **The gear** opens [Settings](#settings).
 - **Sidebars:** Machines, Start, Activity, Blueprints and Settings have a sidebar on the left. Drag its
@@ -33,13 +33,13 @@ page), opens repositories and web pages in fresh VMs, and shows every run's reco
 - **The error mark** appears when wjtest itself failed, with a count. It opens the Errors page.
 - **The AI mark** opens the AI agents page. While an agent's request waits for an answer, it
   glows pink with their count, and a notice says what the agent asks, with a link to answer it.
-  The notice stays until the request is answered or you close it. See [AI agents](#ai-agents).
+  The notice stays until the request is answered or closed. See [AI agents](#ai-agents).
 - **Activity's red count** is the jobs that failed on any computer of the lab (in the last
-  three days) since you last opened Activity, in this browser. Opening Activity clears it.
+  three days) since Activity was last opened, in this browser. Opening Activity clears it.
 
-### Buttons you hold
+### Hold-to-confirm buttons
 
-Nothing asks "are you sure?" in a popup. A button that should give you pause has a line along its
+No action asks for confirmation in a popup. A button with a significant effect has a line along its
 bottom: hold it down until it fills. Space or Enter held down works too.
 
 | Button | What it does |
@@ -49,7 +49,7 @@ bottom: hold it down until it fills. Space or Enter held down works too.
 | Red, hold 2 seconds | Loses something for good |
 
 A **!** beside a button explains a surprising effect: point at it, or tap it. A plain click on a button
-you hold only says what it does. When someone else is using a VM, a message beside the button says so,
+that must be held only says what it does. When someone else is using a VM, a message beside the button says so,
 with a red button that does it anyway.
 
 ### Machines
@@ -110,8 +110,8 @@ For each machine:
 - builds under way as rows in the tree, with progress, **Log** and **Cancel**.
 
 **Add machine** picks a blueprint and desktop, shows every setting and where it comes from,
-previews the files and cloud-init, and builds. **Your own image** starts from a disk image or
-ISO of your own.
+previews the files and cloud-init, and builds. **Custom image** starts from a disk image or
+ISO supplied by the user.
 
 Clicking a VM opens its page: the live screen (with input for its holder or owner), the
 serial console, a terminal, its lease and hold, and every action for it (see
@@ -154,18 +154,18 @@ would lack. See [Physical machines](physical-machines.md#the-physical-section).
 
 ### Start
 
-Test something on your machines. Paste what you have into **What do you want to test?** (a
+Test something on the available machines. Paste it into **What to test** (a
 link, or a path on this computer), or drop a file on it (**Browse…** picks one): Start says
-what it is in the box beside it, which you change if it guessed wrong, and offers only what
+what it is in the box beside it, which can be changed if it guessed wrong, and offers only what
 fits. **Where** offers only the machines that can do it, and says why the others can't.
 
-| You give it | What to do | What happens |
+| Input | What to do | What happens |
 |---|---|---|
-| a git repository (`https://github.com/…`, `git@host:path`, a branch's page) | **Build and test** | Plan (what runs: found in the project, or your own), Machines (suggested from the plan), Review (the run in sentences, beside its other sections); **Run** opens the run's page in Activity. **Save recipe** keeps it; Review's **As a file** is the recipe file Save recipe would write (its path, and whether it replaces one), and **As a command** is the same run as a `wjtest run` line. See [Runs](runs.md#in-the-ui). |
+| a git repository (`https://github.com/…`, `git@host:path`, a branch's page) | **Build and test** | Plan (what runs: found in the project, or custom), Machines (suggested from the plan), Review (the run in sentences, beside its other sections); **Run** opens the run's page in Activity. **Save recipe** keeps it; Review's **As a file** is the recipe file Save recipe would write (its path, and whether it replaces one), and **As a command** is the same run as a `wjtest run` line. See [Runs](runs.md#in-the-ui). |
 | | **Open in a terminal** | a fresh VM (or a container) with the repository cloned in (git installed first if it isn't there), a terminal in its folder. Linux and macOS machines. |
 | a web page | **Open in the browser** | a fresh VM, its browser on the page once its desktop has started. |
-| an installer (`.deb`, `.rpm`, `.AppImage`, `.flatpak`, `.snap`; `.msi`, `.exe`; `.pkg`, `.dmg`) | **Install and start** | a fresh VM of the installer's system: installed with nobody at the screen, its program started (a run's artifact: the one its `[try]` names, with its arguments; else the launcher it installed), checked as it goes (a run with a report, in Activity), then its screen is yours, the program running. A run's archive (`.tar.gz`, `.zip`) offers **Unpack and start**, the same. |
-| | **Install and hand over** | a fresh VM of the installer's system: installed (Linux: by its package manager; an AppImage is started), or its installer started on the desktop (Windows, macOS); its screen is yours. |
+| an installer (`.deb`, `.rpm`, `.AppImage`, `.flatpak`, `.snap`; `.msi`, `.exe`; `.pkg`, `.dmg`) | **Install and start** | a fresh VM of the installer's system: installed with nobody at the screen, its program started (a run's artifact: the one its `[try]` names, with its arguments; else the launcher it installed), checked as it goes (a run with a report, in Activity), then its screen is handed over, the program running. A run's archive (`.tar.gz`, `.zip`) offers **Unpack and start**, the same. |
+| | **Install and hand over** | a fresh VM of the installer's system: installed (Linux: by its package manager; an AppImage is started), or its installer started on the desktop (Windows, macOS); its screen is handed over for interactive use. |
 | | **Install and run checks** | automatic, on each VM picked: installed with nobody at the screen, then checked: copied in, installed, what it added, its launcher, and that it starts (still running 12 s later, with a screenshot). A run of its own with a report (Activity); the VM is released after. `.deb`, `.rpm`, `.AppImage`, `.flatpak`, `.snap`, `.msi`, `.pkg`. |
 | a file | **Copy in, open a terminal** | a fresh VM (or a container) with the file in its Downloads folder, a terminal there. |
 | | **Open with its default app** | a fresh VM, the file opened by its desktop's own app. |
@@ -178,18 +178,18 @@ network is blocked. A path is a file or folder of the computer running wjtestd, 
 user; from another computer (a remote node's pages), drop the file instead. A dropped file is
 kept 24 hours at most, and at most `[node] start_upload_mb` (2048).
 
-A fresh VM is a temporary one on the machine's current image, yours until you release it or
+A fresh VM is a temporary one on the machine's current image, kept until released or
 it's unused for a while (its page has **Keep**). A container is a shell container of the
 target's image, under `/work`, removed when stopped. The first machine's page opens: what
 Start did shows in its **Output** tab, then a terminal opens in its folder (or only its screen,
-as you chose); the others are in Activity's Live. In Activity, each start is a row of its
+as chosen); the others are in Activity's Live. In Activity, each start is a row of its
 group (**Start again** opens it in Start, filled in).
 
 **Environments on a pick:** each machine's row has a chip for each environment put on it, and
 for each combination built on it before. **+ environment** adds another, and its **Combine…**
 puts several together ([Combining environments](containers.md#combining-environments)): pick
 environments for each level, the bottom one first; several in a level are merged into one layer,
-and **+ Level on top** adds one on it. As you pick, it says how it reads ("installer-windows on
+and **+ Level on top** adds one on it. As levels are picked, it says how it reads ("installer-windows on
 msvc-cmake"), which levels are built on that machine already, or why it can't go there.
 **Save it as** gives it a name of its own: an environment built on it, which then goes on any
 machine. Only the levels not built yet are built when it starts.
@@ -224,11 +224,11 @@ search, and the first error line marked), its state, how long it took, and **Sto
 **Cancel**) while it runs. A run's page also has its source, target, test results and
 artifacts, and **Edit and run again** (back to Start, filled in). The sidebar stays, with the
 group marked; the link above the title goes back to the group. On a narrow screen the list
-is the page, and what you pick replaces it (**← Activity** goes back).
+is the page, and the picked item replaces it (**← Activity** goes back).
 
 ### Running
 
-What runs now in the lab, and a tab for each machine you open. Running isn't limited to the
+What runs now in the lab, and a tab for each machine opened. Running isn't limited to the
 computer: it shows every computer.
 
 - **Overview** has a section for each computer: this one, each node it uses, and the physical
@@ -238,7 +238,7 @@ computer: it shows every computer.
   - **Under the header:** the tests running there (what holds a machine, with its progress),
     then a tile for each machine running.
   - **This computer's headless VMs** show their screens live (watch only).
-  - **Another computer's VMs** show a screenshot every 12 seconds, and go live while you point
+  - **Another computer's VMs** show a screenshot every 12 seconds, and go live while the pointer is
     at the tile, which saves relaying every screen across the network.
   - **A VM with a window of its own** shows a screenshot. **A container** shows its image.
   - A switch filters VMs by owner: the signed-in user's (named there) or **All users** (other
@@ -252,7 +252,7 @@ computer: it shows every computer.
     another computer shows that computer's name, and its actions go to that computer.
   - **Switching:** each page stays alive while another is shown. Its terminals, console and
     output go on; only the screen of the tab shown is connected.
-  - **Keeping and closing:** tabs stay, in this browser, until you close them (×). A tab whose
+  - **Keeping and closing:** tabs stay, in this browser, until closed (×). A tab whose
     machine stopped shows it greyed; one whose machine is gone is crossed out; one whose
     computer doesn't answer is marked. Closing a tab leaves the machine running.
 - **Screen:** a computer's own desktop, through its VNC server, relayed by wjtestd. Reach a
@@ -265,13 +265,13 @@ computer: it shows every computer.
 - **Install commands:** an engine that isn't installed or usable (QEMU, Docker) shows the
   commands to run, under Machines.
   - **Run in a terminal:** opens that computer's Terminal tab with them typed in. Check them
-    and press Enter yourself, since they usually ask for your password. Offered when that
+    and press Enter manually, since they usually ask for a password. Offered when that
     computer's wjtestd user may use `sudo`.
-  - **Type on its screen:** for another computer whose screen you can reach. Opens its Screen
+  - **Type on its screen:** for another computer whose screen is reachable. Opens its Screen
     tab and types them into whatever has the focus there, so open a terminal on it first.
     Nothing is typed without control of the screen.
 
-**Activity elsewhere shows wherever you are.**
+**Other computers' activity shows here too.**
 - **The header:** Running's count is the whole lab's, and its tooltip breaks it down by
   computer.
 - **The Machines sidebar:** the lab's Dashboard shows the same count; each computer's group
@@ -301,7 +301,7 @@ The gear in the header. A sidebar of sections, each a page.
   has control of has **Update wjtest…** and **Restart wjtest…** in its
   menu; see [Updating a node](sharing.md#updating-a-node). A node whose version isn't this
   computer's is marked.
-- **Appearance:** the theme. Auto (light or dark, as your system is, and changing with it),
+- **Appearance:** the theme. Auto (light or dark, as the system is, and changing with it),
   Light or Dark. It's this browser's own choice, kept in it, and other tabs of the browser
   follow it.
 
@@ -344,14 +344,14 @@ nodes](sharing.md).
 What went wrong in wjtest itself: requests wjtestd refused or that failed, something it did
 for a job that went wrong, and errors in the page itself, with their details to copy. A job
 or run that fails isn't an error of wjtest's: it's in [Activity](#activity), whose tab counts
-the failures you haven't seen.
+the failures not yet seen.
 
 ### AI agents
 
 What AI agents (Claude Code, Codex, Copilot …) do with wjtest here:
 
 - **Asking to be allowed:** what an agent was refused, with **Allow for 30 min** (its **▾**:
-  2 hours, the rest of the day, always) and **Refuse**. Only you can answer.
+  2 hours, the rest of the day, always) and **Refuse**. Only the user can answer.
 - **What agents may do:** each permission, whether it's allowed and for how long, with
   **Allow ▾**, **+30 min** and **Take back**. Allow something here before agents need it; one
   allowance covers every agent. Five minutes before one ends, a notice offers **Add 30 min**.
@@ -386,20 +386,20 @@ The tray is a small icon (a menu-bar item on macOS):
 
 It:
 
-- shows the daemon's state by colour: grey (stopped), blue (idle), green (you hold leases),
+- shows the daemon's state by colour: grey (stopped), blue (idle), green (leases held),
   amber (a job is running), red (something failed);
 - starts and stops the daemon;
 - opens the UI;
-- lists your leases with their time left;
+- lists the current leases with their time left;
 - shows or hides the [desktop widget](#the-widget), and starts it at login or not;
-- notifies you when a lease is granted from the queue or is about to end, when a job
+- notifies when a lease is granted from the queue or is about to end, when a job
   finishes or fails, and when a run that took longer than a minute ends (click the
   notification for the run's page);
 - shows an AI agent's request (see [AI agents](#ai-agents)) as a notification, blinks a pink
   badge on its icon until the request is answered, and puts the request at the top of its menu
   with **Allow for 30 min** (or longer) and **Refuse**;
-- under **AI agents may…**, lets you allow a permission for every agent ahead of time (30 min,
-  2 hours, the rest of the day, always), add 30 minutes, or take it back, and notifies you five
+- under **AI agents may…**, allows a permission for every agent ahead of time (30 min,
+  2 hours, the rest of the day, always), adds 30 minutes, or revokes it, and notifies five
   minutes before an allowance ends;
 - keeps an error log: anything that goes wrong (the daemon not starting, a failed request, a
   failed job) shows as a notification and under **Errors…** in its menu, with the details to
@@ -421,7 +421,7 @@ widget** row of Settings › System (**Start** / **Stop**, **start at login**, *
 / **Below**). A running widget follows a change within a second or two, as it does an edit of
 `[widget]` in `config.toml`.
 Settings › System starts it on this computer's desktop even when wjtestd runs as a service:
-it takes the session's display from your desktop, so someone has to be logged in there.
+it takes the session's display from the logged-in desktop, so someone has to be logged in there.
 
 The widget is a small panel on the desktop, handy on computers used for testing. At a glance
 it says:
@@ -448,7 +448,7 @@ it says:
 - **what waits and what builds:** leases queued for a machine, image builds, machines leased
   but idle;
 - **AI agents at work:** under this computer, an **AI** line for each agent with something
-  running (its VMs, containers and jobs), a request waiting for your answer, or a screen used in
+  running (its VMs, containers and jobs), a request waiting for an answer, or a screen used in
   the last 10 minutes. An agent that asks to be allowed comes first, its chip pulsing pink with
   what it asks, and the header says so too;
 - **the load:** CPU (with the last two minutes as a line), memory, and the disk wjtest uses;
@@ -487,5 +487,5 @@ Where it works:
 
 ## The UI on other devices
 
-The UI can also be opened from a phone or another computer on your local network, after
-pairing the device once. See [The UI on your local network](sharing.md#the-ui-on-your-local-network).
+The UI can also be opened from a phone or another computer on the local network, after
+pairing the device once. See [The UI on the local network](sharing.md#the-ui-on-the-local-network).

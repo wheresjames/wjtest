@@ -5,7 +5,7 @@
 # where it needs one).
 #
 # Where each is put is this computer's ([envs.<name>] on = [...] in config.toml); its tools
-# aren't edited there: Copy to my environments makes one of the user's own from it.
+# aren't edited there: Copy to environments makes one of the user's own from it.
 #
 #   description = "..."   said beside it
 #   toolsets = [...]      as an environment's in config.toml

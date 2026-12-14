@@ -1,6 +1,6 @@
 # windows-10: Windows 10, past its end of support (October 2025) but still on many desktops
 # (Extended Security Updates). Microsoft no longer offers an evaluation ISO, so there is no
-# download: build it from an ISO of your own, e.g. Windows 10 Enterprise LTSC 2021 or 22H2:
+# download: build it from a user-supplied ISO, e.g. Windows 10 Enterprise LTSC 2021 or 22H2:
 #   WJTEST_WIN_ISO=<path to the .iso> wjtest vm create <machine>
 # The image index picks the edition (1 is the first one on the ISO; wjtest can't enter a
 # product key, so use an edition that installs without one, as evaluation and volume media

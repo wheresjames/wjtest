@@ -83,11 +83,16 @@ class LabwcDriver:
 
     def states(self, wid: int) -> set[str]:
         t = self._get(wid)
-        return {STATE_NAMES[s] for s in t.states if s in STATE_NAMES} if t else set()
+        out = {STATE_NAMES[s] for s in t.states if s in STATE_NAMES} if t else set()
+        return out | {"MAXIMIZED_VERT", "MAXIMIZED_HORZ"} if "MAXIMIZED" in out else out
 
     def set_fullscreen(self, wid: int, on: bool) -> None:
         if self._get(wid):
             self.wl.set_fullscreen(wid, on)
+
+    def set_maximized(self, wid: int, on: bool) -> None:
+        if self._get(wid):
+            self.wl.set_maximized(wid, on)
 
     def close(self, wid: int) -> None:
         if self._get(wid):

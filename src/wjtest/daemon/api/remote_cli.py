@@ -109,7 +109,8 @@ class Routes:
 
     async def patch_machine(self, request):
         """A machine's hardware, in its definition: {hardware: modern|compatible, disk_bus, nic,
-        video, firmware, qemu_args, network: true|false}, any of them (network false: its VMs
+        video, firmware, qemu_args, network: true|false}, any of them (a macOS machine: network
+        and sound: true|false only, the sound card of its VMs; network false: its VMs
         run isolated, reaching neither this computer nor the network but over SSH). A part equal to its preset's (or firmware equal
         to the blueprint's) is removed from the definition, so it follows them again. From each
         VM's next start (a running one keeps its own until restarted; a suspended one resumes on
@@ -134,12 +135,20 @@ class Routes:
                 return web.json_response(self.d.machine_hw(self.d._guest(name)))
         g = self.d._guest(name)
         info = self.d.machine_hw(g)
-        preset = str(body.get("hardware") or info["preset"])
-        if preset not in qemu.HARDWARE:
-            raise Refused("hardware: modern or compatible")
-        values: dict[str, str | None] = {"hardware": preset}
-        defaults = qemu.preset_parts(preset, g.windows)
-        for key, allowed in (("disk_bus", qemu.DISK_BUSES), ("nic", tuple(qemu.NICS)), ("video", qemu.VIDEOS)):
+        vz = bool(info.get("vz"))
+        qemu_keys = ("hardware", "disk_bus", "nic", "video", "firmware", "qemu_args")
+        if vz and any(k in body for k in qemu_keys):
+            raise Refused(f"{name} is a macOS machine: {', '.join(k for k in qemu_keys if k in body)} are QEMU's")
+        if "sound" in body and not info.get("sound_supported"):
+            raise Refused(f"{name}: a sound card is set for macOS machines only")
+        values: dict[str, str | bool | None] = {}
+        if not vz:
+            preset = str(body.get("hardware") or info["preset"])
+            if preset not in qemu.HARDWARE:
+                raise Refused("hardware: modern or compatible")
+            values["hardware"] = preset
+        defaults = {} if vz else qemu.preset_parts(preset, g.windows)
+        for key, allowed in () if vz else (("disk_bus", qemu.DISK_BUSES), ("nic", tuple(qemu.NICS)), ("video", qemu.VIDEOS)):
             if key in body:
                 v = str(body[key] or "")
                 if v and v not in allowed:
@@ -156,6 +165,11 @@ class Routes:
             if not isinstance(body["network"], bool):
                 raise Refused("network: true or false")
             values["network"] = None if body["network"] else "off"
+        if "sound" in body:
+            # A macOS machine's sound card (wjtest-vz --sound), from its VMs' next start.
+            if not isinstance(body["sound"], bool):
+                raise Refused("sound: true or false")
+            values["sound"] = True if body["sound"] else None
         appearance_changed = "theme" in body or "background" in body
         if appearance_changed:
             from ...catalog import appearance

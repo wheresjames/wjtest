@@ -1,4 +1,4 @@
-"""The tray icon: wjtestd on/off, the UI, your leases, notifications.
+"""The tray icon: wjtestd on/off, the UI, the user's leases, notifications.
 
 Standard library and Qt only (PySide6, or PyQt6), so `wjtest tray` can run it with the
 system's Python and its distribution-packaged Qt. It talks to wjtestd over the Unix socket.

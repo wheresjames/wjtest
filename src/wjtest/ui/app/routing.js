@@ -87,7 +87,7 @@ export async function route() {
     document.body.classList.remove("hub");
   }
   if (activity || starting || settings) document.body.classList.add("hub");
-  const who = `${state.info.user}@${state.info.node}`;            // you, here: whatever page is shown
+  const who = `${state.info.user}@${state.info.node}`;            // this user, here: whatever page is shown
   document.getElementById("node").textContent = who;
 
   document.body.classList.toggle("running", parts[0] === "running");

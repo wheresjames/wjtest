@@ -498,6 +498,7 @@ def test_other_sizes_or_both_macs_in_use_boot(tmp_path, monkeypatch):
     d.mkdir(parents=True)
     (d / "warm.json").write_text('{"cpus": "4", "memory": "8G"}')
     assert vm._pick_warm(top, {"cpus": "6", "memory": "8G"}, "nat") == (None, None)
+    assert vm._pick_warm(top, {"cpus": "4", "memory": "8G", "sound": True}, "nat") == (None, None)  # a sound card now
     for i in (0, 1):                                                  # two others starting
         o = lay.instances / "m" / f"o-{i}"
         o.mkdir(parents=True)

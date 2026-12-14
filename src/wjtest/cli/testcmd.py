@@ -1,6 +1,6 @@
 """wjtest test: the project's checks on its targets, end to end, as one run with one report.
 
-    wjtest test [target... | --all | --containers | --vms] [--only C1,C4] [--watch] [--rebuild]
+    wjtest test [target... | --all | --containers | --vms] [--only C1,C4] [--repeat N] [--watch] [--rebuild]
                 [--keep-failed] [--emulated] [--node N] [--auto]
 
 Its targets are the ones named, all of [targets]'s (--all; --containers, --vms: all of those),
@@ -31,6 +31,18 @@ from .. import ui, util
 from ..project import Project
 
 
+
+def repeat_count(text: str) -> int:
+    """--repeat's N: 1 to 100."""
+    import argparse
+    try:
+        n = int(text)
+    except ValueError:
+        n = 0
+    if not 1 <= n <= 100:
+        raise argparse.ArgumentTypeError("a number from 1 to 100")
+    return n
+
 def parse(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="wjtest test", description="The project's checks on its targets: "
                                 "[targets]'s containers and machines, or the ones named.")
@@ -40,6 +52,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
     kind.add_argument("--containers", action="store_true", help="all the containers of [targets]")
     kind.add_argument("--vms", action="store_true", help="all the machines of [targets] (VMs, real computers, nodes')")
     p.add_argument("--only", default=config.env("ONLY") or "", help="only these checks, e.g. C1,C4")
+    p.add_argument("--repeat", type=repeat_count, default=1, metavar="N",
+                   help="run the checks N times on each target: a flaky check shows as passed k of N")
     p.add_argument("--watch", action="store_true", help="containers: a VNC viewer on each; keep them after the checks")
     p.add_argument("--rebuild", action="store_true", help="containers: rebuild their images without the cache")
     p.add_argument("--keep-failed", action="store_true", help="machines: keep the lease of one that failed")
@@ -122,6 +136,11 @@ def parse_pick(text: str, n: int) -> list[int] | None:
     return out
 
 
+def project_local_allowed(proj: Project) -> bool:
+    from ..project import local_allowed
+    return local_allowed(proj)
+
+
 def pick(proj: Project, layout: config.Layout) -> tuple[list[str], list] | None:
     """`wjtest test` with nothing named: [targets] as `wjtest targets` shows them, numbered, and
     the ones to test asked for ((containers, machines); None: none picked). Not at a terminal, it
@@ -130,6 +149,8 @@ def pick(proj: Project, layout: config.Layout) -> tuple[list[str], list] | None:
     if not proj.section("targets"):
         return split_targets([], proj, layout)          # no [targets]: the containers built here, as always
     items, _ = machinecmds.target_items(proj, layout)
+    if not project_local_allowed(proj):         # [targets] local = false: its containers aren't offered
+        items = [(r, t) for r, t in items if r["kind"] != "container"]
     if not items:
         return [], []
     if not interactive():
@@ -177,6 +198,8 @@ def run(argv: list[str], layout: config.Layout, hold, hold_instance, local: bool
         containers = []
     if a.containers:
         vms = []
+    if containers:
+        project.refuse_local(proj, f"testing in containers ({', '.join(map(str, containers))})")
     if not containers and not vms:
         what = "containers" if a.containers else "machines" if a.vms else "targets"
         ui.die(f"no {what} to test: list them in [targets] of {proj.root / 'wjtest.toml'} "
@@ -216,12 +239,13 @@ def _test(a, proj: Project, layout: config.Layout, containers: list, vms: list, 
         if vms:
             ui.heading(f"containers: {', '.join(containers)}")
         with hold([container.hold_path(t) for t in holds], f"{proj.name} test"):
-            done = container.check_containers(proj, layout, containers, a.watch, a.only, a.rebuild, run_id, out)
+            done = container.check_containers(proj, layout, containers, a.watch, a.only, a.rebuild, run_id, out,
+                                              repeat=a.repeat)
     if vms:
         if containers:
             ui.heading("machines")
         machine_rows = check_machines(proj, layout, list(dict.fromkeys(vms)), a.only, a.keep_failed, hold_instance,
-                                      run_id, out, emulated=a.emulated, node=a.node, auto=a.auto)
+                                      run_id, out, emulated=a.emulated, node=a.node, auto=a.auto, repeat=a.repeat)
     return finish(proj, run_id, out, done, machine_rows, t0, record)
 
 
@@ -271,7 +295,7 @@ def finish(proj: Project, run_id: str, out: Path, containers: list[dict], machin
 
 def check_machines(proj: Project, layout: config.Layout, items: list, only: str | None, keep_failed: bool,
                    hold_instance, run: str, out: Path, emulated: bool = False, node: str | None = None,
-                   auto: bool | None = None) -> list[dict]:
+                   auto: bool | None = None, repeat: int = 1) -> list[dict]:
     """wjtest test's machines, one after another, each on a fresh lease: lease (on the project's
     layer, built when needed), deploy, check, release. items: machine names, environments on
     them, a target by what it needs (the machine that fits it, or skipped when
@@ -385,7 +409,7 @@ def check_machines(proj: Project, layout: config.Layout, items: list, only: str 
                 guestcmds.deploy(ref, proj, layout, run=run)
             with hold_instance(ref, f"{proj.name} check"):
                 progress.scope(f"{name} ({idx + 1}/{total}): ", (lo + hi) / 2, hi)
-                rc = guestcmds.check(ref, proj, layout, only, run=run)
+                rc = guestcmds.check(ref, proj, layout, only, run=run, repeat=repeat)
             progress.scope()
             result = "passed" if rc == 0 else "failed"
         except ui.Fatal as e:

@@ -1015,6 +1015,9 @@ def run_set(o: Opts, layout: config.Layout) -> int:
             proj = specmod.WithEnvs(proj, o.envs)          # a recipe's own [envs] (a wjtest.toml read as one)
         reuse = (o.reuse or (proj.section("targets").get("reuse") if proj else None) or "exact") == "more"
         targets = [resolve(t, layout, reuse=reuse, project=proj) for t in dict.fromkeys(o.on)]
+        for t in targets:
+            if t.kind in ("host", "container"):
+                projmod.refuse_local(proj, f"--on {t.spec}" if getattr(t, "spec", None) else f"a {t.kind} target")
         if src.root and any(t.kind != "host" for t in targets) and not (o.mount and all(t.kind == "container"
                                                                                        for t in targets)):
             src.check_size(o.yes)

@@ -179,7 +179,11 @@ class Guest:
     def life(self) -> str:
         """kept, temporary or readonly (instance.json); without a record, the default VM's is kept
         and others' temporary."""
-        return self.instance_meta().get("life") or ("kept" if self.is_default else "temporary")
+        return self.life_in(self.instance_meta())
+
+    def life_in(self, meta: dict) -> str:
+        """life, from an instance.json already read."""
+        return meta.get("life") or ("kept" if self.is_default else "temporary")
 
     @property
     def vnc(self) -> Path:
@@ -252,6 +256,18 @@ def has_base(image: Path) -> bool:
 
 
 INSTANCE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+
+
+def stop_note(meta: dict, now: float | None = None) -> str:
+    """When and why a VM last stopped, from its instance.json (the daemon's last_stop): "stopped
+    at 11:02: idle", or "" when nothing was recorded."""
+    stop = meta.get("last_stop") or {}
+    if not stop.get("at"):
+        return ""
+    at = dt.datetime.fromtimestamp(stop["at"])
+    today = dt.datetime.fromtimestamp(now) if now else dt.datetime.now()
+    when = at.strftime("%H:%M") if at.date() == today.date() else at.strftime("%b %d %H:%M")
+    return f"stopped at {when}: {stop.get('reason') or 'released'}"
 
 
 def split_ref(ref: str) -> tuple[str, str]:

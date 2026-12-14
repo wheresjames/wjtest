@@ -53,6 +53,34 @@ def hooks(sec: dict) -> list[str]:
     return [h] if isinstance(h, str) else [str(x) for x in h]
 
 
+def tcc(sec: dict) -> list[tuple[str, str]]:
+    """[prepare.macos] tcc: the privacy permissions to grant, as (service, client): a table
+    {service = "Microphone" or "kTCCServiceMicrophone", client = a program's path ("~/" is the
+    test user's home), an app's bundle id, or "ssh": what wjtest starts over SSH ([deploy],
+    [check] app, the checks), which macOS holds SSH's programs responsible for}, or a list of
+    them. Wrong ones end the run, said."""
+    rows = sec.get("tcc") or []
+    rows = [rows] if isinstance(rows, dict) else rows
+    out = []
+    for i, r in enumerate(rows if isinstance(rows, list) else [rows]):
+        if not isinstance(r, dict) or not r.get("service") or not r.get("client"):
+            ui.die(f"[prepare.macos] tcc {i + 1}: a table {{service = \"Microphone\", client = \"/path/to/program\" "
+                   "or \"com.example.app\"}}")
+        service = str(r["service"])
+        service = service if service.startswith("kTCCService") else "kTCCService" + service
+        if not re.fullmatch(r"kTCCService[A-Za-z]+", service):
+            ui.die(f"[prepare.macos] tcc {i + 1}: {r['service']!r} isn't a TCC service (Microphone, Camera, "
+                   "ScreenCapture, Accessibility, AudioCapture, AppleEvents, ...)")
+        client = str(r["client"])
+        for home in ("~/", "$HOME/", "${HOME}/"):
+            if client.startswith(home):
+                client = "/Users/tester/" + client[len(home):]
+        # Over SSH a command answers to sshd-keygen-wrapper; macOS 15 and later's sshd-session
+        # as well (recipes/setup/macos-tcc.sh grants the agent's the same way).
+        out += [(service, c) for c in (SSH_CLIENTS if client == "ssh" else (client,))]
+    return out
+
+
 def hook_name(project_name: str, rel: str, ext: str) -> str:
     """A session hook's name where it's installed: <project>-<its file name>, ending in ext (the
     session runs *.sh, or *.ps1 on Windows): hooks run in order of these names."""
@@ -110,7 +138,7 @@ def _below(g: Guest, layout: config.Layout | None, on: str) -> list[dict]:
 
 def _only_tools(sec: dict) -> bool:
     """[prepare] with toolsets and nothing else: no project layer of its own above theirs."""
-    return not any(sec.get(k) for k in ("packages", "script", "files", "session_hooks"))
+    return not any(sec.get(k) for k in ("packages", "script", "files", "session_hooks", "tcc"))
 
 
 def _tools_req(project: Project, g: Guest) -> dict:
@@ -238,9 +266,7 @@ def _work(project: Project, g: Guest):
             if g.windows:
                 _windows(vm, stage, sec, tools, project.name)
             elif g.macos:
-                if hooks(sec):
-                    ui.die("[prepare.macos] session_hooks: macOS machines have no session hooks yet (Linux, Windows, containers)")
-                _macos(vm, stage, sec, tools)
+                _macos(vm, stage, sec, tools, project.name)
             else:
                 _linux(vm, stage, sec, family, names or [], tools, project.name)
     return work, names
@@ -437,8 +463,21 @@ def _linux(vm, stage: Path, sec: dict, family: str, pkgs: list[str], tools: bool
     layers.finish_linux(vm)
 
 
-def _macos(vm, stage: Path, sec: dict, tools: bool = False) -> None:
-    """[prepare.macos]: its files in, its script run as root (with wjtest's Python on PATH)."""
+MAC_SESSION = "/Library/Application Support/wjtest"
+SSH_CLIENTS = ("/usr/libexec/sshd-keygen-wrapper", "/usr/libexec/sshd-session")
+
+
+def _macos(vm, stage: Path, sec: dict, tools: bool = False, project_name: str = "") -> None:
+    """[prepare.macos]: its files in, its script run as root (with wjtest's Python on PATH),
+    then its privacy permissions (tcc, recipes/macos/tcc-grant.sh) and its session hooks: in
+    /Library/Application Support/wjtest/session.d, run at each login of the test user by the
+    LaunchAgent com.wjtest.session (recipes/macos/wjtest-session.sh). A lease's VM boots this
+    layer, or resumes a saved state of a boot of it: either way after that login."""
+    from .. import RECIPES
+    grants = tcc(sec)
+    if grants or hooks(sec):
+        for f in ("tcc-grant.sh", "wjtest-session.sh", "com.wjtest.session.plist"):
+            shutil.copy2(RECIPES / "macos" / f, stage / f".wjtest-{f}")
     if not vm.rsync("-a", "--delete", f"{stage}/", f"tester@127.0.0.1:{STAGE_LINUX}/"):
         raise layers.BuildError("could not copy the prepare files in")
     if sec.get("script"):
@@ -448,6 +487,22 @@ def _macos(vm, stage: Path, sec: dict, tools: bool = False) -> None:
                "PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin")
         if vm.ssh(f"cd {STAGE_LINUX} && sudo env {env} sh {shlex.quote(sec['script'])}").returncode != 0:
             raise layers.BuildError(f"{sec['script']} failed (its output is above)")
+    if grants:
+        ui.log(f"granting {len(grants)} privacy permission(s) ([prepare.macos] tcc)")
+        args = " ".join(shlex.quote(x) for g in grants for x in g)
+        if vm.ssh(f"cd {STAGE_LINUX} && sudo sh .wjtest-tcc-grant.sh {args}").returncode != 0:
+            raise layers.BuildError("granting the privacy permissions failed (the output is above)")
+    if hooks(sec):
+        ui.log(f"installing {len(hooks(sec))} session hook(s)")
+        d = shlex.quote(MAC_SESSION)
+        cmd = (f"cd {STAGE_LINUX} && sudo install -d {d}/session.d && "
+               f"sudo install -m 0755 .wjtest-wjtest-session.sh {d}/session.sh && "
+               "sudo install -m 0644 .wjtest-com.wjtest.session.plist /Library/LaunchAgents/com.wjtest.session.plist"
+               + "".join(f" && sudo install -m 0755 {shlex.quote(h)} "
+                         f"{shlex.quote(MAC_SESSION + '/session.d/' + hook_name(project_name, h, '.sh'))}"
+                         for h in hooks(sec)))
+        if vm.ssh(cmd).returncode != 0:
+            raise layers.BuildError("installing the session hooks failed (the output is above)")
 
 
 def _windows(vm, stage: Path, sec: dict, tools: bool = False, project_name: str = "") -> None:

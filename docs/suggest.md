@@ -4,8 +4,8 @@ Start's **Build and test** has four steps: **1 Source**, **2 Plan**, **3 Machine
 The Plan is what runs. On arriving at it, wjtest looks through the project (a repository, or a
 folder on this computer) and lists everything it could run there: the project's own
 `wjtest.toml` builds, each CI job, and each build file's command. Nothing is ticked. The rows
-you tick become the run's steps, in the list's order; you can reorder them, open one to change
-its commands, and add steps of your own.
+ticked become the run's steps, in the list's order; they can be reordered, opened to change
+its commands, and custom steps can be added.
 
 ```
   1 Source ──► 2 Plan ─────────────────────────► 3 Machines ──► 4 Review ──► Run
@@ -13,7 +13,7 @@ its commands, and add steps of your own.
   a folder     ☐ wjtest.toml: test                 from the plan   each with change
                ☐ CI: build (ubuntu, windows)
                ☐ CMakeLists.txt: cmake build
-               + a step of your own
+               + a custom step
 ```
 
 It only reads. It never clones the whole repository, never runs anything from it, and never
@@ -41,7 +41,7 @@ them in, and how the ticked rows become one run.
   asks for one, it stops and says so. It never reads submodules.
 
 **A folder on this computer** is read where it is. Nothing is copied. The folder must be on
-the computer whose wjtestd you're using, and that computer must allow the path. The same files
+the computer whose wjtestd is in use, and that computer must allow the path. The same files
 are read as for a repository, but every workflow in `.github/workflows/` is read, with no count
 or size limit.
 
@@ -176,7 +176,7 @@ the newer one is usually its real build, and the older one a wrapper.
 | `package.json` | **npm test**, if it has a real test script, then **npm run \<script\>** for each other script: `npm ci` (with a `package-lock.json`) or `npm install`, then the script. With no scripts: just the install. |
 | `setup.py` (when there's no `pyproject.toml`) | **pytest**: a venv, `pip install -e . pytest`, then `pytest --junitxml=junit.xml` |
 | `Makefile` or `makefile` | **make**, then **make check** and **make test** for the targets it has: `make && make check` |
-| `docker-compose.yml`, `compose.yaml`, etc. | **docker compose**, with no command: you write it (it starts containers, so it needs a VM with Docker) |
+| `docker-compose.yml`, `compose.yaml`, etc. | **docker compose**, with no command: it must be written (it starts containers, so it needs a VM with Docker) |
 
 Each item uses wjtest's toolsets when its file has some, and packages otherwise:
 
@@ -203,7 +203,7 @@ move it. Each row says where it came from and which systems it runs on.
 systems it runs on (Linux, macOS, Windows) and its shell. Something different on Windows is a
 step of its own, ticked for Windows only. A command is the same on every machine it runs on.
 
-**+ Add a step of your own** adds a row with an empty command, ticked. When nothing is found,
+**+ Add a custom step** adds a row with an empty command, ticked. When nothing is found,
 quick starts fill one in: cmake, make, npm, pytest, cargo.
 
 The ticked rows merge into one run:
@@ -218,14 +218,14 @@ The ticked rows merge into one run:
 | Install check | the first row's; another's is left out, and said |
 | Submodules, LFS | on when any row wants them |
 
-The run's other fields (tools, artifacts, time limit...) take the merged values unless you've
-changed them in Review since.
+The run's other fields (tools, artifacts, time limit...) take the merged values unless they've been
+changed in Review since.
 
 **Machines** then suggests where, from the plan: for each system its steps run on, this
 computer's machines of that system (the machines a row names first; then, for Linux, its Docker
 targets; then VMs), the first ticked as Machines opens (not before). When some steps run on any system, Linux is ticked for
 them, and the other systems are offered unticked. **Other machines…** has the full list, machines by name, and
-Make one. Once you tick or untick a machine yourself, a change to the plan doesn't change them.
+Make one. Once a machine is ticked or unticked by hand, a change to the plan doesn't change them.
 
 **Review** says the run in sentences (the source, the machines, the steps, what's kept, the
 tools, the install check, the time limit), each with **change**, and warns when the plan has steps for a

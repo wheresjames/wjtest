@@ -9,7 +9,8 @@ needs an always-on desktop anyway. Besides the user:
     ~wjtest/.config/wjtest/config.toml     [node] listen, name, enrol port
     ~wjtest/Library/LaunchAgents/          com.wjtest.wjtestd, com.wjtest.colima (GUI session only)
     automatic login as wjtest              /etc/kcpassword and loginwindow's autoLoginUser
-    no sleep                               pmset: sleep, disk sleep, standby, Power Nap off
+    no sleep                               pmset: sleep, display sleep, disk sleep, standby, Power Nap off
+    the display awake                      wjtestd holds caffeinate -d while it runs (keep_awake)
     the application firewall               the daemon's Python allowed in, when the firewall is on
 
 What it did is recorded in ~wjtest/.config/wjtest/node-install.json, so `node uninstall`
@@ -117,7 +118,7 @@ class Plan:
                        (f" (instead of {self.previous_autologin})" if self.previous_autologin and
                         self.previous_autologin != self.user else ""))
         out.append(f"{self.user}'s session: no screen lock (its screen saver and display sleep ask no password)")
-        out.append("pmset: no sleep, no disk sleep, no standby, no Power Nap; restart after a power failure "
+        out.append("pmset: no sleep, no display sleep, no disk sleep, no standby, no Power Nap; restart after a power failure "
                    "where the Mac supports it")
         out.append(f"{NETCAP} (root's) and {NETCAP_SUDOERS}: {self.user} may run it without a password, to "
                    "capture one macOS VM's packets on its NAT bridge into its own files (the Network tab)")
@@ -272,7 +273,9 @@ def install(a: argparse.Namespace) -> int:
                     f"session): once, in that session (the UI's Screen page, or at the Mac), System Settings › "
                     "Lock Screen › \"Require password after screen saver begins or display is turned off\": Never")
 
-    subprocess.run(["pmset", "-a", "sleep", "0", "disksleep", "0", "standby", "0", "powernap", "0"],
+    # displaysleep too: a sleeping display locks the session (unless the setting above took),
+    # and a locked session stops macOS VMs saving and resuming their states.
+    subprocess.run(["pmset", "-a", "sleep", "0", "displaysleep", "0", "disksleep", "0", "standby", "0", "powernap", "0"],
                    capture_output=True)
     if "autorestart" in subprocess.run(["pmset", "-g", "cap"], capture_output=True, text=True).stdout:
         subprocess.run(["pmset", "-a", "autorestart", "1"], capture_output=True)
@@ -427,6 +430,28 @@ def firewall_note(record: Path | None = None, python: str | None = None) -> str 
     return (f"the application firewall lets {allowed} accept connections, but this daemon runs {real} "
             "(an upgrade changed it): other computers may not reach it. Run `sudo wjtest node install` "
             "again (it keeps the settings) to allow the new one")
+
+
+def keep_awake(record: Path | None = None) -> str | None:
+    """At a node daemon's start: its display kept awake while the daemon runs (caffeinate -d,
+    an assertion that ends with this process; no root needed). An idle display sleeps, and
+    sleeping locks the session's screen unless that user's own "Require password" setting says
+    Never, which macOS lets only that unlocked session change. While it's locked the user's
+    keybag is too, and macOS VMs can't save or resume their states (providers/vz.py). Only
+    for a node install's user, never on someone's own Mac. A note to print, or None."""
+    if not hostos.MACOS and record is None:
+        return None
+    if not _read_record(record or config.config_dir() / "node-install.json"):
+        return None
+    try:
+        subprocess.Popen(["caffeinate", "-d", "-w", str(os.getpid())], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as e:
+        return f"could not keep the display awake (caffeinate: {e}): an idle display may lock the screen"
+    if hostos.session_locked():
+        return ("this session's screen is locked: macOS VMs boot rather than resume from saved states until "
+                "it's unlocked (once, at the Mac or the UI's Screen page); from now on the display stays awake")
+    return None
 
 
 def _read_record(f: Path) -> dict:

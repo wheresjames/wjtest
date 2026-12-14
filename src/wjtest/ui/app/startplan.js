@@ -76,7 +76,7 @@ export function rowOf(c) {
   return { id: c.id, title: c.title, from: c.from, about: c.about || "", left: c.left || [], systems: c.systems || null,
     on: [r.on || []].flat(), recipe: r, steps, ticked: false, open: false, tryOff: true };
 }
-// A plan row of your own: one step, its command empty, ticked.
+// A custom plan row: one step, its command empty, ticked.
 export const ownRow = (n, cmd = "", name = "build") => ({ id: `own:${n}`, title: "Custom command", from: "custom", about: "", left: [], systems: null,
   on: [], recipe: {}, steps: [{ name, run: cmd }], ticked: true, open: true, own: true });
 

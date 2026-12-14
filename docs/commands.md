@@ -26,7 +26,7 @@ records.
 | `recipes [list]` / `recipes add URL [--name N]` / `recipes update\|remove N` / `recipes show R` | Recipes, pack repositories (run as `N:<recipe>`) and templates; see [Runs](runs.md#packs-templates-and-project-files). |
 | `shell <run>` | A shell in what a run kept. |
 | `term --on T [--keep] [--desktop] [--copy] [--root] [-- command]` | A shell in a container (a target, or an image such as `debian:13`) with this folder mapped in at the same path. `--desktop`: its desktop too. See [Containers](containers.md#a-terminal-in-a-container). |
-| `term --on VM [--copy] [--keep] [-- command]` | A shell in a fresh VM in this folder; `VM/<name>`: a VM of your own, kept and come back to. See [Machines](machines.md#a-terminal-in-a-vm). |
+| `term --on VM [--copy] [--keep] [--map nfs\|webdav\|sync] [-- command]` | A shell in a fresh VM in this folder; `VM/<name>`: a named VM, kept and come back to; `--map`: how a macOS VM has the folder. See [Machines](machines.md#a-terminal-in-a-vm). |
 | `registry status\|start\|stop\|clean` | The Docker Hub mirror VMs pull through. |
 
 ## A project's tests
@@ -35,9 +35,9 @@ Run in the project's directory; results go into `<project>/.wjtest/`.
 
 | Command | Does |
 |---|---|
-| `test [target... \| --all \| --containers \| --vms] [--only C1,C4]` | The project's checks on its targets: the ones you pick from `[targets]`'s list, every one (`--all`), only its containers or machines, or those named ( `docker:`, `vm:` say which): the containers side by side (built, then checked; `--watch`, `--rebuild`), then the machines one after another (lease, deploy, check, release; `--keep-failed`, `--auto`, `--node N`, `--emulated`). One run, one `summary.md`, one report. |
+| `test [target... \| --all \| --containers \| --vms] [--only C1,C4] [--repeat N]` | The project's checks on its targets: the ones picked from `[targets]`'s list, every one (`--all`), only its containers or machines, or those named ( `docker:`, `vm:` say which): the containers side by side (built, then checked; `--watch`, `--rebuild`), then the machines one after another (lease, deploy, check, release; `--keep-failed`, `--auto`, `--node N`, `--emulated`). One run, one `summary.md`, one report. |
 | `deploy <ref>` | Copy the project in, build, install. |
-| `check <ref> [--only C1,C4]` | The project's checks in a running instance you hold. |
+| `check <ref> [--only C1,C4] [--repeat N]` | The project's checks in a running instance that is held; `--repeat N` runs them N times, as one result. |
 | `task <name> <ref> [args...]` | A `[tasks.<name>]` from `wjtest.toml`. |
 | `prepare <machine> [--force]` | Build the project's layer on a machine. |
 | `targets` | `[targets]`: which machines are added, built and prepared. |
@@ -49,13 +49,13 @@ Run in the project's directory; results go into `<project>/.wjtest/`.
 | `machine available` | What can be added. |
 | `machine add <blueprint> [--desktop D\|console] [--name N] [--memory 6G] [--disk 40G] [--cpus N] [--arch A] [--no-build]` | Define a machine and build it. |
 | `machine add custom --name N --image URL --family apt\|dnf --desktop-packages "..." --dm DM [--x11 S] [--wayland S]` | A machine from a cloud image without a blueprint. |
-| `machine list` | Defined machines, built or not. |
+| `machine list [--node N]` | Defined machines, built or not; with `--node`, another computer's (read-only), and whether a lease could start there now. |
 | `machine show <name>` | One machine in detail. |
 | `machine remove <name> [--images]` | Remove its definition (and its images, layers and VMs). |
 | `image list` | Image versions and layers. |
 | `image gc [--dry-run]` | Remove what nothing uses. |
 | `image rm <machine> <version> [--with]` | Delete a version that isn't current. |
-| `image push <node> <machine> [--version V] [--current\|--not-current] [--replace-key] [--no-compress] [--abort]` | Copy a built image to a node this computer has control of (resumable, checked). See [Sharing](sharing.md#giving-a-node-your-images). |
+| `image push <node> <machine> [--version V] [--current\|--not-current] [--replace-key] [--no-compress] [--abort]` | Copy a built image to a node this computer has control of (resumable, checked). See [Sharing](sharing.md#giving-a-node-images). |
 | `image pull <node> <machine> [--version V]` | Copy a node's built image here: `copy image <machine> --from <node>`. |
 | `copy image\|layer\|vm\|docker <ref> [--from C] [--to C] [--as NAME] [--current\|--not-current] [--replace-key] [--no-compress] [--abort]` | Copy an image (`<machine>[@V]`), a layer (`<machine>/<layer>`), a kept VM (`<machine>/<vm>`) or a Docker tools layer or saved container between this computer and its nodes, or node to node; what it stands on goes first. See [Sharing](sharing.md#copying-layers-vms-and-docker-images). |
 
@@ -63,12 +63,12 @@ Run in the project's directory; results go into `<project>/.wjtest/`.
 
 | Command | Does |
 |---|---|
-| `blueprint list` | Built-in and your blueprints, and which machines use them. |
+| `blueprint list` | Built-in and custom blueprints, and which machines use them. |
 | `blueprint show <name>` | The resolved manifest and its files. |
 | `blueprint preview <name> [--desktop D]` | The settings, staged files and cloud-init a build would use. |
 | `blueprint copy <name> <dir>` | A copy as files to edit. |
-| `blueprint save <dir> [--name N]` | Save a directory as one of your blueprints. |
-| `blueprint delete <name>` | Delete one of yours. |
+| `blueprint save <dir> [--name N]` | Save a directory as a custom blueprint. |
+| `blueprint delete <name>` | Delete a custom blueprint. |
 | `blueprint export <name> [--to DIR]` | Write `<name>-<version>.wjbp.tar.gz`. |
 | `blueprint import <file\|url\|git[#path]> [--name N] [--yes]` | Review and save one. |
 | `blueprint updates <name>` | Check where an imported one came from for a newer version. |
@@ -84,7 +84,7 @@ Run in the project's directory; results go into `<project>/.wjtest/`.
 | `vm make-current <machine> [version]` | Make another finished version current. |
 | `vm rm <machine>` | Delete the machine's images and VMs. |
 | `vm up <ref>` | Start it. `--no-prepare`, `--layer KEY`. |
-| `vm up <machine>/<name> --on <layer> [--keep\|--read-only]` | A VM of your own on any layer. |
+| `vm up <machine>/<name> --on <layer> [--keep\|--read-only]` | A named VM on any layer. |
 | `vm up <ref> --share DIR [--share-rw]` | Start it with a folder of this computer mapped in (virtiofs, needs `virtiofsd`; read-only unless `--share-rw`); `wjtest open <ref> --mount --dir D` mounts it there. Such a VM can't be suspended. |
 | `vm down <ref>` | Clean shutdown. |
 | `vm kill <ref>` | Stop at once. |
@@ -94,7 +94,7 @@ Run in the project's directory; results go into `<project>/.wjtest/`.
 | `vm session <machine> x11\|wayland` | The session for the next login. |
 | `vm tools-update <ref>` | Install the current wjtest tools again. |
 | `vm list` | Machines, versions, VMs, evaluation expiry. |
-| `lease <machine> [--display D] [--no-wait] [--idle MIN] [--no-prepare] [--on LAYER] [--node N] [--auto] [--emulated]` | A fresh instance, yours until released or idle. |
+| `lease <machine> [--display D] [--no-wait] [--idle MIN] [--no-prepare] [--on LAYER] [--node N] [--auto] [--emulated]` | A fresh instance, held until released or idle. |
 | `leases [--all]` | Who holds what, what waits, time left. |
 | `release <lease\|ref> [--force]` | Stop and delete a leased instance. |
 | `extend <lease\|ref>` | Once: 8 more hours. |
@@ -123,7 +123,7 @@ holds the instance.
 
 | Command | Does |
 |---|---|
-| `ssh <ref> [-- command...]` | A shell, or one command. |
+| `ssh <ref> [-- command...]` | A shell, or one command (on macOS run by `/bin/sh`, as on Linux). |
 | `cp [-r] <src> <dest>` | Copy files; one side is `<ref>:<path>`. |
 | `shot <ref> [-o file.png]` | A screenshot. `--region`, `--window`, `--scale`, `--max-size`: part of it, or smaller. |
 | `relay <ref>` | stdin/stdout to the instance's SSH, for `ssh -o ProxyCommand`. |
@@ -157,7 +157,7 @@ holds the instance.
 | `container stop <container>` | Stop and remove a running container. |
 | `env list \| set <name> [toolset...] [--packages "a b"] [--on TARGET]` | This computer's environments (`[envs]` in `config.toml`). |
 | `env on\|off <name> <target> \| rename <name> <new> \| rm <name>` | Put one on an image or VM, or take it off; rename; remove. |
-| `alias list \| set <name> <value> \| rm <name> \| log [name]` | Names of your own: a target, a machine, or a layer (`env:<env>@<target>`, `layer:<key>`, `image:<id>`); every change logged. |
+| `alias list \| set <name> <value> \| rm <name> \| log [name]` | Custom names: a target, a machine, or a layer (`env:<env>@<target>`, `layer:<key>`, `image:<id>`); every change logged. |
 
 ## Physical machines
 
@@ -212,7 +212,7 @@ On a node (`--node N` does it on node N, which this computer has control of):
 | `agent status` | What agents may do here, their limits, what they made. |
 | `agent allow\|deny <what>... [--for 30m]` | Let agents do more (`others`, `change`, `keep`, `screen`, `admin`), or take it back. |
 | `agent limits [--vms N] [--containers N] [--hours H]` | How many an agent may have at once, and for how long. |
-| `agent requests` | Agents' requests waiting for your answer. |
+| `agent requests` | Agents' requests waiting for an answer. |
 | `agent grant <q-id> [--for 1h]`, `agent refuse <q-id>` | Answer one. |
 | `agent wait <q-id>` | For an agent: wait for the answer (0 allowed, 77 refused, 75 not yet). |
 | `agent cleanup [--agent NAME]` | End what agents have running. |

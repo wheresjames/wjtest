@@ -516,7 +516,7 @@ function storageHtml(st) {
 
 export async function viewDevices() {
   if (state.where) {
-    const x = await api("/lan", { quiet: true }).catch((e) => e);     // refused unless you're its admin: said here
+    const x = await api("/lan", { quiet: true }).catch((e) => e);     // refused unless this user is its admin: said here
     if (x instanceof Error) { $main.innerHTML = `${sharingTabs("devices")}${remoteDenied(x, `${state.where}'s paired devices`)}`; return; }
     const rows = (x.devices || []).map((dv) => `<tr><td><strong>${esc(dv.name)}</strong></td>
         <td class="muted">${esc((dv.paired || "").replace("T", " "))}</td><td class="muted">${esc((dv.last_seen || "").replace("T", " "))}</td>

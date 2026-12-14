@@ -1,8 +1,8 @@
 # Writing checks
 
-Your project's checks are a Python program, `run.py`, that runs inside the target's desktop
+A project's checks are a Python program, `run.py`, that runs inside the target's desktop
 session: in a VM, in a container, or on a real computer. wjtest copies it in, starts it with
-a few standard arguments, and copies back what it writes. What your checks test is up to you.
+a few standard arguments, and copies back what it writes. What the checks test is up to the project.
 wjtest provides the tools that every desktop-application test needs and that are hard to get
 right on each desktop: finding windows, focusing, moving and resizing them, taking
 screenshots, comparing images, and reporting progress.
@@ -10,11 +10,11 @@ screenshots, comparing images, and reporting progress.
 ## The contract
 
 ```
-  your project                         the target's desktop session
+  the project                          the target's desktop session
   ────────────                         ────────────────────────────
   tests/desktop/   ──┐
     run.py           │  check bundle   /checks (or ~/.cache/wjtest/checks)
-    ...              ├───────────────►   run.py, your files
+    ...              ├───────────────►   run.py, the project's files
   wjtest's agent   ──┘                   image.py, drivers/, report.py, ...
                                                │
                                                │ python3 run.py --driver … --out <dir>
@@ -29,27 +29,27 @@ screenshots, comparing images, and reporting progress.
 like this:
 
 ```sh
-python3 run.py --driver x11 --target debian-13-xfce --out <dir> [your args] [--only C1,C4]
+python3 run.py --driver x11 --target debian-13-xfce --out <dir> [project args] [--only C1,C4]
 ```
 
 | Argument | Meaning |
 |---|---|
 | `--driver` | Which window-system driver to use: `x11`, `kwin`, `gnome`, `labwc`, `win32` or `macos`. In containers it isn't passed: the image sets `WJTEST_DRIVER`, so default `--driver` to `os.environ.get("WJTEST_DRIVER", "x11")`. |
-| `--target` | The machine's or container target's name, for your report. |
+| `--target` | The machine's or container target's name, for the report. |
 | `--out` | A directory to write results into. Everything in it comes back to `.wjtest/runs/<run>/<target>/`. |
-| your args | From `[check.<os>] args`: `linux`, `windows`, `macos` (VMs and real computers) or `container`. |
-| `--only` | Only when you pass `--only` to `wjtest test` or `check`: a comma-separated list of your check ids. |
+| project args | From `[check.<os>] args`: `linux`, `windows`, `macos` (VMs and real computers) or `container`. |
+| `--only` | Only when `--only` is passed to `wjtest test` or `check`: a comma-separated list of check ids. |
 
 What `run.py` should do:
 
 - **Exit 0** when everything passed and non-zero otherwise. `wjtest check` exits with the same
   status, and the run is recorded as done or failed.
 - **Write `results.json`** into `--out`, in [wjtest's results format](reports.md#the-results-format).
-  wjtest makes [the report](reports.md) from it: your checks become its Checks section, with the
+  wjtest makes [the report](reports.md) from it: the checks become its Checks section, with the
   network, screenshots, environment and output around them. The agent's `report.py` writes it
-  for you (see [Results](#results)). A runner that writes only its own `report.md` still works:
+  automatically (see [Results](#results)). A runner that writes only its own `report.md` still works:
   the report shows it as a section.
-- **More sections**, if you want them: Markdown files in `--out/report.d/`.
+- **More sections**, optionally: Markdown files in `--out/report.d/`.
 - Put screenshots under `--out/shots/`. After `wjtest check`, wjtest adds
   `shots/screen.png` itself: the whole screen when the checks ended (taken from outside a VM
   through QEMU, or from inside the session on a real computer).
@@ -59,14 +59,14 @@ real computer) with the session's environment, so windows, focus and the clipboa
 they do for a person sitting there. They have no terminal.
 
 Use only Python's standard library: the target has a plain `python3` (3.8 or newer) and
-nothing else you can count on. wjtest's agent is standard library only too. On Linux, the
+nothing else that can be relied on. wjtest's agent is standard library only too. On Linux, the
 drivers also use command-line tools that wjtest's setup installs (`xdotool`, `xprop`,
 `xwininfo`, `wmctrl`, ImageMagick's `import`; `ydotool` on KDE Wayland; Python's GObject
 bindings on GNOME and KDE Wayland; `grim` on labwc).
 
 ## The guest agent
 
-wjtest puts these files next to your `run.py` in the check bundle, so you import them
+wjtest puts these files next to `run.py` in the check bundle, so they are imported
 directly:
 
 ```python
@@ -79,7 +79,7 @@ from progress import report
 
 ### Drivers
 
-Load the one for the session you're given (`--driver`):
+Load the one for the given session (`--driver`):
 
 ```python
 import drivers
@@ -111,6 +111,8 @@ Every driver has the same methods. Windows are identified by an integer id.
 | `move(wid, x, y)`, `resize(wid, w, h)` | Move its frame's top-left corner to (x, y), or size the whole window (frame included) to w × h, through the window manager. |
 | `states(wid)` | A set of state names (`FULLSCREEN`, `MAXIMIZED_VERT`, `HIDDEN`, ...). |
 | `set_fullscreen(wid, on)` | Turn fullscreen on or off. |
+| `set_maximized(wid, on)` | Maximize it, or restore it. On macOS, which has no maximized state, it fills the screen less the menu bar and Dock (as Window › Fill does), and `off` puts it back. `states` then has `MAXIMIZED_VERT` and `MAXIMIZED_HORZ`. |
+| `click(x, y)` | A left click at (x, y): a dialog's button or checkbox, as the user would. |
 | `drag(x, y, dx, dy)` | Press the left button at (x, y), move by (dx, dy), release: a real pointer drag. |
 | `park_pointer()` | Move the pointer out of the way (before screenshots). |
 | `screenshot(region=None)` | An `Image` of the screen, or of a `Rect` of it. |
@@ -129,9 +131,9 @@ window, frame included). The X11 driver has `size_step(wid)`: the steps a window
 (a terminal's character cell, from its size hints), so a resize lands within one step of what
 was asked.
 
-### Your application
+### The application
 
-`[check.<os>] app` ([projects](projects.md#checkos)) is running when your checks start. A
+`[check.<os>] app` ([projects](projects.md#checkos)) is running when the checks start. A
 check that needs it fresh, or stopped, uses the `app` module:
 
 ```python
@@ -143,29 +145,30 @@ app.log()                # where its output goes: WJTEST_APP_LOG
 ```
 
 It starts the app as wjtest does (on Windows, through the same scheduled task, in the desktop
-session), so a check that restarts it leaves it as wjtest would. `python3 app.py
+session; on macOS, in the session through `launchctl asuser`), so a check that restarts it leaves it as wjtest would. `python3 app.py
 start|stop|restart|ensure|status` does the same from a shell. `WJTEST_DEPLOY` is the deploy's
 command, for a check that builds or installs again on purpose.
 
 ### Processes
 
-`proc` measures processes, on Linux (`/proc`) and Windows:
+`proc` measures processes, on Linux (`/proc`), Windows and macOS (`ps`, `lsof`):
 
 | Function | Returns |
 |---|---|
 | `pids(program)` | This user's processes of that program, by name |
 | `alive(pid)`, `name(pid)`, `args(pid)`, `parent(pid)` | About one process |
 | `cpu_seconds(pid)`, `rss_mb(pid)`, `cpu_share(pid, seconds)` | Its CPU time, memory, and share of a CPU over a while |
-| `compositor_pid()` | The desktop's compositor (kwin, gnome-shell, mutter, ...), 0 if none is known |
+| `compositor_pid()` | The desktop's compositor (kwin, gnome-shell, mutter, ...; macOS: WindowServer), 0 if none is known |
 | `sockets(pids)` | Their sockets: `(proto, local, remote, listening)` |
 | `network_use(sock)`, `describe(sock)` | Whether a socket reaches beyond this machine (or listens for it); a line about it |
 
-`proc.SocketWatch(programs, interval)` is a thread sampling their sockets while the checks run:
+`proc.SocketWatch(programs, interval)` is a thread sampling their sockets (every 0.25 s on Linux,
+every second on Windows and macOS) while the checks run:
 `stop()` it, then look at its `seen` (sockets using the network) and `samples`.
 
 ### Test windows
 
-Other programs' windows with known titles, for checks of how your application treats them:
+Other programs' windows with known titles, for checks of how the application treats them:
 
 ```python
 import testwindows
@@ -187,7 +190,7 @@ Kinds: `xterm`, `gtk3` (`python3-gi`), `qt` (`python3-pyqt6`, or PySide6) on Lin
 The toolkits must be installed (`[prepare.linux] packages`). On GNOME on Wayland the GTK and Qt
 windows run on X11, where GNOME draws their title bars; `WJTEST_TEST_ENV` (`NAME=value ...`)
 sets the toolkits' environment instead. On Windows the checks run elevated, but the test windows
-open at the session's own level, as your application runs: an application can't reach an
+open at the session's own level, as the application runs: an application can't reach an
 elevated program's windows.
 
 ### Images
@@ -231,7 +234,7 @@ c.shot("What changed", marked(after_screen, boxes))
 
 ### Progress
 
-Tell the UI how far your checks are. It shows on the machine's row and page:
+Tell the UI how far the checks are. It shows on the machine's row and page:
 
 ```
   debian-13-xfce/l-1a2b3c   ████████░░░░░░░░░░░░  40%  C3: playback
@@ -250,7 +253,7 @@ progress: no login and no setup needed in the guest. In a container it writes a 
 does nothing after the first attempt. `WJTEST_PROGRESS_URL` overrides the address, and an
 empty value turns it off.
 
-You can send progress from anything else in a QEMU VM, in any language:
+Progress can also be sent from anything else in a QEMU VM, in any language:
 
 ```sh
 curl -d '40 building' http://10.0.2.100/
@@ -260,7 +263,7 @@ curl -d '40 building' http://10.0.2.100/
 Invoke-RestMethod -Method Post -Uri http://10.0.2.100/ -Body '40 building'
 ```
 
-And from a script on your computer, against any instance:
+And from a script on the host, against any instance:
 
 ```sh
 wjtest progress debian-13-xfce/l-1a2b3c 40 "building"
@@ -277,7 +280,7 @@ The agent's `report.py` keeps the results and writes `results.json` in wjtest's 
 
 ```python
 from report import Results, Skip
-r = Results(args.out, info={"app": version}, total=len(selected))
+r = Results(args.out, info={"app": version}, total=len(selected), driver=d)
 for cid in selected:
     with r.check(cid, CHECKS[cid]) as c:     # timed; an exception makes it ERROR, with its trace
         c.expect(ok, "the window opened")    # ✓ or ✗; a ✗ makes it FAIL
@@ -291,6 +294,11 @@ sys.exit(r.exit_code())
 
 With `total`, each check's start goes to the UI's progress, and `write()` reports the end.
 `c.file(label, path)` adds evidence that isn't an image (a log, a dump), linked from the report.
+
+With `driver` (the session's, from `drivers.get()`), a check that fails or errors gets two more
+notes: which window had the focus when it ended, and which windows appeared while it ran (where
+the driver lists windows: not yet on Windows or macOS). A system dialog that took the focus
+mid-check is then named in the report, rather than guessed at from a flaky result.
 
 In a VM, `Results` also records **each check's own network use**: it marks the VM's network at
 each check's start and end, and `write()` asks for every check's share in one request and puts
@@ -306,7 +314,7 @@ process seen before it.
 
 ### Network
 
-What the VM's (or container's) network did while your checks ran, as wjtest watches it from
+What the VM's (or container's) network did while the checks ran, as wjtest watches it from
 outside (the VM page's [Network tab](vms.md#the-network-tab)):
 
 ```python
@@ -319,7 +327,7 @@ print(markdown(activity))       # a Markdown summary, e.g. for report.d/network.
 
 In Linux guests with `bpftrace`, in Windows guests and in containers, each destination (and,
 except in containers, each lookup) also lists the processes behind it, and two helpers judge
-your application on its own:
+the application on its own:
 
 ```python
 from net import traced, involving
@@ -339,19 +347,19 @@ end, then `w.ranges([(start, end), ...])` once, and `compact(activity)` for each
 
 `since()` returns each destination (address, the name the guest looked up for it, port,
 protocol, packets and bytes each way, and `answered`, `no answer` or `refused`) and the DNS
-lookups. It covers the whole VM, so the system's own traffic is in it too. To judge your
+lookups. It covers the whole VM, so the system's own traffic is in it too. To judge the
 application on its own, look at its sockets in the guest as well. A check can do both.
 Nothing needs installing in the guest, and on a machine whose network is blocked it still
 shows what the guest sent.
 
-`wjtest check` keeps the same record whatever the checks do: `network.json` beside your
+`wjtest check` keeps the same record whatever the checks do: `network.json` beside the
 results, covering the whole check run. It's the report's Network section, and `wjtest test`
 sums it up in the summary's Network column. Containers are watched the same way (see
 [Containers](containers.md#network)).
 
 ## An example to start from
 
-wjtest checks its own guest side with a `run.py` you can copy: `tests/guest/run.py` in
+wjtest checks its own guest side with a `run.py` to copy: `tests/guest/run.py` in
 wjtest's repository. It is a complete runner:
 
 - argument parsing, including `--only`;
@@ -380,10 +388,11 @@ show each driver call in use.
 | Where | Command |
 |---|---|
 | Every target of `[targets]`: containers side by side, then each machine on a fresh lease | `wjtest test --all [--only C1,C4] [--keep-failed]` |
-| The ones you pick from `[targets]`'s list | `wjtest test` |
+| The ones picked from `[targets]`'s list | `wjtest test` |
 | Only the containers, or only the machines | `wjtest test --containers [--watch]`, `wjtest test --vms` |
 | Some targets | `wjtest test <target>...` (`docker:<name>`, `vm:<name>` where a name is both) |
-| A running VM or real computer you hold | `wjtest check <ref> [--only C1,C4]` (after `wjtest deploy <ref>`) |
+| A running VM or real computer held | `wjtest check <ref> [--only C1,C4]` (after `wjtest deploy <ref>`) |
+| A flaky check, again and again | `wjtest check <ref> --only C12 --repeat 5` (or `wjtest test ... --repeat 5`) |
 
 Each `check` is recorded as a run: its live output on the UI's Activity page, and Stop there
 does what Ctrl+C does in the terminal. So is each `wjtest test`, as a whole: everything its

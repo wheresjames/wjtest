@@ -104,7 +104,10 @@ def machine(rest: list[str], layout: config.Layout, *, local: bool = False) -> i
     if sub == "password":
         return password(args, layout)
     if sub == "list":
-        return list_machines(layout)
+        p = argparse.ArgumentParser(prog="wjtest machine list")
+        p.add_argument("--node", metavar="NAME", help="another computer's machines (a node's name, as wjtest node list shows)")
+        a = p.parse_args(args)
+        return list_node_machines(a.node, layout) if a.node and a.node != "local" else list_machines(layout)
     if sub == "show":
         if not args:
             ui.die("wjtest machine show <name>")
@@ -211,6 +214,31 @@ def _state(g: guests.Guest) -> tuple[str, str]:
     return image.name, "flat" if layers.is_flat(image) else "layered"
 
 
+def list_node_machines(node: str, layout: config.Layout) -> int:
+    """`machine list --node NAME`: that computer's machines, as it tells them (read-only: the
+    same answer `wjtest locations` shows), each with whether a lease could start there now."""
+    from ..catalog import placement
+    from ..client import Client
+    c = Client(layout).ensure()
+    known = [n["name"] for n in c.request("GET", "/nodes", timeout=10)]
+    if node not in known:
+        ui.die(f"no node {node} (nodes: {', '.join(known) or 'none: wjtest pair <host>'})")
+    loc = next(x for x in placement.locations(c) if x.name == node)
+    if not loc.online:
+        ui.die(f"{node} doesn't answer: {loc.error}")
+    rows = [m for m in loc.info.get("machines", []) if m.get("defined")]
+    ui.emit([{k: m.get(k) for k in ("name", "built", "os", "arch", "desc", "can_start", "reason", "physical")} for m in rows])
+    if not rows:
+        print(f"{node} has no machines")
+        return 0
+    print(f"{'MACHINE':<22} {'OS':<8} {'BUILT':<6} {'LEASE NOW':<34} DESCRIPTION")
+    for m in rows:
+        now = "yes" if m.get("can_start") else m.get("reason") or "no"
+        print(f"{m['name']:<22} {m.get('os', ''):<8} {'yes' if m.get('built') else 'no':<6} {now[:34]:<34} {m.get('desc', '')}")
+    print(f"\nlease one: wjtest lease {node}/<machine>")
+    return 0
+
+
 def list_machines(layout: config.Layout) -> int:
     defs = machines.definitions()
     if not defs:
@@ -299,8 +327,8 @@ def target_machines(proj: Project) -> list[str]:
     t = proj.section("targets")
     out = []
     for k, v in t.items():
-        if k == "containers":
-            continue   # Docker's: wjtest test (container_rows below)
+        if k in ("containers", "reuse", "local"):
+            continue   # Docker's: wjtest test (container_rows below); settings, not targets
         for x in (v if isinstance(v, list) else [v]):
             x = str(x)
             if ":" in x and not x.startswith("qemu:"):

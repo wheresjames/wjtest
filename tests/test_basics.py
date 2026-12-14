@@ -80,7 +80,7 @@ def test_project_output_is_excluded(tmp_path):
 
 
 def test_check_takes_one_running_instance(tmp_path, monkeypatch):
-    """`wjtest check <ref>`: the checks on one instance you hold; every target is wjtest test's."""
+    """`wjtest check <ref>`: the checks on one held instance; every target is wjtest test's."""
     from wjtest.cli import dispatch as cli
     proj = tmp_path / "proj"
     proj.mkdir()

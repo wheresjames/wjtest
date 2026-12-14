@@ -146,7 +146,7 @@ function addRender() {
       </div></details>`}
     ${lastCards(osName ? 4 : 5, defName, sys, sys.os === "windows" && bp.kind === "unattended" ? "windows" : osName ? "" : sys.family, st.name, st.name, osName ? "" : noDesk ? "no desktop" : st.desktop)}
     <div class="afoot"><div class="afootinfo">${addChanged() ? `<span class="achanged">${badge("changed", "warn")} <span class="muted">saved as a custom blueprint, a layer on ${esc(st.name)}</span></span>
-        ${btn("Undo changes", { areset: "1" })}${btn("Save as my blueprint…", { asave: "1" })}` : `<span class="muted">${esc(bp.description || st.name)}${st.desktop ? ` · ${esc(noDesk ? "console only" : st.desktop)}` : ""} · builds in ${noDesk ? "a few minutes" : "20–60 min"}</span>`}
+        ${btn("Undo changes", { areset: "1" })}${btn("Save as blueprint…", { asave: "1" })}` : `<span class="muted">${esc(bp.description || st.name)}${st.desktop ? ` · ${esc(noDesk ? "console only" : st.desktop)}` : ""} · builds in ${noDesk ? "a few minutes" : "20–60 min"}</span>`}
       </div><div class="afootbtns">${btn("Add only", { add: "0", title: "Add it now, build it later" })}${btn("Add and build", { add: "1" }, "primary")}</div></div>
     </div>`;
   wireAddPage();
@@ -657,9 +657,9 @@ async function customCreate() {
 // Saves the changes as the user's blueprint (a layer on the one chosen); its name.
 async function addSave(ask = true) {
   const st = addState;
-  let name = `${st.name}-mine`;
+  let name = `${st.name}-custom`;
   if (ask) {
-    const f = await dialog("Save as my blueprint", `${field("Name", `<input name="n" class="text" value="${esc(name)}" pattern="[a-z0-9][a-z0-9.\\-]{0,47}" autocomplete="off">`)}
+    const f = await dialog("Save as blueprint", `${field("Name", `<input name="n" class="text" value="${esc(name)}" pattern="[a-z0-9][a-z0-9.\\-]{0,47}" autocomplete="off">`)}
       <p class="muted" style="margin:0">A layer on ${esc(st.name)}: only the changes; everything else follows ${esc(st.name)}. In <code>~/.config/wjtest/blueprints/</code>.</p>`, { submit: "Save" });
     if (!f) return null;
     name = f.n.trim();

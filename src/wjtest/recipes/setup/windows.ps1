@@ -4,8 +4,8 @@
 # elevated), from the directory wjtest copied these files to; it can be built again on the
 # same base (vm setup) in minutes.
 #
-# Automatic login of tester, no lock screen, screen saver, sleep or first-run prompts over the
-# test windows, the power button shutting down (vm down), elevation without a prompt, Defender
+# Automatic login of tester, no lock screen, screen saver, sleep, first-run prompts, updates or
+# toasts over the test windows, the power button shutting down (vm down), elevation without a prompt, Defender
 # leaving wjtest's files alone, and the session script that runs the projects' session hooks
 # (C:\wjtest\session.d) at every login. No project's tools: those are its [prepare.windows] layer.
 $ErrorActionPreference = 'Stop'
@@ -43,6 +43,13 @@ $cdm = Use-Key 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryM
 foreach ($v in 'SubscribedContent-310093Enabled', 'SubscribedContent-338389Enabled', 'SoftLandingEnabled', 'SystemPaneSuggestionsEnabled') {
   Set-ItemProperty $cdm $v 0 -Type DWord
 }
+# No Windows Update mid-run: no downloads, "restart required" prompts or restarts with tester
+# logged in (a test machine is a fixed image), and no toast banners over the test windows (as
+# GNOME's show-banners=false on Linux).
+$au = Use-Key 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+Set-ItemProperty $au NoAutoUpdate 1 -Type DWord
+Set-ItemProperty $au NoAutoRebootWithLoggedOnUsers 1 -Type DWord
+Set-ItemProperty (Use-Key 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications') ToastEnabled 0 -Type DWord
 # Elevation without a prompt, for the administrator's own scripts (SSH sessions are elevated anyway).
 Set-ItemProperty (Use-Key 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System') ConsentPromptBehaviorAdmin 0 -Type DWord
 try { Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private } catch { Write-Warning "network profile: $_" }

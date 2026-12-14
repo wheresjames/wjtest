@@ -9,7 +9,7 @@
 #          /out (results)   /checks (the project's checks, with wjtest's agent)
 #          /fixtures (the project's fixtures, when it has them)
 # Env:     WJTEST_TARGET, WJTEST_PROJECT, WJTEST_WATCH=1 (keep running for a VNC viewer), WJTEST_ONLY (check
-#          ids), WJTEST_JOBS, WJTEST_FILES (the project's files to copy in: "<from>\t<to>" lines, from
+#          ids), WJTEST_REPEAT (run the checks that many times), WJTEST_JOBS, WJTEST_FILES (the project's files to copy in: "<from>\t<to>" lines, from
 #          /src; to "~/..." is the home), WJTEST_BUILD (build command, run in /src), WJTEST_APP (the
 #          app, started in the session), WJTEST_CHECK_ARGS (the checks' arguments, shell-expanded),
 #          WJTEST_NET_WAIT (a file to wait for: wjtest watching the network), plus [check.container] env
@@ -142,7 +142,20 @@ fi
 rc=0
 # [check.container] args, expanded by the shell as a guest's [check.linux] args are over SSH.
 eval "set -- ${WJTEST_CHECK_ARGS:-}"
-wjtest_python /checks/run.py --target "$WJTEST_TARGET" --out /out "$@" ${WJTEST_ONLY:+--only "$WJTEST_ONLY"} || rc=$?
+repeat=${WJTEST_REPEAT:-1}
+if [ "$repeat" -gt 1 ] 2>/dev/null; then
+  # --repeat: each run into its own folder; wjtest makes one results.json of them (run/repeat.py).
+  i=1
+  while [ "$i" -le "$repeat" ]; do
+    echo "session: $WJTEST_TARGET: checks, run $i of $repeat" >&2
+    mkdir -p "/out/repeat-$i"
+    wjtest_python /checks/run.py --target "$WJTEST_TARGET" --out "/out/repeat-$i" "$@" \
+      ${WJTEST_ONLY:+--only "$WJTEST_ONLY"} || rc=$?
+    i=$((i + 1))
+  done
+else
+  wjtest_python /checks/run.py --target "$WJTEST_TARGET" --out /out "$@" ${WJTEST_ONLY:+--only "$WJTEST_ONLY"} || rc=$?
+fi
 glxinfo -B >"$WJTEST_LOGS/glxinfo.txt" 2>&1 || true
 [ -f "$XDG_RUNTIME_DIR/kwin.env" ] && cp "$XDG_RUNTIME_DIR/kwin.env" "$WJTEST_LOGS/kwin.env"
 

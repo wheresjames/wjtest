@@ -18,7 +18,7 @@ from .. import config
 from ..catalog import guests, layers, prepare
 from .. import progress, ui, util
 from ..project import Project
-from ..providers import qemu, windows
+from ..providers import checkrun, qemu, windows
 
 
 def running_vm(name: str | None, layout: config.Layout) -> qemu.VM:
@@ -140,13 +140,14 @@ def deploy_macos(vm: qemu.VM, project: Project) -> None:
     if not vm.rsync("-a", "--delete", *rsync_excludes(project), f"{project.root}/", f"tester@127.0.0.1:{dest}/"):
         ui.die("rsync failed")
     copy_files(vm, project, "macos")
-    if project.section("check", "macos").get("app"):
-        ui.warn("[check.macos] app: wjtest doesn't start apps on macOS yet (Linux, Windows and containers)")
     if sec.get("command"):
         progress.report(30, "deploy: building and installing", force=True)
         ui.log(f"building and installing in {g.name}")
         if vm.ssh(util.expand(sec["command"], values)).returncode != 0:
             ui.die(f"install failed in {g.name}")
+    if app_command(project, "macos", values):
+        progress.report(95, "deploy: starting the app", force=True)
+        mac_app(vm, project, values, "restart --fresh")
     progress.report(100, "deployed", force=True)
     ui.log(f"deployed to {g.name}")
 
@@ -211,6 +212,24 @@ def linux_app(vm: qemu.VM, project: Project, values: dict, action: str) -> None:
         ui.die(f"could not start the app in {vm.g.name}: {cmd}")
 
 
+def mac_app(vm: qemu.VM, project: Project, values: dict, action: str) -> None:
+    """The project's app in a Mac's desktop session, as linux_app does it (agent/app.py and its
+    command, app.cmd): started through launchctl asuser, so it has the window server and the
+    session's permissions, and outlives the SSH command."""
+    from ..providers import vz
+    cmd = app_command(project, "macos", values)
+    if not cmd:
+        return
+    vm.ssh("mkdir -p ~/.cache/wjtest/app", quiet=True)
+    if not vm.scp(str(AGENT / "app.py"), str(AGENT / "proc.py"), "tester@127.0.0.1:.cache/wjtest/app/"):
+        ui.die(f"could not copy wjtest's app helper to {vm.g.name}")
+    in_session, py = vz.session_python(vm)
+    r = vm.ssh(f"printf '%s\\n' {shlex.quote(cmd)} > ~/.cache/wjtest/app.cmd && "
+               f"{in_session}{py} ~/.cache/wjtest/app/app.py {action}")
+    if r.returncode != 0:
+        ui.die(f"could not start the app in {vm.g.name}: {cmd}")
+
+
 def linux_driver(vm: qemu.VM) -> tuple[str, str]:
     from ..catalog.machines import CONSOLE
     if vm.g["GUEST_DESKTOP_NAME"] == CONSOLE:
@@ -243,17 +262,26 @@ def linux_driver(vm: qemu.VM) -> tuple[str, str]:
 
 
 def check(name: str | None, project: Project, layout: config.Layout, only: str | None,
-          run: str | None = None) -> int:
-    """A run of its own, like deploy; its report and shots beside its log."""
+          run: str | None = None, repeat: int = 1) -> int:
+    """A run of its own, like deploy; its report and shots beside its log. With repeat, the
+    checks run that many times (run/repeat.py), as one result."""
     from ..run.core import recorded
     vm = running_vm(name, layout)
     only = only or config.env("ONLY")
     out = project.run_dir(run or util.run_id()) / vm.g.slug
     with recorded(layout, "check", run_target(vm), out, label=f"{project.name} check", project=project.name,
-                  command=f"wjtest check {vm.g.ref}" + (f" --only {only}" if only else "")) as rec:
+                  command=f"wjtest check {vm.g.ref}" + (f" --only {only}" if only else "")
+                  + (f" --repeat {repeat}" if repeat > 1 else "")) as rec:
         net = _net(vm, layout)
         mark = net("POST", "/mark") if net else None
-        rec.rc = _check(vm, project, layout, only, out)
+        if repeat > 1:
+            from ..run import repeat as repeats
+            for i in range(1, repeat + 1):
+                ui.log(f"checks, run {i} of {repeat}")
+                _check(vm, project, layout, only, repeats.folder(out, i))
+            rec.rc = repeats.merge(out, repeat)
+        else:
+            rec.rc = _check(vm, project, layout, only, out)
         if mark:
             # What the VM's network did while the checks ran (the VM page's Network tab, from a
             # mark): network.json beside the report, whatever the checks write themselves.
@@ -362,13 +390,14 @@ def _check(vm: qemu.VM, project: Project, layout: config.Layout, only: str | Non
     py = g["GUEST_PYTHON"] or "python3"
     cmd = (f". ~/.cache/wjtest/session.env; rm -rf ~/.cache/wjtest/out; {env} {py} ~/.cache/wjtest/checks/run.py "
            f"--driver {driver} --target {g.name} --out ~/.cache/wjtest/out {args}"
-           + (f" --only {only}" if only else ""))
+           + (f" --only {only}" if only else "") + " 2>&1")
     # The checks themselves may report each one from the guest (agent/progress.py).
     progress.report(5, "check: running the checks", force=True)
-    rc = vm.ssh(cmd).returncode
+    rc = checkrun.run(vm, cmd, out)
     progress.report(95, "check: copying the results", force=True)
     if not vm.rsync("-a", "tester@127.0.0.1:.cache/wjtest/out/", f"{out}/"):
         ui.warn("could not copy the results back")
+    rc = checkrun.finish(out, rc)
     if app:
         (out / "logs").mkdir(parents=True, exist_ok=True)
         if not vm.rsync("-a", "tester@127.0.0.1:.cache/wjtest/app.log", f"{out}/logs/app.log"):
@@ -427,13 +456,20 @@ def shot(name: str | None, layout: config.Layout, dest: str | None = None) -> No
     print(f)
 
 
+def remote_line(line: str, macos: bool) -> str:
+    """The command line as the guest's shell gets it. macOS's login shell is zsh, which doesn't
+    split an unquoted $VAR into words (P="perl x.pl"; $P fails): there it runs in /bin/sh, as
+    on Linux, so one command works on both. Not a login shell: the environment is the same."""
+    return f"/bin/sh -c {shlex.quote(line)}" if macos else line
+
+
 def ssh(name: str | None, args: list[str], layout: config.Layout) -> int:
     vm = running_vm(name, layout)
     if args and args[0] == "--":
         args = args[1:]
     tty = ["-t"] if sys.stdin.isatty() and sys.stdout.isatty() else []
     # ssh joins a command's words with spaces (no quoting): the same here.
-    cmd = vm.argv(" ".join(args) if args else None, tty[0] if tty else "")
+    cmd = vm.argv(remote_line(" ".join(args), vm.g.macos) if args else None, tty[0] if tty else "")
     if ui.JSON:                                    # its output is kept for the one object
         return subprocess.run(cmd).returncode
     os.execvp(cmd[0], cmd)
@@ -521,7 +557,7 @@ def open_in(name: str, layout: config.Layout, *, git: str = "", ref: str = "", d
         t = installcheck.try_from_run(try_from, vm) if try_from else None
         rc = installcheck.run(vm, layout, file, fname, dest, t, hand_over=hand_over)
         if hand_over:
-            ui.ok(f"{fname} is on {vm.g.ref}: its screen is yours" + ("" if rc == 0 else " (the check found a problem: its report says what)"))
+            ui.ok(f"{fname} is on {vm.g.ref}: its screen is ready for interactive use" + ("" if rc == 0 else " (the check found a problem: its report says what)"))
             return 0
         return rc
     bring_in(vm, file, local, dest, layout)
@@ -845,6 +881,9 @@ def vm_list(layout: config.Layout) -> None:
             if inst == "default":
                 continue
             gi = guests.load(f"{n}/{inst}", layout)
-            st = f"running:{gi.port()}" if qemu.VM(gi, layout).running() else "stopped"
+            up = qemu.VM(gi, layout).running()
+            st = f"running:{gi.port()}" if up else "stopped"
             on = gi.instance_meta().get("layer", "")
+            if not up and (why := guests.stop_note(gi.instance_meta())):
+                on = f"{on} · {why}" if on else why
             print(f"  {gi.ref:<22} {'':<32} {st:<14} {'':<10} {util.du(gi.instance):<6} {on}".rstrip())

@@ -113,15 +113,48 @@ class X11Driver:
         m = re.search(r"resize increment:\s*(\d+) by (\d+)", out)
         return (max(1, int(m.group(1))), max(1, int(m.group(2)))) if m else (1, 1)
 
+    # Not xdotool's --sync: it waits for the window to report a new position or size, and one
+    # that is already there (as the window manager places it) never does, so the wait timed
+    # out and raised TimeoutExpired (Mutter on X11, restoring a window to where it was).
+    # Instead: nothing to do when it's already there, else ask and wait a while to see it land.
+
     def move(self, wid: int, x: int, y: int) -> None:
-        _run("xdotool", "windowmove", "--sync", str(wid), str(x), str(y), check=False, timeout=5)
+        """Moves the frame's top-left corner to (x, y)."""
+        before = self.frame_rect(wid)
+        if (before.x, before.y) == (x, y):
+            return
+        _run("xdotool", "windowmove", str(wid), str(x), str(y), check=False)
+        self._settle(wid, before, lambda r: (r.x, r.y) == (x, y))
 
     def resize(self, wid: int, w: int, h: int) -> None:
         """The whole window to w x h, frame included (as the Windows and macOS drivers do): the
         client gets what the window manager's frame leaves."""
         left, right, top, bottom = self.frame_extents(wid)
         cw, ch = max(1, w - left - right), max(1, h - top - bottom)
-        _run("xdotool", "windowsize", "--sync", str(wid), str(cw), str(ch), check=False, timeout=5)
+        sx, sy = self.size_step(wid)
+        def arrived(r):  # within a step: a terminal can't be sized between character cells
+            return abs(r.w - cw) < sx and abs(r.h - ch) < sy
+        before = self.client_rect(wid)
+        if arrived(before):
+            return
+        _run("xdotool", "windowsize", str(wid), str(cw), str(ch), check=False)
+        self._settle(wid, before, arrived, frame=False)
+
+    def _settle(self, wid: int, before: Rect, arrived, frame: bool = True, timeout: float = 2.0) -> None:
+        """Waits until the window has arrived, or has changed and then held still (a window
+        manager may keep it on screen, a terminal sizes in character cells), or timeout.
+        Never raises for a window that won't go: the caller checks where it ended up."""
+        rect = self.frame_rect if frame else self.client_rect
+        last, deadline = before, time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            time.sleep(0.05)
+            try:
+                now = rect(wid)
+            except (RuntimeError, KeyError, subprocess.TimeoutExpired):
+                return  # gone, or the X server's busy: nothing more to wait for
+            if arrived(now) or (now != before and now == last):
+                return
+            last = now
 
     def states(self, wid: int) -> set[str]:
         out = _run("xprop", "-id", hex(wid), "_NET_WM_STATE", check=False)
@@ -134,7 +167,23 @@ class X11Driver:
         except (RuntimeError, FileNotFoundError):
             _run("xdotool", "windowstate", f"--{action}", "FULLSCREEN", str(wid))
 
+    def set_maximized(self, wid: int, on: bool) -> None:
+        """Maximized both ways (EWMH), or back to its size before."""
+        action = "add" if on else "remove"
+        try:
+            _run("wmctrl", "-i", "-r", hex(wid), "-b", f"{action},maximized_vert,maximized_horz")
+        except (RuntimeError, FileNotFoundError):
+            for state in ("MAXIMIZED_VERT", "MAXIMIZED_HORZ"):
+                _run("xdotool", "windowstate", f"--{action}", state, str(wid))
+
     # ---- input ----------------------------------------------------------------------
+
+    def click(self, x: int, y: int) -> None:
+        """A left click at (x, y). (Not mousemove's --sync: it waits for a move, and a pointer
+        already there never makes one.)"""
+        _run("xdotool", "mousemove", str(x), str(y))
+        time.sleep(0.05)
+        _run("xdotool", "click", "1")
 
     def drag(self, x: int, y: int, dx: int, dy: int) -> None:
         """Presses the left button at (x, y), moves by (dx, dy) in steps, releases."""

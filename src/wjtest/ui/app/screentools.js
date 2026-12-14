@@ -202,7 +202,7 @@ export const NAV_KEEPS = ["", "jobs", "blueprints"];
 export const navWhere = {};
 export const btn = (label, { title, ...data }, cls = "") => `<button class="${cls}"${title ? ` title="${esc(title)}"` : ""} ${Object.entries(data).map(([k, v]) => `data-${k}="${esc(v)}"`).join(" ")}>${esc(label)}</button>`;
 
-// No action asks "are you sure?" in a popup. One that should give pause is held down instead, for
+// No action asks for confirmation in a popup. One that should give pause is held down instead, for
 // as long as it matters (a bar fills the button meanwhile):
 //   longBtn   half a second  takes a while, or much disk or network
 //   guardBtn  a second       interrupts work, or removes what wjtest can make again

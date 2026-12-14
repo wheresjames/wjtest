@@ -184,7 +184,7 @@ export async function envDialog(x, { list, catalog, places, on = "", copyOf = nu
     let ps, typed = !!src;
     const al = await api("/aliases").catch(() => ({}));
     const taken = new Set([...Object.keys(al.aliases || {}), ...Object.keys(al.layers || {}), ...list.map((y) => y.name)]);
-    const f = await dialog(x ? `Edit ${x.name}` : copyOf ? `Copy ${copyOf.name}` : on ? `New environment on ${placeName(on)}` : "New environment", `${field("Environment", `<input name="n" class="text" value="${esc(x ? x.name : copyOf ? `${copyOf.name}-mine` : "")}" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" required autocomplete="off" placeholder="named from its tools">`,
+    const f = await dialog(x ? `Edit ${x.name}` : copyOf ? `Copy ${copyOf.name}` : on ? `New environment on ${placeName(on)}` : "New environment", `${field("Environment", `<input name="n" class="text" value="${esc(x ? x.name : copyOf ? `${copyOf.name}-custom` : "")}" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" required autocomplete="off" placeholder="named from its tools">`,
       "say what's in it, such as git-python")}
 ${field("Built on", `<input name="base" class="text" list="envbases" value="${esc(src?.base || "")}" autocomplete="off" spellcheck="false"
         pattern="[a-z0-9][a-z0-9_\\-]{0,47}([+@][a-z0-9][a-z0-9_\\-]{0,47})*" placeholder="nothing: the machine's own setup">

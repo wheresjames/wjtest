@@ -1489,7 +1489,7 @@ def container_sections(project: Project) -> tuple[dict, dict]:
 
 
 def check_containers(project: Project, layout: config.Layout, targets: list[str], watch: bool, only: str,
-                     rebuild: bool, run: str, out: Path) -> list[dict]:
+                     rebuild: bool, run: str, out: Path, repeat: int = 1) -> list[dict]:
     """wjtest test's containers: each name (a target, an alias, <env>@<target>: envs.resolve) on
     its image: its target's images, its tools layer (and one of [prepare]'s toolsets), the
     project's own layer on top, then a session per name, side by side. A name's results go in
@@ -1582,7 +1582,7 @@ def check_containers(project: Project, layout: config.Layout, targets: list[str]
         build_cmd = util.expand(dep.get("command", ""), values)
         env = {**{k: util.expand(v, values) for k, v in sec["env"].items()},
                "WJTEST_TARGET": t, "WJTEST_PROJECT": project.name, "WJTEST_WATCH": "1" if watch else "0",
-               "WJTEST_ONLY": only, "WJTEST_JOBS": jobs, "WJTEST_BUILD": build_cmd, "WJTEST_FILES": files,
+               "WJTEST_ONLY": only, "WJTEST_REPEAT": str(repeat), "WJTEST_JOBS": jobs, "WJTEST_BUILD": build_cmd, "WJTEST_FILES": files,
                "WJTEST_DEPLOY": f"cd /src && {build_cmd}" if build_cmd else "",
                "WJTEST_APP": util.expand(sec.get("app", ""), values), "WJTEST_CHECK_ARGS": args,
                # The checks' progress (the agent's helper) goes to a file in /out; Watcher
@@ -1622,6 +1622,9 @@ def check_containers(project: Project, layout: config.Layout, targets: list[str]
     watcher.start()
     for proc, t in procs:
         rc = proc.wait()
+        if repeat > 1 and rc != 3:               # 3: the build failed, nothing ran
+            from ..run import repeat as repeats
+            rc = repeats.merge(out / t, repeat)
         watcher.done(t, rc)
         c = counts(out / t / "results.json")
         net_failed = False

@@ -13,22 +13,23 @@ wjtest, for AI agents
 =====================
 wjtest runs commands and desktop apps on other systems: containers and VMs, each made fresh.
 
-1. Run a command (your folder is copied in; the exit status is the command's own):
+1. Run a command (the current folder is copied in; the exit status is the command's own):
      wjtest --json run --on <target> -- '<command>'
-   <target>: a container, a machine, <env>@<target>, image:<ref> or host. --no-src: without your folder.
+   <target>: a container, a machine, <env>@<target>, image:<ref> or host. --no-src: without the folder.
    Read it later: wjtest runs show <run>; wjtest runs log <run>
-2. Use a desktop in a container (this folder is mapped in, and it stays until you remove it):
-     wjtest term --on <container> --desktop --keep -- '<start your app> >/tmp/app.log 2>&1 &'
+2. Use a desktop in a container (this folder is mapped in, and the container stays until removed):
+     wjtest term --on <container> --desktop --keep -- '<start the app> >/tmp/app.log 2>&1 &'
      The container's name: wjtest container ps. Use container:<name> below.
-     Remove it when you're done: wjtest container stop <name>
+     Remove it when finished: wjtest container stop <name>
      (GNOME on Wayland has no screen in a container: use another desktop, or a VM.)
    Or in a VM:
-     wjtest lease <machine>            prints its ref when it's ready; then
+     wjtest lease <machine>            prints its ref when it's ready (another computer's:
+                                       <computer>/<machine>, as "elsewhere" below lists them); then
      wjtest ssh <ref> -- '<command>'   wjtest cp <file> <ref>:<path>   wjtest release <ref>
 3. See and use a screen (<ref>, or container:<name>). Coordinates are pixels of the picture:
      wjtest shot <ref> -o s.png        wjtest click <ref> X Y --shot s.png
      wjtest type <ref> 'text' --enter  wjtest key <ref> ctrl+s
-     wjtest windows <ref>              what's open, and where (so you don't have to guess)
+     wjtest windows <ref>              what's open, and where (no guessing needed)
      wjtest find <ref> Save            where a button or text is; wjtest click <ref> --on Save
      wjtest elements <ref>             every button, field and menu, and where (accessibility)
      wjtest shot <ref> --max-size 1024 smaller pictures (--region X,Y,W,H, --window TITLE); click
@@ -45,11 +46,11 @@ wjtest runs commands and desktop apps on other systems: containers and VMs, each
    Exit status: 0 worked; 1 what it ran failed (run, ssh, task: its own status); 2 wrong usage;
    70 wjtest couldn't do it; 75 busy: try later; 77 not allowed: ask the user, don't work around it
 6. Rules
-   - Stop and delete only what you made. When you're done: wjtest agent cleanup
+   - Stop and delete only what this session made. When finished: wjtest agent cleanup
    - Before anything that deletes, look first: add --dry-run.
-   - Your VMs and containers are limited in number and time (below). More than that is the user's to allow.
+   - An agent's VMs and containers are limited in number and time (below). More than that is the user's to allow.
    - What the user allowed for a while: --json results carry "allowed_for" ({permission: seconds left}).
-     When it's down to minutes and you need longer, tell the user; extending it is theirs, never yours.
+     When it's down to minutes and more time is needed, tell the user; only the user can extend it.
 More: wjtest help <command>. An MCP server of the same: wjtest mcp
 """
 
@@ -75,7 +76,22 @@ def info(layout: config.Layout) -> dict:
             "environments": [{"name": e["name"], "tools": e["toolsets"],
                               "on": [{"target": x["target"].removeprefix("vm:"), "alias": x["alias"], "state": x["state"]} for x in e["on"]]}
                              for e in attempt(envs.list_envs, [])],
+            "elsewhere": attempt(lambda: elsewhere(layout), {}),
             "made": [x["what"] for x in agents.list_made(layout, agent)] if agent else []}
+
+
+def elsewhere(layout: config.Layout) -> dict:
+    """The built machines of the other computers this one uses ({computer: [machine, ...]}, or
+    an "offline: ..." string), read-only: what `wjtest machine list --node NAME` shows, so an
+    agent needn't lease one to find out what's there."""
+    from ..catalog import placement
+    from ..client import Client
+    c = Client(layout).ensure()
+    if not c.request("GET", "/nodes", timeout=10):
+        return {}
+    return {x.name: ([m["name"] for m in x.info.get("machines", []) if m.get("built")] if x.online
+                     else f"offline: {x.error}")
+            for x in placement.locations(c) if x.name != placement.LOCAL}
 
 
 BEGIN, END = "<!-- wjtest: begin (wjtest agent-info --write) -->", "<!-- wjtest: end -->"
@@ -134,6 +150,8 @@ def agent_info(argv: list[str], layout: config.Layout) -> int:
     print("On this computer")
     print("  containers built:", " ".join(x["name"] for x in d["containers"] if x["built"]) or "none (they build on first use)")
     print("  machines built:  ", " ".join(x["name"] for x in d["machines"] if x["built"]) or "none (wjtest machine available)")
+    for node, ms in (d.get("elsewhere") or {}).items():
+        print(f"  on {node}:" + (f" {ms}" if isinstance(ms, str) else " " + (" ".join(f"{node}/{m}" for m in ms) or "no machines built")))
     for e in d["environments"]:
         on = ", ".join(x["target"] + (f" as {x['alias']}" if x["alias"] else "") for x in e["on"]) or "nothing"
         print(f"  environment {e['name']}: {' '.join(e['tools'])} (on {on})")
@@ -249,7 +267,7 @@ def agent(argv: list[str], layout: config.Layout) -> int:
     a = sub.add_parser("allow", help="let agents do more: " + "; ".join(f"{k}: {v}" for k, v in agents.PERMISSIONS.items()))
     a.add_argument("what", nargs="+", choices=list(agents.PERMISSIONS))
     a.add_argument("--for", dest="time", metavar="TIME", help="only for this long: 30m, 2h, 1d (default: until denied)")
-    a = sub.add_parser("deny", help="take it back")
+    a = sub.add_parser("deny", help="revoke an allowance")
     a.add_argument("what", nargs="+", choices=list(agents.PERMISSIONS))
     a = sub.add_parser("limits", help="how many VMs at once, and hours for each")
     a.add_argument("--vms", type=int)

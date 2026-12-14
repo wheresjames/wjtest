@@ -96,6 +96,11 @@ class GnomeDriver:
         c = self._info(wid)["client"]
         return Rect(c["x"], c["y"], c["w"], c["h"])
 
+    def frame_rect(self, wid: int) -> Rect:
+        """The whole window as drawn (Mutter's frame rect)."""
+        f = self._info(wid)["frame"]
+        return Rect(f["x"], f["y"], f["w"], f["h"])
+
     def frame_extents(self, wid: int) -> tuple[int, int, int, int]:
         w = self._info(wid)
         f, c = w["frame"], w["client"]
@@ -110,16 +115,46 @@ class GnomeDriver:
         self._call("Move", GLib.Variant("(sii)", (self._ids[wid], x, y)))
 
     def resize(self, wid: int, w: int, h: int) -> None:
-        pass  # not needed by the checks
+        """The whole window to w x h (needs wjtest's shell extension from this version)."""
+        self._call("Resize", GLib.Variant("(sii)", (self._ids[wid], w, h)))
+
+    def size_step(self, wid: int) -> tuple[int, int]:
+        """An X11 client's resize steps (a terminal's character cell, from its WM_NORMAL_HINTS
+        through Xwayland), else (1, 1)."""
+        import re
+        import subprocess
+        m = re.match(r"(0x[0-9a-f]+)", self._info(wid).get("x11") or "")
+        if not m or not os.environ.get("DISPLAY"):
+            return (1, 1)
+        try:
+            out = subprocess.run(["xprop", "-id", m.group(1), "WM_NORMAL_HINTS"], capture_output=True,
+                                 text=True, timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            return (1, 1)
+        s = re.search(r"resize increment:\s*(\d+) by (\d+)", out)
+        return (max(1, int(s.group(1))), max(1, int(s.group(2)))) if s else (1, 1)
 
     def states(self, wid: int) -> set[str]:
         w = self._info(wid)
-        return {s for s, on in (("FULLSCREEN", w["fullScreen"]), ("HIDDEN", w["minimized"])) if on}
+        out = {s for s, on in (("FULLSCREEN", w["fullScreen"]), ("HIDDEN", w["minimized"])) if on}
+        return out | ({"MAXIMIZED_VERT", "MAXIMIZED_HORZ"} if w.get("maximized") else set())
 
     def set_fullscreen(self, wid: int, on: bool) -> None:
         self._call("SetFullscreen", GLib.Variant("(sb)", (self._ids[wid], on)))
 
+    def set_maximized(self, wid: int, on: bool) -> None:
+        """Needs wjtest's shell extension from this version (a session started after the
+        deploy that brought it)."""
+        self._call("SetMaximized", GLib.Variant("(sb)", (self._ids[wid], on)))
+
     # ---- input and screenshots ----------------------------------------------------------
+
+    def click(self, x: int, y: int) -> None:
+        """A left click at (x, y)."""
+        self._call("PointerMove", GLib.Variant("(ii)", (x, y)))
+        time.sleep(0.05)
+        self._call("Button", GLib.Variant("(b)", (True,)))
+        self._call("Button", GLib.Variant("(b)", (False,)))
 
     def drag(self, x: int, y: int, dx: int, dy: int) -> None:
         self._call("PointerMove", GLib.Variant("(ii)", (x, y)))

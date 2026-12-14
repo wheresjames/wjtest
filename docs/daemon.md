@@ -3,7 +3,7 @@
 `wjtestd` is wjtest's service. There is one per computer. It owns everything that outlives a
 single command: machines and their images, VMs, containers, leases and their queue, long
 jobs such as image builds, and the records of runs. It serves the web UI, and it talks to
-other computers' daemons when you share machines.
+other computers' daemons when machines are shared.
 
 It starts by itself when a command needs it. To keep it running, install it as a service
 (`wjtest service install`, see [Installing](installing.md#running-the-daemon-as-a-service)).
@@ -19,26 +19,26 @@ tray); under systemd, `journalctl --user -u wjtestd`.
 
 ## What it does and doesn't do
 
-The daemon manages infrastructure. It does not run your project's tests.
+The daemon manages infrastructure. It does not run a project's tests.
 
-- It **never reads `wjtest.toml`**, and never keeps your project's path, source or results.
+- It **never reads `wjtest.toml`**, and never keeps a project's path, source or results.
 - It **runs infrastructure jobs**: building, updating and deleting images; starting,
   stopping, resetting and discarding VMs; building container images; diffs and exports of
   disks.
 - It **keeps run records**: each run's state, result and log (capped), for the UI. Never
   its artifacts or source.
-- Your **tests run in the CLI**, in your terminal, in the project's directory. While they
+- **Tests run in the CLI**, in the terminal, in the project's directory. While they
   use a VM, they **hold** it through the daemon.
 
 ## How clients reach it
 
 | Listener | Who | How they're trusted |
 |---|---|---|
-| A Unix socket, `state/wjtestd.sock` | the CLI and the tray | Only your user can open it (`0600`, in a `0700` directory). |
+| A Unix socket, `state/wjtestd.sock` | the CLI and the tray | Only the current user can open it (`0600`, in a `0700` directory). |
 | `http://127.0.0.1:7310` | the web UI | Programs of the user wjtestd runs as (the browser included; `localpeer.py`), else a session from `wjtest ui`'s one-time code or `ui.json`'s token. `Host`, `Origin` and `Sec-Fetch-Site` are checked. |
 | Port 7311 on the network, when sharing is on | other computers' daemons | TLS 1.3 with a client certificate; only paired computers' certificates get through. |
 | Port 7312, while sharing is on | a computer pairing | A pairing code's one-time secret, or a request the node must allow. |
-| Port 7314, when the LAN UI is on | browsers on your network | HTTPS, and a paired device's cookie. |
+| Port 7314, when the LAN UI is on | browsers on the local network | HTTPS, and a paired device's cookie. |
 
 [Security](security.md) explains each one. The UI port is `[node] ui_port` or
 `WJTEST_UI_PORT`.
@@ -201,7 +201,7 @@ wjtestd keeps track of AI agents working through wjtest ([AI agents](agents.md))
 - **What each made**: VMs, containers, kept runs, background commands, so an agent can be
   limited to its own and `wjtest agent cleanup` ends what it left.
 - **Requests**: when an agent is refused something, wjtestd records a request (`q-1a2b3c4d`)
-  that you answer in the UI, the tray or a terminal. Unanswered, it goes after 30 minutes.
+  that the user answers in the UI, the tray or a terminal. Unanswered, it goes after 30 minutes.
 - **Its screen record**: each picture an agent took and each click and key it sent, for the UI's
   Agents page. The newest 300 entries per agent are kept, for 14 days.
 - **`/status`** lists the agents active in the last 10 minutes, and whether one is asking, for

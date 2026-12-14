@@ -217,10 +217,12 @@ def test_checks_on_it_have_no_progress_endpoint(cfg, monkeypatch, tmp_path):
     ran = []
     monkeypatch.setattr(guestcmds, "linux_driver", lambda vm: ("x11", "x11"))
     monkeypatch.setattr(bundle, "build", lambda project, layout: tmp_path / "checks")
-    monkeypatch.setattr(vm, "rsync", lambda *a: True)
+    out = tmp_path / "out"
+    # The results coming back, as from the guest's out/ (a run without them is an error).
+    monkeypatch.setattr(vm, "rsync", lambda *a: a[-1] != f"{out}/" or (out / "results.json").write_text("{}") or True)
     monkeypatch.setattr(vm, "screenshot", lambda path: False)
     monkeypatch.setattr(vm, "ssh", lambda cmd, **kw: ran.append(cmd) or subprocess.CompletedProcess([], 0))
-    assert guestcmds._check(vm, project.find(tmp_path), cfg, None, tmp_path / "out") == 0
+    assert guestcmds._check(vm, project.find(tmp_path), cfg, None, out) == 0
     assert "WJTEST_PROGRESS_URL= " in ran[-1] and "run.py" in ran[-1]
 
 

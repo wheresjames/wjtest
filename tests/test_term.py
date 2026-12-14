@@ -155,7 +155,7 @@ def test_a_vm_on_another_computer_has_the_folder_mapped_over_the_shells_ssh(tmp_
         assert "-NoExit" in argv[1] and "directport=45678" in script and "'W:'" in script
         assert script.endswith("Set-Location -LiteralPath 'W:\\'")
     else:
-        assert "sshfs -o directport=45678,idmap=user,reconnect,no_contain_symlinks 127.0.0.1:/ \"$HOME\"/work/proj" in argv[1]
+        assert "sshfs -o directport=45678,idmap=user,reconnect,attr_timeout=0,dir_cache=no,no_contain_symlinks 127.0.0.1:/ \"$HOME\"/work/proj" in argv[1]
         assert "fusermount3 -u" in argv[1] and "exit $wjrc" in argv[1]
     assert requests == [("DELETE", "/nodes/lab1/leases/l-ab12")]
 
@@ -508,7 +508,7 @@ def test_a_terminal_on_a_targets_layer_is_named_as_that_targets_but_never_as_its
         assert termcmd.image_target("docker", image) is None
 
 
-# ---- a VM of your own by name: made once, then come back to ---------------------------------
+# ---- a named VM: made once, then come back to ----------------------------------------------
 
 def test_a_vm_of_your_own_is_named_by_its_instance():
     from wjtest.containers import envs
@@ -588,7 +588,7 @@ def test_on_a_node_the_first_run_makes_it_kept_and_the_next_come_back(monkeypatc
     made = [x for x in sent if x[0] == "POST"]
     assert made == [("POST", "/nodes/lab1/instances/macos-27",
                      {"name": "dev-box-installtest", "on": "setup", "life": "kept", "display": "headless"})]
-    assert "mount_webdav" in shells[-1][1]                         # the folder over SSH (macOS: WebDAV)
+    assert "mount_nfs" in shells[-1][1]                            # the folder over SSH (macOS: NFS)
     # Running: joined, nothing made or started.
     sent.clear()
     assert termcmd.run(on) == 0

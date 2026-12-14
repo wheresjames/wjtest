@@ -44,7 +44,7 @@ The files they're made from stay where they were, in each target's folder: `resu
   │   Tests        JUnit / CTest / TAP / Go      │
   │   Notes        report.d/*.md                 │
   │   Network      by process; verdict           │
-  │   Screenshots  yours, and the screen at end  │
+  │   Screenshots  the checks', the screen at end  │
   │   Environment  machine, CPU, session, commit │
   │   Output       last 200 lines, failures first│
   └──────────────────────────────────────────────┘
@@ -54,9 +54,9 @@ Each target's part has the sections that have something to say, in this order:
 
 | Section | From | Who provides it |
 |---|---|---|
-| **Checks** | `results.json`, in [the results format](#the-results-format) | Your check runner |
-| **Tests** | JUnit, CTest, TAP or Go test reports, found or named | Your own test tools; nothing about wjtest needed |
-| **Notes** | `report.d/*.md` in the output folder; or your `report.md`, when there's no `results.json` | You, in Markdown |
+| **Checks** | `results.json`, in [the results format](#the-results-format) | The project's check runner |
+| **Tests** | JUnit, CTest, TAP or Go test reports, found or named | Existing test tools; nothing about wjtest needed |
+| **Notes** | `report.d/*.md` in the output folder; or a `report.md`, when there's no `results.json` | The project, in Markdown |
 | **Network** | What the VM's network did, by process, with the system's own traffic (time, updates, certificate checks, telemetry) listed apart and last; and the `[network]` verdict | wjtest ([VMs](vms.md#the-network-tab)) |
 | **Screenshots** | `shots/`: those that aren't a check's evidence, and wjtest's own of the screen at the end | Both |
 | **Environment** | The machine, its CPU, the session, the source's commit | wjtest |
@@ -71,16 +71,16 @@ Each check is compared with the run before it of the same kind, on the same mach
 that failed after passing last time is marked **new failure**, and one that passes again is
 marked **fixed**. `test` and `check` count as the same kind here.
 
-## How much your project has to do
+## How much a project has to do
 
 - **Nothing.** A command and its exit status: `wjtest run`, or a [`[check]` with a plain
   command](projects.md#checkos). The report has the verdict, the output with failures picked
   out, a Tests section if test reports turn up, and wjtest's own sections.
-- **Write `results.json`** in any language, in [the results format](#the-results-format). Your
+- **Write `results.json`** in any language, in [the results format](#the-results-format). The
   checks become the Checks section: a table, then each check's details and evidence, failures
   first.
 - **Use the agent's helper** from a Python runner (`from report import Results`, see
-  [Writing checks](checks.md#results)): no writer of your own.
+  [Writing checks](checks.md#results)): no custom writer needed.
 - **Add sections:** Markdown files in the output's `report.d/`, ordered by name. Each one's
   first `# heading` is the section's title, and images in it are shown. It's Markdown only:
   HTML in it is shown as text, and a report never runs anything.
@@ -118,7 +118,7 @@ marked **fixed**. `test` and `check` count as the same kind here.
 ## Branding
 
 By default a report carries wjtest's small mark, its blue, and "Report by wjtest" in the
-footer. `[report]` in `wjtest.toml` replaces them with your own:
+footer. `[report]` in `wjtest.toml` replaces them with custom ones:
 
 ```toml
 [report]
@@ -180,6 +180,6 @@ A run made before reports existed gets one the first time it's asked for.
 
 A report is meant to be passed on. Its links are relative to the run's folder, and the run's
 secrets are masked as they are in its log. It holds only the last 200 lines of each target's
-output; the whole log is linked from the HTML. Output can still mention your own paths and
-names, so read it before it goes outside your team. Screenshots are embedded up to 40 MB in
+output; the whole log is linked from the HTML. Output can still mention local paths and
+names, so read it before it goes outside the team. Screenshots are embedded up to 40 MB in
 all; beyond that they're linked.
