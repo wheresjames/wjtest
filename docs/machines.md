@@ -355,7 +355,7 @@ wjtest run --on build-mac@mac1/macos-26 -- 'cmake -G Ninja -B build && cmake --b
 
 | | |
 |---|---|
-| Tools | `c` (Apple's Clang, make and macOS SDK), `cmake`, `git`, `go`, `homebrew`, `java` (Temurin 21 and Maven), `ninja`, `node`, `poco` (POCO C++ Libraries), `python`, `qt6`, `rust`, `uv`, `vcpkg` |
+| Tools | `c` (Apple's Clang, make and macOS SDK), `cmake`, `git`, `go`, `homebrew` (brings `c`: Homebrew needs Apple's Command Line Tools), `java` (Temurin 21 and Maven), `ninja`, `node`, `poco` (POCO C++ Libraries), `python`, `qt6`, `rust`, `uv`, `vcpkg` |
 | Where they go | `/opt/<tool>`, on the PATH of every SSH command, terminal and desktop program. Apple's go in their usual folder |
 | Versions | one exact version of each; its download is checked before it's used. Apple's tools are the newest |
 | Not on | Intel Macs |

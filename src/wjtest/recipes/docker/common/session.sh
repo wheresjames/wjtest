@@ -109,10 +109,15 @@ done
 [ "${WJTEST_NO_PLACE:-0}" = 1 ] && sleep 1   # the compositor places Wayland windows in its own time
 
 # ---- 5. the app ([check.container] app) -------------------------------------------------------
-# Its pid where the checks' agent (app.py) looks, so they can stop and start it again.
+# With the session's environment, in a process group of its own (as app.py starts it: stop()
+# ends the group); its pid where the checks' agent (app.py) looks, so they can stop and start it.
 export WJTEST_APP_LOG="$WJTEST_LOGS/app.log"
 if [ -n "${WJTEST_APP:-}" ]; then
-  sh -c "$WJTEST_APP" >>"$WJTEST_APP_LOG" 2>&1 &
+  if command -v setsid >/dev/null 2>&1; then
+    setsid sh -c "$WJTEST_APP" >>"$WJTEST_APP_LOG" 2>&1 </dev/null &
+  else
+    sh -c "$WJTEST_APP" >>"$WJTEST_APP_LOG" 2>&1 </dev/null &
+  fi
   echo $! >"$HOME/.cache/wjtest/app.pid"
 fi
 
@@ -149,6 +154,10 @@ if [ "$repeat" -gt 1 ] 2>/dev/null; then
   while [ "$i" -le "$repeat" ]; do
     echo "session: $WJTEST_TARGET: checks, run $i of $repeat" >&2
     mkdir -p "/out/repeat-$i"
+    # A run that ended with a check quitting the app: running again for the next, as for the first.
+    if [ "$i" -gt 1 ] && [ -n "${WJTEST_APP:-}" ]; then
+      wjtest_python /checks/app.py ensure >&2 || echo "session: $WJTEST_TARGET: the app did not start" >&2
+    fi
     wjtest_python /checks/run.py --target "$WJTEST_TARGET" --out "/out/repeat-$i" "$@" \
       ${WJTEST_ONLY:+--only "$WJTEST_ONLY"} || rc=$?
     i=$((i + 1))

@@ -423,8 +423,8 @@ def test_vm_up_forwards_on_an_existing_vm(daemon, monkeypatch):  # noqa: F811
 @need_qemu_img
 def test_vm_up_again_while_its_start_is_pending_is_the_same_start(daemon):  # noqa: F811
     """A second `vm up <guest>/<name> --on L --keep` before the first has made the VM (its
-    lease waiting or starting) gets the first's start, which keeps --life and --owner; it
-    used to submit a second `vm up --layer L` that won the race and made the VM temporary."""
+    lease waiting or starting) gets the first's start, which keeps --life and --owner: no second
+    `vm up --layer L` that could make the VM first, and temporary."""
     layout = daemon.layout
     layered_image(layout, M, "v1")
 

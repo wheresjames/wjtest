@@ -70,3 +70,29 @@
   runner scarcity).
 - `+` Documentation.
 
+## 1.1.2
+
+- `!` An environment's vcpkg libraries on a base that has the compiler (e.g.
+  `base = "qt6-msvc"`, `toolsets = ["python", "vcpkg"]`): msvc2022, msvc2026 and
+  vcpkg from the layers below count, not only the environment's own toolsets
+  (toolsets.Plan.below and has()).
+- `!` The app wjtest starts (agent/app.py start(), a container's session) is
+  detached and leads its own process group: once it quits it is gone, not a
+  zombie that `kill -0` and /proc still see while the checks run
+- `!` --repeat in containers: the app is started again before each run when a
+  check of the run before quit it
+- `!` A stopped or killed `wjtest run` leaves no VM leased: SIGTERM stops it as
+  Ctrl+C does, and wjtestd ends a run's lease 30 s after its hold ends without
+  a release (lease info ends_with_hold; `--keep` unbinds it first)
+- `*` The homebrew toolset brings `c` on macOS (Apple's Command Line Tools,
+  which Homebrew needs to build, test, audit and style)
+- `!` An environment's Homebrew packages on a level whose Homebrew is a level
+  below: installed with that Homebrew and recorded, no longer left out;
+  MSYS2 packages there are refused (they go in the level that installs MSYS2)
+- `!` `wjtest vm down|kill|suspend` of a VM that isn't running: an AI agent's
+  is no longer a request to the user (it only says the VM isn't running)
+- `!` A run whose folder (.wjtest/) is removed while it runs: its record is
+  made again with a warning; a file missing there is a one-line error, not a
+  traceback
+- `!` A command whose output stops at a password prompt (sudo, ssh) is stopped
+  after 15 s, saying what it asked, instead of waiting until sudo gives up

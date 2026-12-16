@@ -99,6 +99,12 @@ def test_requires_come_first_each_once():
     assert [s.id for s in p.steps] == ["spack"] and "xz-utils" in p.packages and "build-essential" in p.packages
 
 
+def test_homebrew_brings_the_command_line_tools_on_macos():
+    """Homebrew without Apple's Command Line Tools can't build from source, test, audit or style."""
+    assert toolsets.with_required(["homebrew"], "macos") == ["c", "homebrew"]
+    assert toolsets.with_required(["vcpkg"], "macos") == ["c", "git", "homebrew", "vcpkg"]
+
+
 def test_plan_steps_env_profile_checks():
     p = toolsets.plan(["uv", "conda"], "apt", "", "arm64")
     uv = next(s for s in p.steps if s.id == "uv")

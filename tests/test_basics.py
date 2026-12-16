@@ -217,8 +217,8 @@ def test_project_txt_is_the_one_version():
 
 
 def test_clean_help_shows_help_and_deletes_nothing(tmp_path, monkeypatch):
-    """`wjtest clean --help` (or anything unknown) must not clean: it used to ignore the
-    option and delete the downloads."""
+    """`wjtest clean --help` (or anything unknown) shows help and deletes nothing: an option it
+    doesn't know never falls through to deleting the downloads."""
     import pytest
     from wjtest.cli import dispatch as cli, doctor
     called = []

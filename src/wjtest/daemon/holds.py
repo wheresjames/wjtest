@@ -12,8 +12,13 @@ from dataclasses import asdict
 
 from aiohttp import WSMsgType, web
 
+from .. import util
+
 from .common import TOUCH_S, Hold
 from .leases import ACTIVE, QUEUED, Lease
+
+# How long a run's lease outlives its hold: time for the run to release it (or keep it) itself.
+UNHELD_S = 30
 
 
 class Holds:
@@ -78,3 +83,13 @@ class Holds:
             lease_now = self.leases.by_ref(ref) if lease is None else lease
             if lease_now and lease_now.state == ACTIVE and lease is None:
                 self.leases.touch(lease_now)
+            if lease_now and lease_now.state == ACTIVE and lease_now.info.get("ends_with_hold"):
+                util.background(self._end_unheld(lease_now, key))
+
+    async def _end_unheld(self, lease: Lease, key: str) -> None:
+        """A lease taken by a run (wjtest run, test) whose hold ended: released unless the run
+        released it itself (it does once its hold ends), held it again, or kept it (unbind) in
+        the meantime. So a killed run's VM is released soon, not after its idle time."""
+        await asyncio.sleep(UNHELD_S)
+        if lease.state == ACTIVE and lease.info.get("ends_with_hold") and key not in self.holds:
+            self._lease_events(self.leases.release(lease, "its run ended without releasing it"))

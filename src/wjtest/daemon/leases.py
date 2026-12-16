@@ -242,6 +242,11 @@ class Leases:
         lease.warned = [w for w in lease.warned if w != "heartbeat"]
         self.on_change(lease)
 
+    def unbind(self, lease: Lease) -> None:
+        """No longer ended with its holder's hold (a run that keeps its VM: wjtest run --keep)."""
+        lease.info.pop("ends_with_hold", None)
+        self.on_change(lease)
+
     def extend(self, lease: Lease) -> None:
         if lease.state != ACTIVE or not lease.max_s:
             raise LeaseError(f"{lease.id} has no maximum time to extend")

@@ -88,6 +88,29 @@ def duration(text: str | None) -> float | None:
     return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
 
 
+def write_record(out: Path, data: dict) -> None:
+    """A run's record (out/run.json). Its folder removed while it ran (.wjtest/ deleted): made
+    again, with a warning, so the run still ends with its record."""
+    if not out.is_dir():
+        ui.warn(f"{out} was removed while the run went on: made again for its record (run.json)")
+        out.mkdir(parents=True, exist_ok=True)
+    (out / "run.json").write_text(json.dumps(data, indent=2, default=str) + "\n")
+
+
+def _on_stop(handler) -> dict | None:
+    """handler for Ctrl+C and for SIGTERM (a run stopped by kill, a service manager or an agent's
+    tool ends as Ctrl+C ends it: its VMs' leases released, its containers stopped); the handlers
+    it replaced, for _restore(). None off the main thread, where signals can't be handled."""
+    if threading.current_thread() is not threading.main_thread():
+        return None
+    return {sig: signal.signal(sig, handler) for sig in (signal.SIGINT, signal.SIGTERM)}
+
+
+def _restore(old: dict | None) -> None:
+    for sig, h in (old or {}).items():
+        signal.signal(sig, h)
+
+
 def _fmt_s(s: float) -> str:
     s = int(s)
     return f"{s // 3600}h{s % 3600 // 60:02d}m" if s >= 3600 else f"{s // 60}m{s % 60:02d}s" if s >= 60 else f"{s}s"
@@ -920,8 +943,7 @@ class TargetRun(threading.Thread):
                           "kept": self.kept, "phases": phases, "ended": time.time(), "status": self.state,
                           **({"package_check": self.package_check} if self.package_check else {}),
                           "target": c.target.describe()}
-                (c.out / "run.json").write_text(json.dumps({**self.record(), **fields, "id": c.rid}, indent=2,
-                                                           default=str) + "\n")
+                write_record(c.out, {**self.record(), **fields, "id": c.rid})
                 c.reporter.close(**fields)
 
 
@@ -1067,7 +1089,7 @@ def run_set(o: Opts, layout: config.Layout) -> int:
                 return
             all_stop.set()
             ui.warn("stopping (Ctrl+C again to end it at once)")
-        old = signal.signal(signal.SIGINT, on_int) if threading.current_thread() is threading.main_thread() else None
+        old = _on_stop(on_int)
         def drive(rs: list) -> None:
             for r in rs:
                 r.start()
@@ -1091,8 +1113,7 @@ def run_set(o: Opts, layout: config.Layout) -> int:
                     drive(tries)
                     runs += tries
         finally:
-            if old is not None:
-                signal.signal(signal.SIGINT, old)
+            _restore(old)
         print()
         first_bad = 0
         for r in runs:
@@ -1487,7 +1508,7 @@ def track(layout: config.Layout, name: str, target: dict, argv: list[str], out: 
     def on_int(*_):
         stop["n"] += 1
         (p.kill if stop["n"] > 1 else p.interrupt)()
-    old = signal.signal(signal.SIGINT, on_int) if threading.current_thread() is threading.main_thread() else None
+    old = _on_stop(on_int)
 
     def watch():
         while p.p.poll() is None:
@@ -1499,13 +1520,12 @@ def track(layout: config.Layout, name: str, target: dict, argv: list[str], out: 
     try:
         rc = p.pump(sink)
     finally:
-        if old is not None:
-            signal.signal(signal.SIGINT, old)
+        _restore(old)
     sink.close()
     state = "cancelled" if stop["n"] else "done" if rc == 0 else "failed"
     fields = {"state": state, "rc": rc, "ended": time.time(), "status": state,
               "phases": {"command": round(time.time() - t0, 1)}}
-    (out / "run.json").write_text(json.dumps({**rec, **fields, "id": rid}, indent=2) + "\n")
+    write_record(out, {**rec, **fields, "id": rid})
     reporter.close(**fields)
     return rc
 
@@ -1665,5 +1685,5 @@ def recorded(layout: config.Layout, name: str, target: dict, out: Path, *, label
         rc = 130 if state == "cancelled" else result.rc
         fields = {**result.fields, "state": state, "rc": rc, "ended": time.time(), "status": state,
                   "phases": {name: round(time.time() - t0, 1)}}
-        (out / "run.json").write_text(json.dumps({**rec, **fields, "id": rid}, indent=2) + "\n")
+        write_record(out, {**rec, **fields, "id": rid})
         reporter.close(**fields)

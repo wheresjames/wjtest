@@ -201,9 +201,16 @@ def plan_for(g: guests.Guest, req: dict, have: list[str] | tuple = ()) -> tuple[
     try:
         sp = envs.spec(req, family, g["GUEST_CATALOG"], arch, have)
         tp = toolsets.plan(envs.with_pins(sp), family, g["GUEST_CATALOG"], arch, have=sp.get("have", ()))
-        for st in tp.steps if g.windows or g.macos else []:
-            if st.id in ("msys2", "homebrew"):
-                st.env["PACKAGES"] = " ".join(sp["other"])
+        if (g.windows or g.macos) and sp["other"]:
+            tool = "msys2" if g.windows else "homebrew"
+            tp.own_packages = list(sp["other"])
+            for st in tp.steps:
+                if st.id == tool:
+                    st.env["PACKAGES"] = " ".join(sp["other"])
+            if g.windows and not any(st.id == tool for st in tp.steps):
+                # Its packages go in with MSYS2's own step (msys2.ps1): not in a level above it.
+                raise ValueError("MSYS2 packages go in the level that installs MSYS2 (here a level below has it): "
+                                 "list them there")
         return sp, tp
     except ValueError as e:
         ui.die(f"{g.name}: {e}")
@@ -319,9 +326,11 @@ def script_windows(tp: toolsets.Plan, vcpkg: dict | None = None) -> str:
         # The environment's vcpkg libraries, built into vcpkg's cache in the
         # layer: a project's build with the same manifest takes them from there. vcpkg finds the
         # compiler itself, as it will in that build; over SSH, where it can't look, it's told where.
-        msvc = next((t for t in ("msvc2022", "msvc2026") if t in tp.ids), None)
-        if not msvc or "vcpkg" not in tp.ids:
-            raise ValueError("vcpkg libraries need the vcpkg tool and msvc2022 or msvc2026 in the environment")
+        # This layer's toolsets or a layer's below it (an environment on qt6-msvc, say).
+        msvc = next((t for t in ("msvc2022", "msvc2026") if tp.has(t)), None)
+        if not msvc or not tp.has("vcpkg"):
+            raise ValueError("vcpkg libraries need the vcpkg tool and msvc2022 or msvc2026 in the environment "
+                             "(its own toolsets or its base's)")
         folder = {"msvc2022": "2022", "msvc2026": "18"}[msvc]
         man = vcpkg_manifest(vcpkg)
         manifest = json.dumps(man, indent=1, sort_keys=True)
@@ -378,6 +387,10 @@ def script_macos(tp: toolsets.Plan) -> str:
     each check in fresh sessions of the user's, not a login's and a login's."""
     q = shlex.quote
     out = ["set -eu", "umask 022", "export PATH=/usr/bin:/bin:/usr/sbin:/sbin"]
+    if tp.own_packages and tp.has("homebrew") and not any(st.id == "homebrew" for st in tp.steps):
+        # Homebrew from a layer below: the environment's packages with it, before the installers.
+        brew = 'sudo -H -u "$WJTEST_USER" env HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1 /opt/homebrew/bin/brew'
+        out += [f"{brew} install --quiet {' '.join(q(p) for p in tp.own_packages)}"]
     for st in tp.steps:
         given = " ".join(f"{k}={q(v)}" for k, v in st.env.items())
         out += ["d=$(mktemp -d)", f"cp toolsets/mac-lib.sh toolsets/{st.script} \"$d\"",
@@ -386,8 +399,9 @@ def script_macos(tp: toolsets.Plan) -> str:
             # As the user Homebrew belongs to; what it got is kept for the layer's record.
             brew = 'sudo -H -u "$WJTEST_USER" env HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1 /opt/homebrew/bin/brew'
             out += [] if not st.env.get("PACKAGES") else [f"{brew} install --quiet {' '.join(q(p) for p in st.env['PACKAGES'].split())}"]
-    if "homebrew" in tp.ids:
-        # After every installer: vcpkg's adds one of Homebrew's too.
+    if tp.has("homebrew"):
+        # After every installer: vcpkg's adds one of Homebrew's too. Homebrew from a layer below
+        # included: this layer's list is what the image has now.
         brew = 'sudo -H -u "$WJTEST_USER" env HOMEBREW_NO_ANALYTICS=1 /opt/homebrew/bin/brew'
         out += [f"{brew} list --versions | sed 's/^/brew /' > /opt/wjtest-brew.txt"]
     path = ":".join(tp.path)
@@ -434,7 +448,7 @@ def made_up_project(g: guests.Guest, req: dict, stage: Path, below: list[dict] |
     except ValueError as e:
         ui.die(f"{g.name}: {e}")
     if g.macos:
-        if not tp.ids:
+        if not tp.ids and not tp.own_packages:
             ui.die(f"{g.name}: the environment has no tools for macOS")
         util.write_lf(stage / "tools.sh", text)
         sec = {"script": "tools.sh", "files": files}

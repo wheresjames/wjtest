@@ -98,6 +98,17 @@ def test_vcpkg_in_an_environment(tmp_path):
     assert "vcpkg.exe' install --triplet x64-windows" in text and "2022\\BuildTools" in text and text.isascii()
     with pytest.raises(ValueError, match="msvc2022 or msvc2026"):
         vmenvs.script_windows(toolsets.plan(["vcpkg"], "windows", "", "amd64"), req["vcpkg"])
+    # On a base that has the compiler (qt6-msvc): its MSVC counts, and isn't installed again.
+    tp = toolsets.plan(["python", "vcpkg"], "windows", "", "amd64", have=["msvc2022", "qt6", "cmake", "ninja", "git"])
+    assert "msvc2022" not in tp.ids and tp.has("msvc2022") and tp.has("vcpkg")
+    text = vmenvs.script_windows(tp, req["vcpkg"])
+    assert "vcpkg.exe' install --triplet x64-windows" in text and "2022\\BuildTools" in text
+    # vcpkg itself from below works the same.
+    tp = toolsets.plan(["python"], "windows", "", "amd64", have=["msvc2022", "vcpkg"])
+    assert "2022\\BuildTools" in vmenvs.script_windows(tp, req["vcpkg"])
+    # Neither here nor below: still refused.
+    with pytest.raises(ValueError, match="msvc2022 or msvc2026"):
+        vmenvs.script_windows(toolsets.plan(["vcpkg"], "windows", "", "amd64", have=["qt6"]), req["vcpkg"])
 
 
 def test_pins_sh_picks_and_refuses(tmp_path):

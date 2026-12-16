@@ -159,6 +159,9 @@ def test_a_name_used_again_is_whoevers_made_it(layout, monkeypatch):
 # ---- wjtestd ------------------------------------------------------------------------------------
 
 def test_wjtestd_holds_agents_to_it(layout, monkeypatch):
+    from test_daemon import fake_running
+    fake_running(layout, M)                 # stopping it is stopping something (none running: nothing to ask)
+
     async def go():
         d = server.Daemon(layout, capacity_mb=64000, ui_port=0)
         sent = []
@@ -362,6 +365,33 @@ def test_an_agent_has_a_ui_session_of_its_own(layout, monkeypatch):
             t = (await (await c.post("/api/v1/ui/ticket", json={"path": "/api/v1/host/terminal"}, headers=its)).json())["ticket"]
             r = await c.get("/api/v1/host/terminal?ticket=" + t)
             assert r.status == 403 and "agent allow screen" in await r.text()
+        finally:
+            await c.close()
+    asyncio.run(go())
+
+
+def test_stopping_a_vm_that_isnt_running_asks_nobody(layout, monkeypatch):
+    """`wjtest vm down|kill|suspend` of a VM the agent didn't start: refused (a request to the
+    user) only while it runs; one that isn't running just says so, no request raised."""
+    from test_daemon import fake_command, fake_image, fake_running
+    from wjtest.daemon import localpeer
+    monkeypatch.setattr(localpeer, "same_user", lambda *a: True)
+    fake_image(layout, M)
+
+    async def go():
+        c, h = await client_for(server.Daemon(layout, capacity_mb=64000, command=fake_command, ui_port=0))
+        try:
+            for sub in ("down", "kill", "suspend"):
+                r = await c.post("/api/v1/jobs", json={"argv": ["vm", sub, M]}, headers={**h, **ON})
+                assert r.status == 200, await r.text()
+            r = await c.post(f"/api/v1/instances/{M}/default/stop", headers={**h, **ON})
+            assert r.status == 200, await r.text()
+            assert agents.requests(layout) == []
+            fake_running(layout, M)
+            r = await c.post("/api/v1/jobs", json={"argv": ["vm", "down", M]}, headers={**h, **ON})
+            assert r.status == 403 and r.headers.get("X-Wjtest-Code") == "refused"
+            r = await c.post(f"/api/v1/instances/{M}/default/stop", headers={**h, **ON})
+            assert r.status == 403 and r.headers.get("X-Wjtest-Code") == "refused"
         finally:
             await c.close()
     asyncio.run(go())

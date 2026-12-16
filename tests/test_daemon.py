@@ -145,6 +145,46 @@ def test_lease_starts_and_discards_an_instance(daemon):
     asyncio.run(go())
 
 
+def test_a_runs_lease_ends_with_its_hold_unless_kept(daemon, monkeypatch):
+    """A run killed while it held its VM (no release of its own) leaves no lease behind: wjtestd
+    ends a lease asked for with ends_with_hold shortly after its hold does. One the run keeps
+    (unbind, wjtest run --keep) stays."""
+    from wjtest.daemon import holds
+    monkeypatch.setattr(holds, "UNHELD_S", 0.2)
+    fake_image(daemon.layout, "ubuntu-gnome")
+
+    async def lease_and_hold(c, h):
+        lease = await (await c.post("/api/v1/leases", json={"target": "qemu:ubuntu-gnome", "ends_with_hold": True},
+                                    headers=h)).json()
+        await wait_job(c, h, lease["info"]["start_job"])
+        guest, inst = lease["ref"].split("/")
+        fake_running(daemon.layout, guest, inst)
+        ws = await c.ws_connect(f"/api/v1/instances/{guest}/{inst}/hold?label=run", headers=h)
+        assert (await ws.receive_json())["held"]
+        return lease, ws
+
+    async def go():
+        c, h = await client_for(daemon)
+        try:
+            lease, ws = await lease_and_hold(c, h)
+            await ws.close()                           # killed: its hold ends, no DELETE follows
+            await asyncio.sleep(0.6)
+            x = await (await c.get(f"/api/v1/leases/{lease['id']}", headers=h)).json()
+            assert x["state"] == "released" and "without releasing" in x["reason"]
+
+            lease, ws = await lease_and_hold(c, h)
+            r = await c.post(f"/api/v1/leases/{lease['id']}/unbind", headers=h)
+            assert r.status == 200
+            await ws.close()
+            await asyncio.sleep(0.6)
+            x = await (await c.get(f"/api/v1/leases/{lease['id']}", headers=h)).json()
+            assert x["state"] == "active"
+            await c.delete(f"/api/v1/leases/{lease['id']}?force=1", headers=h)
+        finally:
+            await c.close()
+    asyncio.run(go())
+
+
 def test_a_release_hands_back_its_own_jobs_only(daemon):
     """Releasing a lease grants the next one in line, which starts its VM: that start isn't the
     released lease's, or the run releasing it waits on (and prints) another run's VM."""
@@ -493,7 +533,7 @@ def test_jobs_a_stopped_daemon_left_running_are_closed(tmp_path, monkeypatch):
     d2 = server.Daemon(layout, capacity_mb=1000, command=fake_command, ui_port=0)   # killed, started again
     j = d2.store.job("j-0000aaaa")
     assert j["state"] == "cancelled" and "stopped" in j["note"] and j["ended"]
-    assert d2.building() == []                       # nothing blocks download deletes any more
+    assert d2.building() == []                       # the cancelled job blocks no download deletes
 
 
 def _image(ref):

@@ -574,7 +574,10 @@ class VM(Target):
             try:
                 self.lease = self.c.request("POST", f"{self.at}/leases", {"target": f"qemu:{self.machine}",
                                                                            "env": dict(os.environ),
-                                                                           "layer": self.key or ""})
+                                                                           "layer": self.key or "",
+                                                                           # Ended by wjtestd should this run die
+                                                                           # holding it (killed: no release of ours).
+                                                                           "ends_with_hold": True})
             except DaemonError as e:
                 ui.die(e.args[0])
             self.ref = f"{self.node}/{self.lease['ref']}" if self.node else self.lease["ref"]
@@ -749,12 +752,18 @@ class VM(Target):
         subprocess.run(self.vm.argv(cmd, "-t"), env=ssh_env())
 
     def finish(self, ctx, keep: bool) -> dict | None:
+        from ..client import DaemonError
+        if keep and self.lease:
+            # Before the hold ends: wjtestd ends a run's lease shortly after its hold otherwise.
+            try:
+                self.c.request("POST", f"{self.at}/leases/{self.lease['id']}/unbind")
+            except (OSError, DaemonError) as e:
+                ui.warn(f"{self.lease['id']} may end soon: {e}")
         self.stack.close()
         if not self.lease:
             return None
         if keep:
             return {"kind": "vm", "ref": self.ref, "lease": self.lease["id"], "node": self.node}
-        from ..client import DaemonError
         try:
             r = self.release_lease()
             for jid in r.get("jobs", []):

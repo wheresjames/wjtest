@@ -123,3 +123,32 @@ def test_inner_blocks_are_not_recorded_again_and_local_records_nothing(fake, tmp
     with core.recorded(config.Layout(tmp_path), "deploy", TARGET, tmp_path / "c"):
         print("local")
     assert c.calls == [] and "local" in (tmp_path / "c" / "log.txt").read_text()
+
+
+def test_a_run_folder_removed_while_it_runs(fake, tmp_path, capsys):
+    """.wjtest/ deleted during a run: the run still ends, its record made again in a new
+    folder; a command that then misses a file there gets one line, not a traceback."""
+    import shutil
+
+    from wjtest.cli import dispatch
+    c = fake()
+    out = tmp_path / ".wjtest" / "runs" / "r1" / ".console"
+    with core.recorded(config.Layout(tmp_path), "test", TARGET, out):
+        shutil.rmtree(tmp_path / ".wjtest")
+    assert c.final()["state"] == "done"
+    assert json.loads((out / "run.json").read_text())["state"] == "done"
+
+    gone = str(tmp_path / ".wjtest" / "runs" / "r2" / "summary.md")
+    assert dispatch.removed_under_wjtest(FileNotFoundError(2, "No such file", gone)) == \
+        f"{tmp_path / '.wjtest'} was removed while wjtest used it ({gone} is gone)"
+    assert dispatch.removed_under_wjtest(FileNotFoundError(2, "No such file", "/elsewhere/x")) == ""
+
+    def boom(argv):
+        raise FileNotFoundError(2, "No such file", gone)
+    from unittest import mock
+    with mock.patch.object(dispatch, "guarded", boom):
+        assert dispatch.main(["test"]) == ui.ERROR
+        assert "was removed while wjtest used it" in capsys.readouterr().err
+        assert dispatch.main(["--json", "test"]) == ui.ERROR
+        res = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+        assert "was removed while wjtest used it" in res["error"]

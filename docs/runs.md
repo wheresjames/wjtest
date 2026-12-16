@@ -162,9 +162,14 @@ empty to turn it off:
 
 Output is the command's stdout and stderr together, through a terminal so tools keep their
 colours. **No input**: the command's stdin is `/dev/null` (PowerShell runs `-NonInteractive`),
-so a prompt fails at once rather than waiting for an answer nobody types. **Stopping**: Ctrl+C (or Stop in the UI, or `--timeout`) interrupts the command as
-Ctrl+C would; a second Ctrl+C, or 10 seconds later, ends it hard. `--after CMD` runs
-afterwards in any case, after a failure or a stop too: use it for clean-up.
+so a prompt fails at once rather than waiting for an answer nobody types. A program that asks on
+the terminal itself (`sudo`'s password, ssh's passphrase or host key) is stopped once its output
+has sat at that prompt for 15 seconds, with a line saying what it asked. **Stopping**: Ctrl+C (or Stop in the UI, or `--timeout`) interrupts the command as
+Ctrl+C would; a second Ctrl+C, or 10 seconds later, ends it hard. SIGTERM (`kill`, a service
+manager, an agent's tool being cancelled) stops a run as Ctrl+C does. `--after CMD` runs
+afterwards in any case, after a failure or a stop too: use it for clean-up. A run that is
+killed outright still leaves no VM leased: wjtestd ends a run's lease about 30 seconds after
+the run lets go of the VM without releasing it (unless the run asked to keep it, `--keep`).
 
 ## Outputs
 

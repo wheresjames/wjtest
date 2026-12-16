@@ -1074,3 +1074,60 @@ def test_a_sequence_runs_in_order_and_stops_at_a_failure(tmp_path, monkeypatch):
         finally:
             await c.close()
     asyncio.run(go())
+
+
+def test_sigterm_stops_a_run_as_ctrl_c_does():
+    """kill, a service manager or an MCP cancel (SIGTERM) gets the run's stop handler, as Ctrl+C
+    does: its leases released, not left until their idle time; the old handlers come back."""
+    import signal
+
+    from wjtest.run import core
+    seen = []
+    before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    old = core._on_stop(lambda sig, _f: seen.append(sig))
+    try:
+        signal.raise_signal(signal.SIGTERM)
+        signal.raise_signal(signal.SIGINT)
+    finally:
+        core._restore(old)
+    assert seen == [signal.SIGTERM, signal.SIGINT]
+    assert (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)) == before
+
+
+def test_prompts_nobody_can_answer_are_recognised():
+    from wjtest.run.record import waiting_prompt
+    for text in (b"[sudo] password for runner: ", b"building\r\nPassword:", b"Enter passphrase for key '/k': ",
+                 b"Are you sure you want to continue connecting (yes/no/[fingerprint])? ", b"\x1b[1mPassword:\x1b[0m "):
+        assert waiting_prompt(text), text
+    for text in (b"Password: ok\r\n", b"using the password from $PW\n", b"[100%] Linking\r\n", b""):
+        assert not waiting_prompt(text), text
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a pty")
+def test_a_command_waiting_at_a_password_prompt_is_stopped(monkeypatch):
+    """Output stopped at a password prompt (sudo asks on the terminal, not stdin): said, and the
+    command stopped, not left waiting for an answer nobody types; quiet output elsewhere isn't."""
+    from wjtest.run import record
+    monkeypatch.setattr(record, "PROMPT_QUIET_S", 0.5)
+
+    class Sink:
+        def __init__(self):
+            self.out, self.notes = b"", []
+
+        def write(self, data, final=False):
+            self.out += data
+
+        def note(self, text):
+            self.notes.append(text)
+
+    s = Sink()
+    p = record.Proc([sys.executable, "-c", "import sys, time; sys.stdout.write('[sudo] password for runner: '); "
+                                           "sys.stdout.flush(); time.sleep(60)"])
+    t0 = time.monotonic()
+    rc = p.pump(s)
+    assert time.monotonic() - t0 < 15 and rc != 0
+    assert p.waiting == "[sudo] password for runner:" and "nobody can type" in s.notes[0]
+
+    s = Sink()
+    p = record.Proc([sys.executable, "-c", "import time; print('working', flush=True); time.sleep(1.5); print('done')"])
+    assert p.pump(s) == 0 and not p.waiting and not s.notes and b"done" in s.out

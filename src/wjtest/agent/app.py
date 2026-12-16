@@ -128,9 +128,22 @@ def _windows(action, fresh=False):
     return r.stdout.strip()
 
 
+# Run by start() in a short-lived process: starts the app in a session of its own (it leads its
+# process group, which stop() ends), prints its pid and exits, so the app is nobody's child here:
+# the system adopts and reaps it. A child of the caller's would stay a zombie once it quit, alive
+# to `kill -0` and /proc until the caller ended.
+_LAUNCH = ("import os, subprocess, sys\n"
+           "cmd, path, mode = sys.argv[1:4]\n"
+           "with open(path, mode) as out:\n"
+           "    p = subprocess.Popen(['sh', '-c', cmd], stdin=subprocess.DEVNULL, stdout=out,\n"
+           "                         stderr=subprocess.STDOUT, cwd=os.path.expanduser('~'), start_new_session=True)\n"
+           "print(p.pid)\n")
+
+
 def start(fresh=False):
-    """Starts the app (fresh: with a new log), in its own session so it outlives the caller;
-    returns its pid (0 on Windows, where the session starts it a moment later)."""
+    """Starts the app (fresh: with a new log), in its own session and detached, so it outlives
+    the caller and is never its child; returns its pid (0 on Windows, where the session starts it
+    a moment later)."""
     cmd = command()
     if not cmd:
         raise RuntimeError("no app: the project's wjtest.toml has no [check.<os>] app")
@@ -140,15 +153,15 @@ def start(fresh=False):
     path = log()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     os.makedirs(_cache(), exist_ok=True)
-    out = open(path, "wb" if fresh else "ab")
+    r = subprocess.run([sys.executable or "python3", "-c", _LAUNCH, cmd, path, "wb" if fresh else "ab"],
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
     try:
-        p = subprocess.Popen(["sh", "-c", cmd], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                             cwd=os.path.expanduser("~"), start_new_session=True)
-    finally:
-        out.close()
+        p = int(r.stdout.strip())
+    except ValueError:
+        raise RuntimeError(f"app: could not start it: {(r.stdout + r.stderr).strip()[-400:]}") from None
     with open(_pidfile(), "w") as f:
-        f.write(f"{p.pid}\n")
-    return p.pid
+        f.write(f"{p}\n")
+    return p
 
 
 def stop(timeout=5.0):

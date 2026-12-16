@@ -416,6 +416,8 @@ arch = ["arm64"]
 sha256 = { arm64 = "d53ad2c9b14c3731d25c92c743062c4f336a542a203d2c6f41559e5ddc5cd3b4" }
 path = ["/opt/homebrew/bin"]
 check = "brew --version"
+# Homebrew needs Apple's Command Line Tools: without them it can't build, test, audit or style.
+requires = ["c"]
 note = "for custom packages; they're the newest, not fixed ones"
 
 [micromamba]

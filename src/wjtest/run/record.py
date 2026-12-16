@@ -224,13 +224,29 @@ def winsize(fd: int) -> None:
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 
+# A prompt nobody can answer: a run's commands have no input. sudo and ssh ask on the terminal
+# itself (/dev/tty), which a stdin of /dev/null doesn't stop.
+PROMPT = re.compile(r"(?i)(password|passphrase|\bpin\b)[^\n]*:\s*$|\(yes/no[^)]*\)\??\s*$")
+PROMPT_QUIET_S = 15.0      # output that has stopped at one this long: waiting for an answer
+PROMPT_KILL_S = 10.0       # after Ctrl+C, then it's ended
+
+
+def waiting_prompt(tail: bytes) -> str:
+    """The prompt the output ends at ("" when it doesn't end at one)."""
+    lines = strip(tail).decode(errors="replace").rstrip("\n").split("\n")
+    last = lines[-1] if lines else ""
+    return last.strip() if PROMPT.search(last) else ""
+
+
 class Proc:
     """A command with a pty for its output (and stdin, when it forwards Ctrl+C, as ssh -tt
-    and docker exec -it do: interrupt() types ^C into it)."""
+    and docker exec -it do: interrupt() types ^C into it). One whose output stops at a password
+    prompt is stopped: nobody can type the answer (`waiting` says what it asked)."""
 
     def __init__(self, argv: list[str], *, cwd: str | None = None, env: dict | None = None,
                  tty_stdin: bool = False):
         self.tty_stdin = tty_stdin
+        self.waiting = ""
         if hostos.WINDOWS:
             # A pseudo console (ConPTY), as a pty elsewhere: the command sees a terminal (its
             # colours), Ctrl+C is typed into it. self.p is the console's process (Popen-like).
@@ -261,6 +277,7 @@ class Proc:
                 sink.write(data)
             return self.p.wait()
         os.set_blocking(self.master, False)
+        tail, last, stopped_at = b"", time.monotonic(), 0.0
         while True:
             try:
                 r, _, _ = select.select([self.master], [], [], 0.5)
@@ -269,6 +286,17 @@ class Proc:
             if not r:
                 if self.p.poll() is not None:
                     break
+                quiet = time.monotonic() - last
+                if not self.waiting and quiet >= PROMPT_QUIET_S and (asked := waiting_prompt(tail)):
+                    self.waiting = asked
+                    if not tail.endswith(b"\n"):
+                        sink.write(b"\r\n")          # under the prompt, not after it
+                    sink.note(f"waiting for input nobody can type ({asked}): stopping it")
+                    self.interrupt()
+                    stopped_at = time.monotonic()
+                elif stopped_at and time.monotonic() - stopped_at >= PROMPT_KILL_S:
+                    stopped_at = 0.0
+                    self.kill()
                 continue
             try:
                 data = os.read(self.master, 65536)
@@ -280,6 +308,7 @@ class Proc:
                 raise
             if not data:
                 break
+            tail, last = (tail + data)[-512:], time.monotonic()
             sink.write(data)
         with contextlib.suppress(OSError):
             os.close(self.master)

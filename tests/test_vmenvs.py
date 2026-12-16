@@ -224,7 +224,7 @@ def test_what_windows_vms_cant_have(layout):
     with pytest.raises(ui.Fatal, match="need the homebrew tool"):
         vmenvs.plan_for(guests.load("mac", layout), {"toolsets": ["cmake"], "packages": {"macos": ["jq"]}})
     sp, tp = vmenvs.plan_for(guests.load("mac", layout), {"toolsets": ["homebrew"], "packages": {"macos": ["jq"], "all": ["x"]}})
-    assert sp["other"] == ["jq"] and tp.steps[0].env["PACKAGES"] == "jq"
+    assert sp["other"] == ["jq"] and next(st for st in tp.steps if st.id == "homebrew").env["PACKAGES"] == "jq"
     assert vmenvs.plan_for(guests.load("mac", layout), {"toolsets": ["cmake"], "packages": {"apt": ["jq"]}})[1].ids == ["cmake"]
     with pytest.raises(ui.Fatal, match="not on macOS"):
         vmenvs.plan_for(guests.load("mac", layout), {"toolsets": ["gtk"]})
@@ -232,6 +232,26 @@ def test_what_windows_vms_cant_have(layout):
         vmenvs.key_for(guests.load("mac", layout), {"packages": {"apt": ["jq"]}})
     with pytest.raises(ui.Fatal, match="unknown toolsets"):
         vmenvs.plan_for(guests.load(M, layout), {"toolsets": ["nope"]})
+
+
+def test_packages_on_homebrew_or_msys2_from_a_level_below(layout, tmp_path):
+    """A level that lists homebrew with its packages, on a level that has Homebrew already: no
+    Homebrew step here, the packages are installed with the one below and the image's list is
+    recorded. MSYS2's can't be (its step installs them): refused, never left out."""
+    (config.config_dir() / "machines" / "mac.toml").write_text('from = "macos-26"\n')
+    mac = guests.load("mac", layout)
+    for req in ({"toolsets": ["homebrew"], "packages": {"macos": ["jq"]}},
+                {"toolsets": ["homebrew", "cmake"], "packages": {"macos": ["jq"]}}):
+        sp, tp = vmenvs.plan_for(mac, req, ["homebrew"])
+        assert not any(st.id == "homebrew" for st in tp.steps) and tp.own_packages == ["jq"]
+        text = vmenvs.script_macos(tp)
+        assert "/opt/homebrew/bin/brew install --quiet jq" in text and "/opt/wjtest-brew.txt" in text
+        stage = tmp_path / str(len(req["toolsets"]))
+        proj = vmenvs.made_up_project(mac, req, stage, [{"toolsets": ["homebrew"]}])
+        assert "brew install --quiet jq" in (stage / "tools.sh").read_text() and proj.tools["toolsets"]
+    windows()
+    with pytest.raises(ui.Fatal, match="in the level that installs MSYS2"):
+        vmenvs.plan_for(guests.load("win", layout), {"toolsets": ["msys2"], "packages": {"msys2": ["jq"]}}, ["msys2"])
 
 
 def test_only_what_works_here_is_offered(layout, monkeypatch):

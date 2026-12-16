@@ -1,6 +1,6 @@
 """One wjtestd per WJTEST_HOME, also across quick stop/start cycles: a daemon still shutting
-down used to delete the socket of the one started after it, and the next command started yet
-another (five were found running at once)."""
+down never deletes the socket of the one started after it, so the next command finds that one
+instead of starting another."""
 
 import asyncio
 import os

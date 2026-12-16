@@ -105,7 +105,7 @@ from .common import (  # noqa: F401
 from .errors import Errors
 from .holds import Holds
 from .jobs import Jobs, default_command
-from .leases import ACTIVE, CLIENT, IDLE_S, MAX_S, QUEUED, Event, Lease, LeaseError, Leases
+from .leases import ACTIVE, CLIENT, IDLE_S, MAX_S, QUEUED, RELEASED, Event, Lease, LeaseError, Leases
 from .remote import Remotes
 from .runs import ACTIVE as RUN_ACTIVE
 from .runs import Runs
@@ -2333,9 +2333,32 @@ async def agent_rules(request: web.Request, agent: str) -> None:
     if request.method == "POST" and path == "/jobs":
         body = await request.json()
         argv = [str(x) for x in body.get("argv", [])]
+        words = [a for a in argv if not a.startswith("-")]
+        if words[:1] == ["vm"] and len(words) > 2 and words[1] in STOPS and nothing_to_stop(d, words[2]):
+            return                          # its job only says it isn't running
         agents.check(argv + (["--force"] if body.get("force") and "--force" not in argv else []), d.layout, agent,
                      lambda key: d.agent_owns(agent, key))
+    if (request.method == "POST" and (m := re.fullmatch(r"/instances/([^/]+)/([^/]+)/(stop|kill|suspend)", path))
+            and nothing_to_stop(d, f"{m.group(1)}/{m.group(2)}")):
+        return
     agents.check_request(request.method, path, d.layout, agent, lambda key: d.agent_owns(agent, key), force=force)
+
+
+# What stops a VM: asked of one that isn't running, there's nothing to allow (nobody is asked).
+STOPS = ("down", "kill", "suspend")
+
+
+def nothing_to_stop(d: Daemon, ref: str) -> bool:
+    """ref is a VM of this computer's that isn't running, and no lease of it is under way (a lease
+    starts its VM: stopping it then is stopping someone's start)."""
+    try:
+        g = d._guest(ref.removeprefix("vm:"))
+    except Exception:  # noqa: BLE001 - not a machine here: the usual checks say so
+        return False
+    if g.physical or d._running(g):
+        return False
+    lease = d.leases.by_ref(g.ref)
+    return not (lease and lease.state != RELEASED)
 
 
 # A request about one engine's machines, by its path: its group 1 the Docker side, group 2 a

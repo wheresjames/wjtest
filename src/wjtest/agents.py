@@ -735,7 +735,7 @@ def record(argv: list[str], layout: config.Layout, agent: str) -> None:
 # ---- rules: wjtestd's requests ----------------------------------------------------------------------
 
 FREE = [                                # (methods, path) an agent may always send; its own checks follow there
-    ("POST", r"/leases"), ("POST", r"/leases/[^/]+/(heartbeat|touch)"), ("POST", r"/jobs"), ("POST", r"/runs"),
+    ("POST", r"/leases"), ("POST", r"/leases/[^/]+/(heartbeat|touch|unbind)"), ("POST", r"/jobs"), ("POST", r"/runs"),
     ("POST", r"/runs/(start|detect)"), ("POST", r"/runs/[^/]+/again"), ("POST", r"/recipes/[^/]+/run"),
     ("POST", r"/blueprints/(preview|inspect|container-source|custom|source|import)"),
     ("POST", r"/blueprints/[^/]+/(copy|updates|verify)"), ("POST", r"/machines"), ("POST", r"/machines/from-iso"),

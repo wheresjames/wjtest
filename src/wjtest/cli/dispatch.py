@@ -343,6 +343,23 @@ def main(argv: list[str] | None = None) -> int:
         return e.code
     except BrokenPipeError:
         return 0
+    except FileNotFoundError as e:
+        gone = removed_under_wjtest(e)
+        if not gone:
+            raise
+        print(f"{ui._c('31')}error:{ui._c('0')} {gone}", file=sys.stderr)
+        return ui.ERROR
+
+
+def removed_under_wjtest(e: OSError) -> str:
+    """A missing file in a project's .wjtest/ folder (deleted while the command used it), said in
+    a line; "" for any other."""
+    from pathlib import Path
+    path = Path(str(e.filename or ""))
+    if ".wjtest" not in path.parts:
+        return ""
+    folder = Path(*path.parts[:path.parts.index(".wjtest") + 1])
+    return f"{folder} was removed while wjtest used it ({path} is gone)"
 
 
 def json_main(argv: list[str]) -> int:
@@ -371,9 +388,11 @@ def json_main(argv: list[str]) -> int:
             except SystemExit as e:                 # argparse: wrong usage, or --help
                 rc = e.code if isinstance(e.code, int) else 0 if e.code is None else 1
             except Exception as e:  # noqa: BLE001 - still one object
-                import traceback
-                traceback.print_exc()
-                rc, error = ui.ERROR, f"{type(e).__name__}: {e}"
+                gone = removed_under_wjtest(e) if isinstance(e, FileNotFoundError) else ""
+                if not gone:
+                    import traceback
+                    traceback.print_exc()
+                rc, error = ui.ERROR, gone or f"{type(e).__name__}: {e}"
         finally:
             with contextlib.suppress(OSError, ValueError):
                 out.close()

@@ -80,7 +80,7 @@ TARGETS = _Targets()
 # wjtest's setup image's protocol: what the session, agent and setup expect
 # of each other, recorded on each setup image (wjtest.setup_protocol). Raised only when they
 # change in a way an older setup can't follow; a layer whose setup is below MIN_SETUP_PROTOCOL
-# is refused, saying to rebuild it. 2: wjtest's files under /wjtest (was /tb, before v1).
+# is refused, saying to rebuild it. 2: wjtest's files under /wjtest.
 SETUP_PROTOCOL = 2
 MIN_SETUP_PROTOCOL = 2
 

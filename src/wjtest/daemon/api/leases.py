@@ -27,7 +27,7 @@ class Routes:
         r.get(API + "/leases")(self.leases)
         r.post(API + "/leases")(self.new_lease)
         r.get(API + "/leases/{id}")(self.get_lease)
-        r.post(API + "/leases/{id}/{action:heartbeat|extend|touch}")(self.lease_action)
+        r.post(API + "/leases/{id}/{action:heartbeat|extend|touch|unbind}")(self.lease_action)
         r.post(API + "/leases/{id}/pair")(self.pair)
         r.delete(API + "/leases/{id}")(self.release)
 
@@ -76,6 +76,8 @@ class Routes:
                 raise Refused(f"{g.name} has no layer {layer}")
             layer = lay.spec
         info = {"autostart": True, "display": "" if c.remote else body.get("display") or "", "layer": layer}
+        if body.get("ends_with_hold"):
+            info["ends_with_hold"] = True     # a run's: released soon after its hold ends (holds.py)
         if c.remote:
             info["remote"] = True
         if body.get("share"):
@@ -112,7 +114,8 @@ class Routes:
     async def lease_action(self, request):
         lease = self.find(request)
         self.need_holder(request, lease, lease.ref)
-        {"heartbeat": self.d.leases.heartbeat, "extend": self.d.leases.extend, "touch": self.d.leases.touch}[
+        {"heartbeat": self.d.leases.heartbeat, "extend": self.d.leases.extend, "touch": self.d.leases.touch,
+         "unbind": self.d.leases.unbind}[
             request.match_info["action"]](lease)
         self.d._emit("lease", {"event": request.match_info["action"], "lease": lease.to_dict(time.time())})
         return web.json_response(lease.to_dict(time.time()))

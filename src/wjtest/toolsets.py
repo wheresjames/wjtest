@@ -195,6 +195,16 @@ class Plan:
     env: dict[str, str] = field(default_factory=dict)
     profile: dict[str, str] = field(default_factory=dict)   # id -> its /etc/profile.d line
     checks: list[tuple[str, str]] = field(default_factory=list)   # (id, command)
+    # The layers below's toolsets (a stack), with what they require: not installed again, but
+    # there for what needs them (vcpkg's libraries need an MSVC, from this layer or one below).
+    below: list[str] = field(default_factory=list)
+    # A Mac's or Windows machine's environment's own packages (Homebrew's, MSYS2's): installed by
+    # that tool's step, or with the tool a layer below has when this one has no step for it.
+    own_packages: list[str] = field(default_factory=list)
+
+    def has(self, tid: str) -> bool:
+        """The toolset is in the image: installed by this layer or by one below it."""
+        return tid in self.ids or tid in self.below
 
 
 def plan(ids: list[str], family: str, distro: str = "", arch: str = "", have: list[str] | tuple = ()) -> Plan:
@@ -218,7 +228,8 @@ def plan(ids: list[str], family: str, distro: str = "", arch: str = "", have: li
     below = with_required([versions.split(x)[0] for x in have if versions.split(x)[0] in catalog()], family)
     if why := clash([*ids, *below]):
         raise ValueError(why)
-    p = Plan(ids=[t for t in with_required(ids, family) if t not in below], pins={k: v for k, v in pins.items() if k not in below})
+    p = Plan(ids=[t for t in with_required(ids, family) if t not in below], pins={k: v for k, v in pins.items() if k not in below},
+             below=below)
     if why := why_not_together([*below, *p.ids], family, distro, arch):
         raise ValueError(why)
     for tid in p.ids:

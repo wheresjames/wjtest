@@ -385,7 +385,7 @@ def test_prepare_toolsets_on_an_environment_leave_out_what_it_has(layout, tmp_pa
 
 def test_a_project_on_a_layer_on_another_shows_once():
     """The Docker page's tree: a project image on a tools layer that's on another is under that
-    one, and not on its setup as well (it was shown twice)."""
+    one, and not on its setup as well: shown once."""
     from wjtest.daemon.server import place_tools
     qt = {"full": "sha256:aaaaaaaaaaaa1", "parent": "555555555555", "tweaks": []}
     libs = {"full": "sha256:bbbbbbbbbbbb2", "parent": "aaaaaaaaaaaa", "tweaks": []}

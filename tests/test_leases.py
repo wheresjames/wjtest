@@ -172,7 +172,7 @@ def test_stored_leases_get_their_slot_back(clock):
 
 def test_a_lease_is_found_by_its_ref_with_a_slash():
     """`wjtest release <node>/<machine>/<lease>` (the ref `lease` prints): the /leases/{id}
-    route takes no slash, so a ref is found among the current leases (it was a bare 404)."""
+    route takes no slash, so a ref is found among the current leases."""
     import pytest
     from wjtest.cli import clientcmds
     from wjtest.client import DaemonError
