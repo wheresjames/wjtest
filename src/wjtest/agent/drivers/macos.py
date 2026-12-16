@@ -110,6 +110,8 @@ cg.CGEventCreateMouseEvent.restype = c_void_p
 cg.CGEventPost.argtypes = [c_uint32, c_void_p]
 cg.CGWarpMouseCursorPosition.argtypes = [CGPoint]
 kCGEventLeftMouseDown, kCGEventLeftMouseUp, kCGEventMouseMoved, kCGEventLeftMouseDragged = 1, 2, 5, 6
+# Each button's (down, up, CGMouseButton), in click()'s order: left, middle (an "other"), right.
+MOUSE_BUTTONS = ((1, 2, 0), (25, 26, 2), (3, 4, 1))
 kCGHIDEventTap = 0
 
 # ---- Accessibility ------------------------------------------------------------------------------
@@ -350,18 +352,21 @@ class MacDriver:
             time.sleep(1.5)
 
     # ---- input --------------------------------------------------------------------------------
-    def _mouse(self, kind: int, x: float, y: float) -> None:
-        e = cg.CGEventCreateMouseEvent(None, kind, CGPoint(self._pt(x), self._pt(y)), 0)
+    def _mouse(self, kind: int, x: float, y: float, button: int = 0) -> None:
+        e = cg.CGEventCreateMouseEvent(None, kind, CGPoint(self._pt(x), self._pt(y)), button)
         cg.CGEventPost(kCGHIDEventTap, e)
         cf.CFRelease(e)
 
-    def click(self, x: int, y: int) -> None:
-        """A left click at (x, y) (pixels, as everywhere: the driver converts to points)."""
+    def click(self, x: int, y: int, button: str = "left") -> None:
+        """A click at (x, y): left, middle or right (pixels, as everywhere: the driver converts
+        to points)."""
+        from drivers import button_index
+        down, up, n = MOUSE_BUTTONS[button_index(button)]
         self._mouse(kCGEventMouseMoved, x, y)
         time.sleep(0.05)
-        self._mouse(kCGEventLeftMouseDown, x, y)
+        self._mouse(down, x, y, n)
         time.sleep(0.05)
-        self._mouse(kCGEventLeftMouseUp, x, y)
+        self._mouse(up, x, y, n)
 
     def drag(self, x: int, y: int, dx: int, dy: int) -> None:
         self._mouse(kCGEventMouseMoved, x, y)

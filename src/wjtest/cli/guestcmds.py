@@ -807,6 +807,48 @@ def _open_container(cname: str, *, git: str, ref: str, dest: str, file: str, fna
     return 0
 
 
+def task_on_lease(task_name: str, name: str, project: Project, layout: config.Layout, args: list[str],
+                  hold_instance) -> int:
+    """`wjtest task --lease` (or the task's lease = true): on a fresh lease of the machine (this
+    computer's, or node/machine), on the project's layer as `wjtest test` takes it: deployed,
+    then the task, then released. wjtestd ends the lease soon after its hold should this end
+    without releasing it (killed)."""
+    from ..client import Client, DaemonError
+    from ..sharing import nodes, remotevm
+    from .clientcmds import project_layer, wait_lease
+    from .testcmd import _release
+    if task_name not in project.tasks():
+        ui.die(f"no task '{task_name}' in {project.root / 'wjtest.toml'} (tasks: {' '.join(project.tasks()) or 'none'})")
+    node, local = nodes.split(name, layout)
+    machine, inst = guests.split_ref(local)
+    if inst != "default":
+        ui.die(f"--lease takes a machine, not an instance ({name}): wjtest task {task_name} {name} without --lease "
+               "uses that one")
+    at = remotevm.prefix(node)
+    c = Client(layout).ensure()
+    layer = project_layer(c, name, layout)
+    try:
+        lease = c.request("POST", f"{at}/leases", {"target": f"qemu:{machine}", "env": dict(os.environ),
+                                                   "layer": layer or "", "ends_with_hold": True})
+    except DaemonError as e:
+        ui.die(e.args[0])
+    ref = f"{node}/{lease['ref']}" if node else lease["ref"]
+    ui.log(f"lease {lease['id']}: {ref}, for task {task_name}")
+    try:
+        if wait_lease(c, lease, at):
+            ui.die(f"{ref} did not start")
+        with hold_instance(ref, f"{project.name} task {task_name}"):
+            vm = remotevm.vm(ref, layout, c) if node else qemu.VM(guests.load(ref, layout), layout)
+            if not vm.ssh_ok("exit") and not vm.wait_ssh(600):
+                ui.die(f"{ref} does not answer SSH")
+            os_ = "windows" if vm.g.windows else "macos" if vm.g.macos else "linux"
+            if project.tasks()[task_name].get("deploy", True) and project.section("deploy", os_):
+                deploy(ref, project, layout)
+            return task(task_name, ref, project, layout, args)
+    finally:
+        _release(c, lease, keep=False, at=at)
+
+
 def task(task_name: str, name: str | None, project: Project, layout: config.Layout, args: list[str]) -> int:
     tasks = project.tasks()
     if task_name not in tasks:

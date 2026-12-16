@@ -252,7 +252,8 @@ def _test(a, proj: Project, layout: config.Layout, containers: list, vms: list, 
 def finish(proj: Project, run_id: str, out: Path, containers: list[dict], machine_rows: list[dict], t0: float,
            record: dict | None = None) -> int:
     """The summary (summary.md, the terminal's), --json's object, the report; the exit status:
-    0 when every target passed or was skipped."""
+    0 when every target passed or was skipped; 77 (refused) when none failed but one was
+    skipped for the user's permission."""
     from ..providers.container import counts
     lines = [f"# wjtest test {run_id}", "", f"{proj.name}'s checks on its targets.", "",
              "| Target | Kind | Result | Checks | Network | Minutes | Report |", "|---|---|---|---|---|---|---|"]
@@ -270,7 +271,8 @@ def finish(proj: Project, run_id: str, out: Path, containers: list[dict], machin
         net = network_line(out / r["report"].rsplit("/", 1)[0] / "network.json") if r["report"] else ""
         rep = f"[{r['report']}]({r['report']})" if r["report"] else ""
         lines.append(f"| {r['name']} | machine | {r['result']} | {r['checks']} | {net} | {r['minutes']} | {rep} |")
-        shown.append((r["name"], r["result"], r["checks"], r["minutes"]))
+        why = (r["data"].get("why") or "").strip().splitlines()
+        shown.append((r["name"], r["result"], r["checks"] or (why[0][:100] if why else ""), r["minutes"]))
     for name, result, cnt, mins in shown:
         msg = f"{name:<24} {result:<12} {cnt}" + (f"  ({mins} min)" if mins else "")
         (ui.ok if result == "passed" else ui.meh if result == "skipped" else ui.bad)(msg)
@@ -290,7 +292,10 @@ def finish(proj: Project, run_id: str, out: Path, containers: list[dict], machin
         record.update(tests={"passed": results.count("passed"), "skipped": results.count("skipped"),
                              "failed": sum(1 for x in results if x not in ("passed", "skipped"))},
                       failures=[f"{n}: {res}" for n, res, _c, _m in shown if res not in ("passed", "skipped")])
-    return 0 if all(x in ("passed", "skipped") for x in results) else 1
+    if not all(x in ("passed", "skipped") for x in results):
+        return 1
+    # Nothing failed, but a target needs the user's permission: the agent's sign to ask (77).
+    return ui.REFUSED if any(r["data"].get("refused") for r in machine_rows) else 0
 
 
 def check_machines(proj: Project, layout: config.Layout, items: list, only: str | None, keep_failed: bool,
@@ -390,6 +395,10 @@ def check_machines(proj: Project, layout: config.Layout, items: list, only: str 
                            "wjtest test --emulated includes it)")
                     row(name, "skipped", "emulated here")
                     continue
+                if not_started := never_started(e):
+                    ui.meh(f"{name}: skipped ({not_started}: {e.args[0]})")
+                    row(name, "skipped", not_started, data={"why": str(e.args[0]), "refused": e.code == ui.REFUSED})
+                    continue
                 ui.die(e.args[0])
             ref = f"{node}/{lease['ref']}" if node else lease["ref"]
             ui.log(f"lease {lease['id']}: {ref}")
@@ -400,6 +409,11 @@ def check_machines(proj: Project, layout: config.Layout, items: list, only: str 
             if not vm.ssh_ok("exit"):
                 ui.log(f"waiting for {ref} to answer SSH (Windows takes a while on its first boot)")
                 if not vm.wait_ssh(600):
+                    if vm.g.physical:              # a computer that's off or away: it never started
+                        ui.meh(f"{name}: skipped (not reachable: {ref} does not answer SSH)")
+                        row(name, "skipped", "not reachable", data={"ref": ref, "why": f"{ref} does not answer SSH"})
+                        _release(c, lease, keep=False, at=at)
+                        continue
                     ui.die(f"{ref} does not answer SSH")
             tg.apply_session(want_of.get(name), vm)
             # Progress across the whole run: this machine's share, deploy then check.
@@ -437,6 +451,17 @@ def check_machines(proj: Project, layout: config.Layout, items: list, only: str 
                 ui.log(f"kept {ref} for a look ({fmt_left(x)} left): wjtest ssh {ref}; wjtest release {rel}")
 
     return rows
+
+
+def never_started(e) -> str:
+    """Why a target's lease was never had, in two or three words, when that's no failure of the
+    project's: wjtestd refused it (an AI agent without the permission), or the computer it's on
+    didn't answer. "" for any other error."""
+    if getattr(e, "code", None) == ui.REFUSED:
+        return "needs the user's permission"
+    if getattr(e, "status", None) in (502, 504):
+        return "not reachable"
+    return ""
 
 
 def _release(c, lease: dict, keep: bool, at: str = "") -> None:

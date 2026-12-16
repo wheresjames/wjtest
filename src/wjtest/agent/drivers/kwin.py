@@ -218,13 +218,16 @@ class KWinDriver:
 
     # ---- input and screenshots ----------------------------------------------------------
 
-    def click(self, x: int, y: int) -> None:
-        """A left click at (x, y)."""
+    def click(self, x: int, y: int, button: str = "left") -> None:
+        """A click at (x, y): left, middle or right."""
+        from drivers import button_index
         if self.screen:
-            return self.screen.click(x, y)
+            return self.screen.click(x, y, button)
+        i = button_index(button)
         self._pointer_to(x, y)
         time.sleep(0.05)
-        self._ydotool("click", "0xC0")  # left button down and up
+        # ydotool's button down and up (0xC0) on its button: 0 left, 1 right, 2 middle.
+        self._ydotool("click", hex(0xC0 | (0, 2, 1)[i]))
 
     def drag(self, x: int, y: int, dx: int, dy: int) -> None:
         if self.screen:

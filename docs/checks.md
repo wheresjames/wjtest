@@ -114,7 +114,7 @@ Every driver has the same methods. Windows are identified by an integer id.
 | `states(wid)` | A set of state names (`FULLSCREEN`, `MAXIMIZED_VERT`, `HIDDEN`, ...). |
 | `set_fullscreen(wid, on)` | Turn fullscreen on or off. |
 | `set_maximized(wid, on)` | Maximize it, or restore it. On macOS, which has no maximized state, it fills the screen less the menu bar and Dock (as Window › Fill does), and `off` puts it back. `states` then has `MAXIMIZED_VERT` and `MAXIMIZED_HORZ`. |
-| `click(x, y)` | A left click at (x, y): a dialog's button or checkbox, as the user would. |
+| `click(x, y, button="left")` | A click at (x, y): a dialog's button or checkbox, as the user would; `button="right"` for a context menu, `"middle"`. |
 | `drag(x, y, dx, dy)` | Press the left button at (x, y), move by (dx, dy), release: a real pointer drag. |
 | `park_pointer()` | Move the pointer out of the way (before screenshots). |
 | `screenshot(region=None)` | An `Image` of the screen, or of a `Rect` of it. |
@@ -189,6 +189,9 @@ finally:
 
 Kinds: `xterm`, `gtk3` (`python3-gi`), `qt` (`python3-pyqt6`, or PySide6) on Linux; `notepad`, `cmd`,
 `winforms` on Windows. Each is placed at its `rect` (x, y, width, height) through the driver.
+Their titles and `text` (default: "<title>: a test window") are all the text they show, so
+screenshots that may go into a product's documentation can give them ordinary ones ("Notes",
+"Report.txt").
 The toolkits must be installed (`[prepare.linux] packages`). On GNOME on Wayland the GTK and Qt
 windows run on X11, where GNOME draws their title bars; `WJTEST_TEST_ENV` (`NAME=value ...`)
 sets the toolkits' environment instead. On Windows the checks run elevated, but the test windows
@@ -369,9 +372,9 @@ wjtest's repository. It is a complete runner:
   `skip(why)`, screenshots as evidence, exceptions caught as `ERROR`, progress reported;
 - `results.json` at the end, from which wjtest makes [the report](reports.md).
 
-Its checks exercise the agent itself (G1 to G11: images, windows opening, screenshots, focus,
+Its checks exercise the agent itself (G1 to G12: images, windows opening, screenshots, focus,
 move and resize, dragging by the title bar, fullscreen, progress, a music player, maximize and
-restore, a click focusing a window), so they show each driver call in use.
+restore, a click focusing a window, right and middle clicks), so they show each driver call in use.
 
 ## Running checks
 

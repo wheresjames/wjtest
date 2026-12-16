@@ -301,13 +301,18 @@ def run(argv: list[str], layout: config.Layout) -> int:
                 state = x["state"] + (f" #{x['position']}" if x.get("position") else "")
                 h = holds.get(x["ref"])
                 held = f"{h['label']} ({h['user']})" if h else ""
+                if x["state"] == "released":
+                    # Why it ended, in that column (nobody holds an ended lease).
+                    from ..catalog.guests import stop_note
+                    held = stop_note({"last_stop": {"at": x.get("released"), "reason": x.get("reason")}}, verb="ended")
                 port = "relay" if at else str(x.get("info", {}).get("port", "-"))
                 lines.append(f"{x['id']:<10} {pre + x['ref']:<32} {state:<9} {x['user']:<10} {fmt_left(x):<12} "
                              f"{port:<5} {held}".rstrip())
         if not lines:
             print("no leases")
             return 0
-        print(f"{'LEASE':<10} {'REF':<32} {'STATE':<9} {'USER':<10} {'LEFT':<12} {'PORT':<5} HELD BY")
+        print(f"{'LEASE':<10} {'REF':<32} {'STATE':<9} {'USER':<10} {'LEFT':<12} {'PORT':<5} "
+              + ("HELD BY / ENDED" if q else "HELD BY"))
         print("\n".join(lines))
         return 0
 

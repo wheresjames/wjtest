@@ -17,6 +17,11 @@ dir = "tests/guest"            # run.py (G1-G9); wjtest adds its agent next to i
 [targets]                      # Linux machines later: the same checks, with their own drivers
 vms = ["windows11"]
 
+[prepare.linux.packages]       # G12's test window (testwindows' gtk3: Python's GTK 3 bindings)
+apt = ["python3-gi", "gir1.2-gtk-3.0"]
+dnf = ["python3-gobject", "gtk3"]
+pacman = ["python-gobject", "gtk3"]
+
 [prepare.windows]              # Python (images with a toolchain layer may have it already)
 script = "tests/guest/prepare-windows.ps1"
 

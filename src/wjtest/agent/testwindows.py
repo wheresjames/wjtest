@@ -18,11 +18,16 @@ winforms. `text` (optional) is what each shows. Where a window manager would dra
 for a native Wayland window (GNOME on Wayland), the toolkit windows run on X11
 (WJTEST_TEST_ENV, or GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb), as a desktop's own apps there do.
 
+The toolkit windows (gtk3, qt, winforms) note each mouse button pressed in them (on the window
+itself, not a field or button in it): clicks(w) is the list, oldest first ("left", "middle",
+"right"), for checks of real input such as a right click.
+
 `python3 testwindows.py gtk3|qt "<title>" [text]` is one such window (how open() starts them).
 Standard library only (the toolkits only in that window's own process).
 """
 
 import builtins
+import contextlib
 import os
 import shutil
 import subprocess
@@ -80,6 +85,8 @@ def _start(kind, title, text, env=None):
                                  f"printf '%s\\n' {_sh_quote(text)}; exec sleep infinity"],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 start_new_session=True)
+    with contextlib.suppress(OSError):
+        os.remove(_clicks_file(title))
     if kind in ("gtk3", "qt"):
         return subprocess.Popen([_python(), os.path.abspath(__file__), kind, title, text], env=env or _toolkit_env(),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -101,6 +108,8 @@ def _start(kind, title, text, env=None):
               "$l = New-Object System.Windows.Forms.Label\n"
               f"$l.Text = '{text.replace(chr(39), chr(39) * 2)}'\n"
               "$l.AutoSize = $true\n$l.SetBounds(16, 16, 400, 24)\n$f.Controls.Add($l)\n"
+              f"$clicks = '{_clicks_file(title).replace(chr(39), chr(39) * 2)}'\n"
+              "$f.Add_MouseDown({ param($s, $e) Add-Content -LiteralPath $clicks -Value $e.Button.ToString().ToLower() })\n"
               "[System.Windows.Forms.Application]::Run($f)\n")
         enc = base64.b64encode(ps.encode("utf-16-le")).decode()
         # powershell's own -WindowStyle Hidden hides only its console, not the form.
@@ -153,6 +162,26 @@ def _win(argv, flags=0):
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     p.limited = True
     return p
+
+
+def _clicks_file(title):
+    """Where a toolkit window notes the buttons pressed in it, one name a line."""
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in title)
+    return os.path.join(tempfile.gettempdir(), f"wjtest-clicks-{safe}.txt")
+
+
+def clicks(w):
+    """The buttons pressed in a toolkit test window so far ("left", "middle", "right")."""
+    try:
+        with builtins.open(_clicks_file(w.title), encoding="utf-8") as f:
+            return [x.strip().lower() for x in f if x.strip()]
+    except OSError:
+        return []
+
+
+def _noted(title, button):
+    with builtins.open(_clicks_file(title), "a", encoding="utf-8") as f:
+        f.write(button + "\n")
 
 
 def _sh_quote(s):
@@ -238,8 +267,22 @@ def close(wins):
 def _gtk3(title, text):
     import gi
     gi.require_version("Gtk", "3.0")
-    from gi.repository import Gtk
+    gi.require_version("Gdk", "3.0")        # GTK 3's: with GTK 4 also installed, Gdk alone is 4's
+    from gi.repository import Gdk, Gtk
     win = Gtk.Window(title=title)
+    win.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+    names = {1: "left", 2: "middle", 3: "right"}
+
+    seen = set()
+
+    def pressed(_w, e):
+        # One press can reach the window twice (X's core and XInput events): once a press.
+        if e.type == Gdk.EventType.BUTTON_PRESS and (e.button, e.time) not in seen:
+            seen.add((e.button, e.time))
+            _noted(title, names.get(e.button, str(e.button)))
+        return False                                   # and on to GTK's own handling
+
+    win.connect("button-press-event", pressed)
     win.set_default_size(640, 360)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=16)
     box.pack_start(Gtk.Label(label=text), False, False, 0)
@@ -256,8 +299,13 @@ def _qt(title, text):
         from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
     except ImportError:
         from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+    class Window(QWidget):
+        def mousePressEvent(self, e):
+            name = e.button().name if hasattr(e.button(), "name") else str(e.button())
+            _noted(title, {"LeftButton": "left", "MiddleButton": "middle", "RightButton": "right"}.get(name, name))
+
     app = QApplication(sys.argv[:1])
-    win = QWidget()
+    win = Window()
     win.setWindowTitle(title)
     lay = QVBoxLayout(win)
     lay.addWidget(QLabel(text))

@@ -840,6 +840,19 @@ def spawn(cmd: list[str], log: Path) -> subprocess.Popen:
 
 # ---- the VM ---------------------------------------------------------------------------
 
+
+def ended_lease(layout: config.Layout, ref: str) -> dict | None:
+    """The lease of this ref that has ended, as wjtestd keeps it (when, and why: idle, its
+    run ended, the VM stopped by itself); None when there's none, or wjtestd doesn't answer."""
+    try:
+        from ..client import Client
+        rows = Client(layout).request("GET", "/leases?all=1", timeout=5)
+    except Exception:  # noqa: BLE001 - only a better message: none without wjtestd
+        return None
+    ended = [x for x in rows if x.get("ref") == ref and x.get("state") == "released"]
+    return max(ended, key=lambda x: x.get("released") or 0) if ended else None
+
+
 class VM:
     def __new__(cls, guest: Guest | None = None, *args, **kwargs):
         # A macOS machine is Virtualization.framework's (providers/vz.py), with this interface.
@@ -868,6 +881,12 @@ class VM:
     def need_running(self) -> None:
         if not self.running():
             why = stop_note(self.g.instance_meta())
+            lease = None if why else ended_lease(self.layout, self.g.ref)
+            if lease:
+                # A lease's VM goes with its lease: a new lease, not this one started again.
+                ui.die(f"{self.g.ref} is gone: its lease {lease['id']} "
+                       f"{stop_note({'last_stop': {'at': lease.get('released'), 'reason': lease.get('reason')}}, verb='ended')} "
+                       f"(wjtest lease {self.g.name} for a new one)")
             ui.die(f"{self.g.ref} is not running{f' ({why})' if why else ''} (wjtest vm up {self.g.ref})")
 
     # -- SSH --

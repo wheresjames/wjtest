@@ -97,6 +97,8 @@ The source lands in `/src/<name>` in containers, `~/src/<name>` in Linux VMs and
 | `--no-ci` | Don't set `CI=true`. |
 | `--timeout 30m` | Stop the run after this long, counted from its first step (making its environment isn't counted), across all its steps. A run stopped by it fails (exit 124 if the command exited 0 on the way out). A step's own `timeout` limits that step. |
 | `--offline` | No network for the command (containers). |
+| `--check-formula F.rb` | macOS targets: after the run's steps, a Homebrew formula from the source checked as a tap's users meet it: a tap of its own holding the formula, its `url` and `sha256` pointed at a source archive of the run's folder (shaped like GitHub's: one top folder), then `brew install --build-from-source`, `test`, `linkage --test`, `style`, `audit --strict` and `uninstall`. `--formula-source FILE` (a pattern too) uses an archive the run built instead. Homebrew is added to the run's tools. Other targets leave it out, with a warning. |
+| `--sudo` | Containers: passwordless `sudo` for the run's user, as a desktop user has, to test an install script as people run it (`sudo` is installed where the image lacks it). Machines' users have it already. |
 
 **Packages and setup become a cached layer.** The first run with a given list builds it:
 `wjtest-<target>:run-<name>-<hash>` for a container target (or `wjtest-run:...` on another
@@ -340,7 +342,7 @@ wjtest run lib-build --on windows-11   # options on the command line override th
 
 Recipe keys: `description`, `source`, `git`, `ref`, `on`, `command`, `after`, `artifacts`,
 `reports`, `cache`, `packages`, `setup`, `env`, `secrets`, `exclude`, `timeout`, `keep`,
-`keep_failed`, `root`, `shell`, `offline`, `mount`, `on_os`, `no_src`, `parallel`; and (below)
+`keep_failed`, `root`, `shell`, `offline`, `sudo`, `check_formula`, `formula_source`, `mount`, `on_os`, `no_src`, `parallel`; and (below)
 `schema`, `steps`, `toolsets`, `params`, `dir`, `needs`, `install`, `try`, `stages`, `checks`,
 `envs`, `extends`, `submodules`, `lfs`. Unknown keys are left out, with a warning.
 

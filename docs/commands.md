@@ -38,7 +38,7 @@ Run in the project's directory; results go into `<project>/.wjtest/`.
 | `test [target... \| --all \| --containers \| --vms] [--only C1,C4] [--repeat N]` | The project's checks on its targets: the ones picked from `[targets]`'s list, every one (`--all`), only its containers or machines, or those named ( `docker:`, `vm:` say which): the containers side by side (built, then checked; `--watch`, `--rebuild`), then the machines one after another (lease, deploy, check, release; `--keep-failed`, `--auto`, `--node N`, `--emulated`). One run, one `summary.md`, one report. |
 | `deploy <ref>` | Copy the project in, build, install. |
 | `check <ref> [--only C1,C4] [--repeat N]` | The project's checks in a running instance that is held; `--repeat N` runs them N times, as one result. |
-| `task <name> <ref> [args...]` | A `[tasks.<name>]` from `wjtest.toml`. |
+| `task [--lease] <name> <ref> [args...]` | A `[tasks.<name>]` from `wjtest.toml`, on a running instance; `--lease`: on a fresh lease of the machine, deployed first and released after. |
 | `prepare <machine> [--force]` | Build the project's layer on a machine. |
 | `targets` | `[targets]`: which machines are added, built and prepared. |
 

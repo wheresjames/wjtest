@@ -32,7 +32,7 @@ import tempfile
 from pathlib import Path
 
 from .. import config
-from . import layers
+from . import busy, layers
 from .. import progress, ui, util
 from .guests import Guest
 from ..project import Project
@@ -436,7 +436,7 @@ def _linux(vm, stage: Path, sec: dict, family: str, pkgs: list[str], tools: bool
                "pacman": f"pacman -Syu --noconfirm --needed {q}"}.get(family)
         if not cmd:
             raise layers.BuildError(f"no package installer for family {family}")
-        if vm.ssh(f"sudo sh -c {shlex.quote(cmd)}").returncode != 0:
+        if busy.ssh(vm, f"sudo sh -c {shlex.quote(cmd)}", "installing the packages") != 0:
             raise layers.BuildError("installing the packages failed (the output is above)")
         # Installed, really: dnf once reported success for a fedora-kde layer that then lacked
         # cmake. rpm -q --whatprovides takes package names and what packages provide alike.
@@ -451,7 +451,7 @@ def _linux(vm, stage: Path, sec: dict, family: str, pkgs: list[str], tools: bool
         # PATH: sudo on Enterprise Linux leaves /usr/local/bin (wjtest's helpers) out.
         env = (f"WJTEST_FAMILY={family} WJTEST_USER=tester WJTEST_HOME_DIR=/home/tester "
                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
-        if vm.ssh(f"cd {STAGE_LINUX} && sudo env {env} sh {shlex.quote(script)}").returncode != 0:
+        if busy.ssh(vm, f"cd {STAGE_LINUX} && sudo env {env} sh {shlex.quote(script)}", sec["script"]) != 0:
             raise layers.BuildError(f"{sec['script']} failed (its output is above)")
     if hooks(sec):
         ui.log(f"installing {len(hooks(sec))} session hook(s)")
@@ -485,7 +485,7 @@ def _macos(vm, stage: Path, sec: dict, tools: bool = False, project_name: str = 
         progress.report(30, "installing tools" if tools else f"project layer: running {sec['script']}", force=True)
         env = ("WJTEST_USER=tester WJTEST_HOME_DIR=/Users/tester "
                "PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin")
-        if vm.ssh(f"cd {STAGE_LINUX} && sudo env {env} sh {shlex.quote(sec['script'])}").returncode != 0:
+        if busy.ssh(vm, f"cd {STAGE_LINUX} && sudo env {env} sh {shlex.quote(sec['script'])}", sec["script"]) != 0:
             raise layers.BuildError(f"{sec['script']} failed (its output is above)")
     if grants:
         ui.log(f"granting {len(grants)} privacy permission(s) ([prepare.macos] tcc)")
@@ -516,12 +516,12 @@ def _windows(vm, stage: Path, sec: dict, tools: bool = False, project_name: str 
         script = STAGE_WINDOWS + "/" + sec["script"]
         cmd = (f'Set-Location "{STAGE_WINDOWS}"; & powershell -NoProfile -ExecutionPolicy Bypass '
                f'-File "{script}"; exit $LASTEXITCODE')
-        rc = vm.ssh(cmd).returncode
+        rc = busy.ssh(vm, cmd, sec["script"])
         for _ in range(sec.get("restarts", 0)):
             if rc != RESTART_RC:
                 break
             _restart_windows(vm, tools=tools)
-            rc = vm.ssh(cmd).returncode
+            rc = busy.ssh(vm, cmd, sec["script"])
         if rc != 0:
             raise layers.BuildError(f"{sec['script']} failed (its output is above)")
     if hooks(sec):

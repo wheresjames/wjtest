@@ -779,3 +779,21 @@ def test_the_targets_table_lines_up(capsys):
     states.add(col)
     assert len(states) == 1 and len(ons) == 1                      # one column each, both sections
     assert lines[5].endswith("its layer is built")
+
+
+def test_a_merge_that_rebuilds_a_built_environment_says_so(layout):
+    """a+b on a machine where a has a layer of its own: a new layer with both, a's tools built
+    again (about as long as a's took), and the stack (b@a) that builds only b's on a's layer."""
+    envs.set_user_env("big", REQ)
+    envs.set_user_env("small", {"toolsets": ["ninja"], "packages": []})
+    made(layout, "tools-aaaaaaaa-aaaaaaaaaaaa", envs=["big"], minutes=21.5)
+    n = vmenvs.parse(f"big+small@vm:{M}", layout)
+    note = vmenvs.merged_note(n, layout)
+    assert "a new layer with all of their tools" in note and "about 21.5 min" in note
+    assert note.endswith(f"stack them: small@big@vm:{M}")
+    stacked = vmenvs.parse(f"small@big@vm:{M}", layout)
+    assert [lv["names"] for lv in stacked.levels] == [["big"], ["small"]]        # big's layer at the bottom
+    assert vmenvs.merged_note(stacked, layout) == ""
+    assert vmenvs.merged_note(vmenvs.parse(f"big@vm:{M}", layout), layout) == ""
+    envs.set_user_env("other", {"toolsets": ["go"], "packages": []})
+    assert vmenvs.merged_note(vmenvs.parse(f"small+other@vm:{M}", layout), layout) == ""   # neither built

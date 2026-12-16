@@ -57,7 +57,8 @@ A project's tests (run here, in the project's directory; results in <project>/.w
   deploy <ref>                    copy the project over, build, install
   check <ref> [--only C1,C4] [--repeat N]
                                   the project's checks on a running, held instance
-  task <name> <ref> [args...]     a project task from wjtest.toml ([tasks.<name>])
+  task [--lease] <name> <ref> [args...]   a project task from wjtest.toml ([tasks.<name>]); --lease: on a
+                                  fresh lease of the machine, deployed first, released after
   prepare <machine> [--force]     build the project's layer ([prepare]) on the machine; lease
                                   and vm up do this when needed
   targets [--build]               [targets]: the machine that fits each, built or not; --build adds
@@ -818,9 +819,15 @@ def dispatch(argv: list[str]) -> int:
         if cmd == "task":
             from ..run import core as runcore
             runcore.LOCAL = LOCAL
+            # --lease among the task's name and machine (what follows the machine is the task's).
+            fresh = "--lease" in rest[:3]
+            if fresh:
+                rest = [x for i, x in enumerate(rest) if not (i < 3 and x == "--lease")]
             if len(rest) < 2:
-                ui.die("wjtest task <name> <guest> [args...]")
+                ui.die("wjtest task [--lease] <name> <machine> [args...]")
             proj = project.need()
+            if fresh or (proj.tasks().get(rest[0]) or {}).get("lease"):
+                return guestcmds.task_on_lease(rest[0], rest[1], proj, layout, rest[2:], hold_instance)
             with hold_instance(rest[1], f"{proj.name} task {rest[0]}"):
                 return guestcmds.task(rest[0], rest[1], proj, layout, rest[2:])
     if cmd == "view":

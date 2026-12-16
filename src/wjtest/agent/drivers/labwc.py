@@ -127,11 +127,14 @@ class LabwcDriver:
         w, h = self.screen_size()
         self.wl.move_to(x, y, w, h)
 
-    def click(self, x: int, y: int) -> None:
+    def click(self, x: int, y: int, button: str = "left") -> None:
+        """A click at (x, y): left, middle or right (Linux's BTN_LEFT, BTN_MIDDLE, BTN_RIGHT)."""
+        from drivers import button_index
+        code = (0x110, 0x112, 0x111)[button_index(button)]
         self.pointer_to(x, y)
         time.sleep(0.05)
-        self.wl.button(True)
-        self.wl.button(False)
+        self.wl.button(True, code)
+        self.wl.button(False, code)
 
     def drag(self, x: int, y: int, dx: int, dy: int) -> None:
         """Presses the left button at (x, y), moves by (dx, dy) in steps, releases."""

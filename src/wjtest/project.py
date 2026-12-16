@@ -15,7 +15,8 @@ Its parts:
     [check.linux]      app, require, require_message, args, host_env, env
     [check.windows]    app, require, require_message, args, host_env
     [prepare.<os>]     packages, script, files, toolsets, session_hooks, restarts
-    [tasks.<name>]     guest_os, push_source, command (in the guest) or host (a script here)
+    [tasks.<name>]     guest_os, push_source, command (in the guest) or host (a script here); lease
+                       (on a fresh lease of the machine, deployed first unless deploy = false)
 
 A key or section wjtest doesn't know is said once (ignored): a misspelt or renamed one would
 otherwise do nothing, silently.
@@ -56,7 +57,7 @@ SCHEMA: dict = {
                "container": {"command", "files"}},
     "check": {"linux": _CHECK, "windows": _CHECK, "macos": _CHECK,
               "container": {"app", "args", "host_env", "env"}},
-    "tasks": {"*": {"command", "host", "push_source", "guest_os"}},
+    "tasks": {"*": {"command", "host", "push_source", "guest_os", "lease", "deploy"}},
     "runs": "*",
 }
 _said: set[str] = set()

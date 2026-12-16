@@ -74,6 +74,8 @@ SWP_NOZORDER, SWP_NOACTIVATE, SWP_FRAMECHANGED, SWP_NOSIZE, SWP_NOMOVE = 0x4, 0x
 SW_MAXIMIZE, SW_RESTORE = 3, 9
 INPUT_MOUSE, INPUT_KEYBOARD = 0, 1
 MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x2, 0x4
+# Each button's (down, up), in click()'s order: left, middle, right.
+MOUSEEVENTF_BUTTONS = ((0x2, 0x4), (0x20, 0x40), (0x8, 0x10))
 KEYEVENTF_KEYUP = 0x2
 VK_MENU = 0x12
 SRCCOPY, CAPTUREBLT = 0x00CC0020, 0x40000000
@@ -287,12 +289,14 @@ class Win32Driver:
 
     # ---- input ----------------------------------------------------------------------
 
-    def click(self, x: int, y: int) -> None:
-        """A left click at (x, y)."""
+    def click(self, x: int, y: int, button: str = "left") -> None:
+        """A click at (x, y): left, middle or right."""
+        from drivers import button_index
+        down, up = MOUSEEVENTF_BUTTONS[button_index(button)]
         user32.SetCursorPos(x, y)
         time.sleep(0.05)
-        _send(_mouse(MOUSEEVENTF_LEFTDOWN))
-        _send(_mouse(MOUSEEVENTF_LEFTUP))
+        _send(_mouse(down))
+        _send(_mouse(up))
 
     def drag(self, x: int, y: int, dx: int, dy: int) -> None:
         """Presses the left button at (x, y), moves by (dx, dy) in steps, releases."""

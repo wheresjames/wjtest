@@ -55,6 +55,8 @@ Environment
   --cache KEY | --no-cache   build caches (default key: the source's name)
   --root                 run as root    --shell sh|bash    --no-ci (no CI=true)
   --timeout 30m          stop the run after it    --offline   no network (containers)
+  --sudo                 containers: passwordless sudo for the run's user, as a desktop user has
+  --check-formula F.rb   macOS: a Homebrew formula checked on the run's source (--formula-source ARCHIVE)
 Outputs
   --artifacts GLOB       copy matches back (repeatable)    --reports GLOB   test reports to read
   -o, --output DIR       where the results go (default: .wjtest/runs in the repository)
@@ -86,6 +88,17 @@ def duration(text: str | None) -> float | None:
     if not m:
         ui.die(f"a duration: 90s, 30m, 2h, 1d ({text})")
     return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+
+
+def formula_step(formula: str, source: str | None = None):
+    """--check-formula's step, after the run's own: recipes/macos/check-formula.sh on the run's
+    folder (a tap of its own, the formula pointed at a source archive; install, test, linkage,
+    style, audit, uninstall)."""
+    from .. import RECIPES
+    env = {"FORMULA": formula, **({"FORMULA_SOURCE": source} if source else {})}
+    text = (RECIPES / "macos" / "check-formula.sh").read_text()
+    text = text.split("\n", 1)[1] if text.startswith("#!") else text     # what the log shows first: what it does
+    return specmod.Step("check-formula", text, shell="sh", env=env)
 
 
 def write_record(out: Path, data: dict) -> None:
@@ -184,6 +197,9 @@ class Opts:
     ci: bool = True
     timeout: float | None = None
     offline: bool = False
+    sudo: bool = False
+    check_formula: str | None = None
+    formula_source: str | None = None
     artifacts: list[str] = field(default_factory=list)
     reports: list[str] = field(default_factory=list)
     output: str | None = None
@@ -598,6 +614,12 @@ class Ctx:
         # The host has no layer: a step cached elsewhere runs first there (a recipe's setup, as
         # ever, doesn't: it's for a fresh machine's root).
         self.run_steps = [st for st in self.steps if not st.cache or (target.kind == "host" and not st.legacy)]
+        if o.check_formula:
+            if target.os == "macos":
+                st = formula_step(o.check_formula, o.formula_source)
+                self.steps, self.run_steps = [*self.steps, st], [*self.run_steps, st]
+            else:
+                ui.warn(f"{target.name}: --check-formula is for macOS targets (Homebrew's); not here")
         if target.kind == "host":
             self.steps = [st for st in self.steps if not st.cache or not st.legacy]
             for st in self.steps:
@@ -608,10 +630,15 @@ class Ctx:
         self.setup_windows = setup if target.os == "windows" else None
         self.setup_macos = setup if target.os == "macos" else None
         self.tools = specmod.tools_request(eff, target.os)
+        if o.check_formula and target.os == "macos" and "homebrew" not in {
+                t.split("=")[0] for t in (self.tools or {}).get("toolsets", [])}:
+            # --check-formula needs Homebrew (and so Apple's Command Line Tools): in the run's tools.
+            self.tools = {"toolsets": [*(self.tools or {}).get("toolsets", []), "homebrew"],
+                          "packages": (self.tools or {}).get("packages") or []}
         self.env = {k: str(v) for k, v in (eff.get("env") or {}).items()}
         t = eff.get("timeout")
         self.timeout = duration(t) if isinstance(t, str) else t
-        self.mount, self.root, self.offline = o.mount, o.root, o.offline
+        self.mount, self.root, self.offline, self.sudo = o.mount, o.root, o.offline, o.sudo
         self.cache_key = None if o.no_cache else (o.cache or src.name)
         self.artifacts = list(dict.fromkeys([*(eff.get("artifacts") or []), *[a for st in self.steps for a in st.artifacts]]))
         self.reports = list(dict.fromkeys([*(eff.get("reports") or []), *[r for st in self.steps for r in st.reports]])) \

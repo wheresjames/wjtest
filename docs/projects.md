@@ -185,6 +185,12 @@ and a blueprint when no machine has that name.
   `summary.md` and one report for all of them. `wjtest test debian-13-xfce windows-11` does only
   the ones named, and `wjtest test --vms` only the machines; `--keep-failed` keeps a failed
   machine's lease for a look instead of releasing it.
+- A target that never started is **skipped**, with the reason in the summary, apart from those
+  that ran and failed: not added or not built here, no machine fits it, its computer not
+  reachable (a node, or a physical machine that doesn't answer), or it needs the user's
+  permission (an AI agent's). Skipped targets don't fail the run; when one needed the user's
+  permission and none failed, `wjtest test` exits 77 (refused), an agent's sign to ask. A
+  target that failed says why in the summary too.
 - A name with a computer in front (`lab1/...`) runs on that computer. A plain name runs on
   this one, unless automatic placement is requested (`--auto`, see [Sharing and
   nodes](sharing.md#where-tests-run)).
@@ -303,7 +309,9 @@ dnf = ["cmake", "qt6-qtbase-devel"]
 - **The script** runs after the packages, as root (`sudo sh <script>`), in a directory
   holding copies of the script and `files` at their paths in the project. It gets
   `WJTEST_FAMILY` (`apt` or `dnf`), `WJTEST_USER` (`tester`) and `WJTEST_HOME_DIR`
-  (`/home/tester`).
+  (`/home/tester`). While it (or the packages' install) prints nothing for three minutes, the
+  build says every two what the machine is busy with (`still working (5 min without output):
+  cc1plus 380%`), there and in the UI, so a long quiet compile isn't taken for a hang.
 - **Session hooks** are shell scripts run, in order, each time the test user's desktop session
   starts, with its environment (`DISPLAY`, `WAYLAND_DISPLAY`, the D-Bus address). Use them to
   start what the tests need running beside the app (a test media player, a helper
@@ -585,6 +593,12 @@ against names and process names alike.
 Custom commands, run against a running instance with `wjtest task <name> <ref> [args...]`.
 Each task is recorded as a run, so its output shows on the UI's Activity page.
 
+`wjtest task --lease <name> <machine>` (or `lease = true` in the task) needs no running
+instance: it leases a fresh one of the machine (this computer's, or `node/machine`) on the
+project's layer, deploys to it (when the project has a `[deploy.<os>]` for it), runs the task
+and releases it, as `wjtest test` does for checks.
+That is also what an AI agent can do without the user's permission (`wjtest vm up` asks).
+
 ```toml
 [tasks.unit]                  # in the machine, over SSH
 command = "cd myapp-src/build && ctest --output-on-failure"
@@ -601,6 +615,8 @@ host = "wjtest/compare-renders.sh"
 | `host` | A script in the project, run on this computer from the project's root, with the task's extra arguments. It gets `WJTEST_GUEST` (the ref), `WJTEST_GUEST_OS`, `WJTEST_SRC` (the project's root), `WJTEST_OUT` (a directory for its results, under `.wjtest/runs/`) and `WJTEST` (a command line that runs wjtest, for calling `$WJTEST ssh "$WJTEST_GUEST" ...`). |
 | `push_source` | Copy the source into the machine first. |
 | `guest_os` | `linux`, `windows` or `macos`: refuse other machines. |
+| `lease` | Always on a fresh lease, as `--lease`. |
+| `deploy` | With a lease: `false` leaves out the deploy before the task (a task that builds for itself). |
 
 A task has either `command` or `host`.
 

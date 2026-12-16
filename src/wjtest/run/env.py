@@ -91,9 +91,23 @@ DETECT = {"apt": "command -v apt-get", "dnf": "command -v dnf || command -v micr
           "zypper": "command -v zypper", "pacman": "command -v pacman"}
 
 
-def dockerfile(base: str, spec, setup: str | None, uid: int, gid: int, files: bool = False) -> str:
+def sudo_setup(uid: int) -> str:
+    """Passwordless sudo for the user with this uid, as a desktop user has: sudo installed when
+    the image lacks it, the account usable (a shadow entry of '*': no password to log in with,
+    but not locked, which sudo's PAM account check refuses) and a NOPASSWD rule."""
+    install = " el".join(f"if {DETECT[f]} >/dev/null 2>&1; then {INSTALL[f].format(p='sudo')};" for f in FAMILIES)
+    return (f"(command -v sudo >/dev/null 2>&1 || {{ {install} else echo 'wjtest: no package manager for sudo' >&2; exit 1; fi; }}) && "
+            f"u=$(awk -F: '$3 == {uid} {{ print $1; exit }}' /etc/passwd) && "
+            "if grep -q \"^$u:\" /etc/shadow; then sed -i \"s/^$u:[^:]*:/$u:*:/\" /etc/shadow; "
+            "else echo \"$u:*:19000:0:99999:7:::\" >> /etc/shadow; fi && "
+            "mkdir -p /etc/sudoers.d && echo \"$u ALL=(ALL) NOPASSWD: ALL\" > /etc/sudoers.d/wjtest-runner && "
+            "chmod 0440 /etc/sudoers.d/wjtest-runner")
+
+
+def dockerfile(base: str, spec, setup: str | None, uid: int, gid: int, files: bool = False, sudo: bool = False) -> str:
     """FROM base: the packages with whichever package manager it has, the setup script, and
-    a home for the runner user (the host's uid; an existing user with that uid keeps its name)."""
+    a home for the runner user (the host's uid; an existing user with that uid keeps its name);
+    with sudo, passwordless sudo for that user (sudo_setup)."""
     lines = [f"FROM {base}", "USER root"]
     want = {f: packages_for(spec, f) for f in FAMILIES}
     if any(want.values()):
@@ -108,6 +122,8 @@ def dockerfile(base: str, spec, setup: str | None, uid: int, gid: int, files: bo
     lines.append(f"RUN mkdir -p /home/runner /src /out /cache && chown {uid}:{gid} /home/runner /src /out /cache && "
                  f"(grep -q '^[^:]*:[^:]*:{uid}:' /etc/passwd || echo 'runner:x:{uid}:{gid}:wjtest:/home/runner:/bin/sh' "
                  f">> /etc/passwd) && (grep -q '^[^:]*:[^:]*:{gid}:' /etc/group || echo 'runner:x:{gid}:' >> /etc/group)")
+    if sudo:
+        lines.append(f"RUN {sudo_setup(uid)}")
     if setup and files:
         # Cached steps: their scripts and files beside the setup, run from there (spec.setup_files).
         lines += ["COPY stage/ /tmp/wjtest-stage/", "RUN sh /tmp/wjtest-stage/setup.sh && rm -rf /tmp/wjtest-stage"]
@@ -117,17 +133,19 @@ def dockerfile(base: str, spec, setup: str | None, uid: int, gid: int, files: bo
 
 
 def image_tag(e: str, base: str, base_tag: str, name: str, spec, setup: str | None, uid: int, gid: int,
-              files_key: str = "") -> str:
+              files_key: str = "", sudo: bool = False) -> str:
     from ..providers.container import image_id
     k = {"base": image_id(e, base) or base, "packages": spec, "setup": setup, "uid": uid, "gid": gid}
     if files_key:
         k["files"] = files_key            # only when there are any: older images keep their tags
+    if sudo:
+        k["sudo"] = True                  # the same: only when asked for
     h = hashlib.sha256(json.dumps(k, sort_keys=True).encode()).hexdigest()[:12]
     return f"{base_tag}:run-{slug(name)}-{h}"
 
 
 def ensure_image(e: str, base: str, base_tag: str, name: str, spec, setup: str | None, uid: int, gid: int,
-                 log: Path, target_label: str, files: dict[str, bytes] | None = None) -> str:
+                 log: Path, target_label: str, files: dict[str, bytes] | None = None, sudo: bool = False) -> str:
     """The run image on base, built when missing (older ones of the same name on the same
     base are removed, as project images are)."""
     from ..providers.container import image_id
@@ -137,14 +155,14 @@ def ensure_image(e: str, base: str, base_tag: str, name: str, spec, setup: str |
             if subprocess.run([e, "pull", base], stdout=f, stderr=subprocess.STDOUT).returncode != 0:
                 ui.die(f"could not pull {base} (see {log})")
     from .spec import files_hash
-    tag = image_tag(e, base, base_tag, name, spec, setup, uid, gid, files_hash(files) if files else "")
+    tag = image_tag(e, base, base_tag, name, spec, setup, uid, gid, files_hash(files) if files else "", sudo)
     if image_id(e, tag):
         return tag
     pk = sorted({p for f in FAMILIES for p in packages_for(spec, f)}) if spec else []
     ui.log(f"building {tag}" + (f" ({len(packages_for(spec, 'apt'))} packages)" if pk else ""))
     with tempfile.TemporaryDirectory() as tmp:
         ctx = Path(tmp)
-        util.write_lf(ctx / "Dockerfile", dockerfile(base, spec, setup, uid, gid, bool(files)))
+        util.write_lf(ctx / "Dockerfile", dockerfile(base, spec, setup, uid, gid, bool(files), sudo))
         if setup and files:
             st = ctx / "stage"
             for rel, b in files.items():

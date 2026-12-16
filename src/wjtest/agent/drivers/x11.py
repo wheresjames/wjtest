@@ -178,12 +178,14 @@ class X11Driver:
 
     # ---- input ----------------------------------------------------------------------
 
-    def click(self, x: int, y: int) -> None:
-        """A left click at (x, y). (Not mousemove's --sync: it waits for a move, and a pointer
-        already there never makes one.)"""
+    def click(self, x: int, y: int, button: str = "left") -> None:
+        """A click at (x, y): left, middle or right. (Not mousemove's --sync: it waits for a move,
+        and a pointer already there never makes one.)"""
+        from drivers import button_index
+        n = button_index(button) + 1                  # X's buttons: 1 left, 2 middle, 3 right
         _run("xdotool", "mousemove", str(x), str(y))
         time.sleep(0.05)
-        _run("xdotool", "click", "1")
+        _run("xdotool", "click", str(n))
 
     def drag(self, x: int, y: int, dx: int, dy: int) -> None:
         """Presses the left button at (x, y), moves by (dx, dy) in steps, releases."""

@@ -10,6 +10,14 @@ macos); in a container, WJTEST_DRIVER is set in its image.
 import os
 
 NAMES = ("x11", "kwin", "gnome", "labwc", "win32", "macos")
+BUTTONS = ("left", "middle", "right")
+
+
+def button_index(button):
+    """click()'s button by name: 0 left, 1 middle, 2 right. ValueError for another."""
+    if button not in BUTTONS:
+        raise ValueError(f"button: {', '.join(BUTTONS)} (not {button!r})")
+    return BUTTONS.index(button)
 
 
 def get(name=None, **kwargs):

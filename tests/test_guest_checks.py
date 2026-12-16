@@ -44,6 +44,7 @@ class FakeDriver:
         self.active = 101
         self.full: dict[int, object] = {}
         self.maxed: dict[int, object] = {}
+        self.pressed: list[tuple[int, str]] = []
 
     def describe(self):
         return "fake"
@@ -93,11 +94,12 @@ class FakeDriver:
         elif not on and wid in self.maxed:
             self.wins[wid][1] = self.maxed.pop(wid)
 
-    def click(self, x, y):                   # the topmost window there takes the focus
+    def click(self, x, y, button="left"):    # the topmost window there takes the focus
         for wid in sorted(self.wins, key=lambda w: w != self.active):
             f = self.frame_rect(wid)
             if f.x <= x < f.x + f.w and f.y <= y < f.y + f.h:
                 self.active = wid
+                self.pressed.append((wid, button))
                 return
 
     def set_fullscreen(self, wid, on):
@@ -135,6 +137,33 @@ def fake(run):
     return FakeDriver(run.Rect, run.Image)
 
 
+class FakeTestWindows:
+    """testwindows for the fake: its toolkit window is window 104 of the driver's, and the
+    buttons it notes are the clicks that landed in it."""
+    WID = 104
+
+    def __init__(self):
+        self.driver = None
+
+    def open(self, driver, specs, timeout=30.0):
+        from types import SimpleNamespace
+        self.driver = driver
+        x, y, w, h = specs[0]["rect"]
+        driver.wins[self.WID] = [specs[0]["title"], driver.Rect(x, y, w, h)]
+        return [SimpleNamespace(wid=self.WID, title=specs[0]["title"], error="")]
+
+    def clicks(self, w):
+        return [b for wid, b in self.driver.pressed if wid == self.WID]
+
+    def close(self, wins):
+        self.driver.wins.pop(self.WID, None)
+
+
+@pytest.fixture(autouse=True)
+def fake_test_windows(monkeypatch):
+    monkeypatch.setitem(sys.modules, "testwindows", FakeTestWindows())
+
+
 ARGS = ["--windows", "TB one,TB two,TB three", "--wait", "1", "--target", "fake"]
 
 
@@ -150,7 +179,7 @@ def test_every_check_passes_on_a_well_behaved_window_system(tmp_path, run_module
     assert not (tmp_path / "report.md").exists() and (tmp_path / "shots" / "G3-screen.png").stat().st_size > 100
     from wjtest.reporting import model
     checks = model.checks_section(tmp_path)
-    assert checks["counts"] == {"PASS": 9, "FAIL": 0, "SKIP": 2, "ERROR": 0}
+    assert checks["counts"] == {"PASS": 10, "FAIL": 0, "SKIP": 2, "ERROR": 0}
     assert ["Screenshot", "shots/G3-screen.png"] in [e for x in checks["results"] for e in x["evidence"]] or \
         any(e[1] == "shots/G3-screen.png" for x in checks["results"] for e in x["evidence"])
 
@@ -158,11 +187,12 @@ def test_every_check_passes_on_a_well_behaved_window_system(tmp_path, run_module
 def test_a_click_that_lands_nowhere_and_a_maximize_that_does_nothing_fail(tmp_path, run_module):
     run = run_module()
     d = fake(run)
-    d.click = lambda x, y: None
+    d.click = lambda x, y, button="left": None
     d.set_maximized = lambda wid, on: None
-    assert run.main(ARGS + ["--out", str(tmp_path), "--only", "G10,G11"], driver=d) == 1
+    assert run.main(ARGS + ["--out", str(tmp_path), "--only", "G10,G11,G12"], driver=d) == 1
     res = {r["id"]: r for r in json.loads((tmp_path / "results.json").read_text())["results"]}
-    assert res["G10"]["result"] == "FAIL" and res["G11"]["result"] == "FAIL"
+    assert res["G10"]["result"] == "FAIL" and res["G11"]["result"] == "FAIL" and res["G12"]["result"] == "FAIL"
+    assert any("a right click" in x and "noted []" in x for x in res["G12"]["details"])
     assert any("focused: 'TB one'" in x for x in res["G11"]["details"])
 
 
@@ -292,7 +322,8 @@ def test_without_geometry_the_checks_that_need_it_skip_and_the_rest_pass(tmp_pat
     res = {r["id"]: r for r in json.loads((tmp_path / "results.json").read_text())["results"]}
     assert {k: r["result"] for k, r in res.items()} == {"G1": "PASS", "G2": "PASS", "G3": "PASS", "G4": "PASS",
                                                         "G5": "SKIP", "G6": "SKIP", "G7": "PASS", "G8": "SKIP",
-                                                        "G9": "SKIP", "G10": "PASS", "G11": "SKIP"}
+                                                        "G9": "SKIP", "G10": "PASS", "G11": "SKIP",
+                                                        "G12": "SKIP"}
     assert res["G5"]["details"] == ["no geometry here"]
     assert any("it says it's maximized" in x for x in res["G10"]["details"])
     assert any("it says it's fullscreen" in x for x in res["G7"]["details"])
@@ -375,3 +406,20 @@ def test_the_project_file_names_what_exists():
     assert (ROOT / data["checks"]["dir"] / "run.py").is_file()
     assert (ROOT / data["prepare"]["windows"]["script"]).is_file()
     assert data["targets"]["vms"] == ["windows11"]
+
+
+def test_the_drivers_click_each_button(monkeypatch):
+    """click(x, y, button): X11's buttons 1, 2 and 3; a name it doesn't know is an error, not a
+    left click."""
+    monkeypatch.syspath_prepend(str(AGENT))
+    sys.modules.pop("drivers.x11", None)
+    from drivers import x11
+    ran = []
+    monkeypatch.setattr(x11, "_run", lambda *a, **k: ran.append(a) or "")
+    d = x11.X11Driver()
+    for button, n in (("left", "1"), ("middle", "2"), ("right", "3")):
+        ran.clear()
+        d.click(5, 6, button)
+        assert ran[-1] == ("xdotool", "click", n)
+    with pytest.raises(ValueError, match="left, middle, right"):
+        d.click(5, 6, "back")

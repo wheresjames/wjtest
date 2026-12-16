@@ -1131,3 +1131,38 @@ def test_a_command_waiting_at_a_password_prompt_is_stopped(monkeypatch):
     s = Sink()
     p = record.Proc([sys.executable, "-c", "import time; print('working', flush=True); time.sleep(1.5); print('done')"])
     assert p.pump(s) == 0 and not p.waiting and not s.notes and b"done" in s.out
+
+
+def test_sudo_gives_the_run_user_passwordless_sudo_in_its_image(monkeypatch):
+    """--sudo (or sudo = true): the run image installs sudo where it's missing, makes the
+    user's account usable (not locked: sudo's PAM account check) and adds a NOPASSWD rule; its
+    own tag, so a run without it keeps its image."""
+    from wjtest.run import core, env, options
+    plain = env.dockerfile("img", None, None, 1000, 1000)
+    with_sudo = env.dockerfile("img", None, None, 1000, 1000, sudo=True)
+    assert "sudoers" not in plain and with_sudo.startswith(plain[:-1])
+    rule = with_sudo.splitlines()[-1]
+    assert "command -v sudo" in rule and "apt-get install" in rule and "pacman -Sy" in rule
+    assert "$3 == 1000" in rule and "$u:*:" in rule and "NOPASSWD: ALL" in rule and "chmod 0440" in rule
+    monkeypatch.setattr("wjtest.providers.container.image_id", lambda e, ref: "sha256:b")
+    tags = {env.image_tag("docker", "img", "t", "n", None, None, 1000, 1000, sudo=s) for s in (False, True)}
+    assert len(tags) == 2 and env.image_tag("docker", "img", "t", "n", None, None, 1000, 1000) in tags
+    o = core.Opts()
+    options.from_recipe(o, {"sudo": True}, core.duration)
+    assert o.sudo and "sudo" in options.RECIPE_KEYS
+
+
+def test_check_formula_is_a_last_step_on_macos(tmp_path):
+    """--check-formula (recipe check_formula): a last step on macOS targets, check-formula.sh
+    with FORMULA (and FORMULA_SOURCE); Homebrew in the run's tools; recipe keys too."""
+    from wjtest.run import core, options, spec
+    st = core.formula_step("Formula/x.rb", "dist/x-*.tar.gz")
+    assert st.name == "check-formula" and st.shell == "sh"
+    assert st.env == {"FORMULA": "Formula/x.rb", "FORMULA_SOURCE": "dist/x-*.tar.gz"}
+    assert "brew tap-new --no-git" in st.run and "brew audit --strict" in st.run and "brew linkage --test" in st.run
+    assert core.formula_step("Formula/x.rb").env == {"FORMULA": "Formula/x.rb"}
+    text, shell = spec.command_for(st, "macos")
+    assert text.startswith("export FORMULA=Formula/x.rb\nexport FORMULA_SOURCE='dist/x-*.tar.gz'\n") and shell == "sh"
+    o = core.Opts()
+    options.from_recipe(o, {"check_formula": "Formula/x.rb", "formula_source": "x.tar.gz"}, core.duration)
+    assert (o.check_formula, o.formula_source) == ("Formula/x.rb", "x.tar.gz")

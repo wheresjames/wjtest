@@ -322,3 +322,66 @@ def test_a_machine_that_fails_unexpectedly_gives_its_lease_back(tmp_path, monkey
         testcmd.check_machines(proj, config.Layout(), ["fedora-kde"], None, False,
                                lambda ref, label: contextlib.nullcontext(), "run", tmp_path / "out")
     assert calls == [("POST", "/leases"), ("DELETE", "/leases/l-1")]
+
+
+def test_a_target_that_never_started_is_skipped_with_why(tmp_path, monkeypatch, quiet_report, capsys):
+    """A lease refused (an AI agent without the permission) or a computer that doesn't answer:
+    skipped with the reason, apart from targets that ran and failed; an error says its reason in
+    the summary too. A refusal and nothing failed: 77, the agent's sign to ask the user."""
+    import contextlib
+
+    from wjtest import client
+    from wjtest.client import DaemonError
+    from wjtest.cli import clientcmds
+    from wjtest.catalog import guests, placement, vmenvs
+    proj = _project(tmp_path, monkeypatch)
+    answer = {}
+
+    class C:
+        def ensure(self):
+            return self
+
+        def request(self, method, path, body=None, **kw):
+            raise answer["e"]
+    monkeypatch.setattr(client, "Client", lambda layout: C())
+    monkeypatch.setattr(placement, "place", lambda c, layout, ref, **kw: ref)
+    monkeypatch.setattr(vmenvs, "parse", lambda n, layout, proj=None: None)
+    monkeypatch.setattr(clientcmds, "project_layer", lambda c, name, layout: "L")
+    monkeypatch.setattr(guests.Guest, "usable", lambda self: True)
+
+    def rows(e):
+        answer["e"] = e
+        return testcmd.check_machines(proj, config.Layout(), ["fedora-kde"], None, False,
+                                      lambda ref, label: contextlib.nullcontext(), "run", tmp_path / "out")
+    refused = rows(DaemonError(403, "an AI agent may not use fedora-kde", "refused"))
+    assert [(r["result"], r["checks"]) for r in refused] == [("skipped", "needs the user's permission")]
+    away = rows(DaemonError(502, "pi: can't connect (no route to host)"))
+    assert [(r["result"], r["checks"]) for r in away] == [("skipped", "not reachable")]
+    broken = rows(DaemonError(500, "the layer's build failed"))
+    assert [r["result"] for r in broken] == ["error"] and "build failed" in broken[0]["data"]["why"]
+
+    out = tmp_path / "o"
+    out.mkdir()
+    assert testcmd.finish(proj, "r", out, [], refused, 0) == ui.REFUSED
+    assert testcmd.finish(proj, "r", out, [], away, 0) == 0
+    assert testcmd.finish(proj, "r", out, [], away + broken, 0) == 1
+    shown = capsys.readouterr().out
+    assert "needs the user's permission" in shown and "not reachable" in shown and "the layer's build failed" in shown
+
+
+def test_a_task_on_a_fresh_lease(tmp_path, monkeypatch):
+    """`wjtest task --lease <name> <machine>` (--lease among those words) or the task's
+    lease = true: on a lease of its own; words after the machine are the task's, --lease too."""
+    from wjtest.cli import guestcmds
+    _project(tmp_path, monkeypatch, '[tasks.unit]\ncommand = "true"\n[tasks.always]\ncommand = "true"\nlease = true\n')
+    got = []
+    monkeypatch.setattr(guestcmds, "task_on_lease",
+                        lambda name, ref, proj, layout, args, hold: got.append(("lease", name, ref, args)) or 0)
+    monkeypatch.setattr(guestcmds, "task", lambda name, ref, proj, layout, args: got.append(("running", name, ref, args)) or 0)
+    monkeypatch.setattr(cli, "hold_instance", lambda ref, label: _nothing())
+    for argv in (["task", "--lease", "unit", "m"], ["task", "unit", "--lease", "m"], ["task", "unit", "m", "--lease"]):
+        assert cli.main(argv) == 0
+    assert cli.main(["task", "unit", "m", "x", "--lease"]) == 0
+    assert cli.main(["task", "always", "m"]) == 0
+    assert got == [("lease", "unit", "m", [])] * 3 + [("running", "unit", "m", ["x", "--lease"]),
+                                                       ("lease", "always", "m", [])]

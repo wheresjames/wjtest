@@ -24,6 +24,7 @@ const XML = `<node><interface name="${NAME}">
   <method name="Pointer"><arg type="i" direction="out"/><arg type="i" direction="out"/></method>
   <method name="PointerMove"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
   <method name="Button"><arg type="b" direction="in"/></method>
+  <method name="PressButton"><arg type="u" direction="in"/><arg type="b" direction="in"/></method>
   <method name="Screenshot"><arg type="i" direction="in"/><arg type="i" direction="in"/>
     <arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="s" direction="in"/>
     <arg type="b" direction="out"/></method>
@@ -129,7 +130,12 @@ class Service {
     }
 
     Button(pressed) {
-        this._pointer.notify_button(GLib.get_monotonic_time(), Clutter.BUTTON_PRIMARY,
+        this.PressButton(Clutter.BUTTON_PRIMARY, pressed);
+    }
+
+    // Any button: Clutter's 1 primary (left), 2 middle, 3 secondary (right).
+    PressButton(button, pressed) {
+        this._pointer.notify_button(GLib.get_monotonic_time(), button,
             pressed ? Clutter.ButtonState.PRESSED : Clutter.ButtonState.RELEASED);
     }
 

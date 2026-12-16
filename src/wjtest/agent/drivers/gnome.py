@@ -149,12 +149,25 @@ class GnomeDriver:
 
     # ---- input and screenshots ----------------------------------------------------------
 
-    def click(self, x: int, y: int) -> None:
-        """A left click at (x, y)."""
+    def click(self, x: int, y: int, button: str = "left") -> None:
+        """A click at (x, y): left, middle or right (Clutter's buttons 1, 2 and 3)."""
+        from drivers import button_index
+        n = button_index(button) + 1
         self._call("PointerMove", GLib.Variant("(ii)", (x, y)))
         time.sleep(0.05)
-        self._call("Button", GLib.Variant("(b)", (True,)))
-        self._call("Button", GLib.Variant("(b)", (False,)))
+        if n == 1:
+            self._call("Button", GLib.Variant("(b)", (True,)))
+            self._call("Button", GLib.Variant("(b)", (False,)))
+            return
+        try:
+            self._call("PressButton", GLib.Variant("(ub)", (n, True)))
+        except GLib.Error as e:
+            if "PressButton" not in str(e):
+                raise
+            raise RuntimeError("this session's wjtest GNOME Shell extension has no other button than the left "
+                               "(an older one): set the machine up again (wjtest vm setup) for a "
+                               f"{button} click") from None
+        self._call("PressButton", GLib.Variant("(ub)", (n, False)))
 
     def drag(self, x: int, y: int, dx: int, dy: int) -> None:
         self._call("PointerMove", GLib.Variant("(ii)", (x, y)))

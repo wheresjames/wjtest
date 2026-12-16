@@ -49,6 +49,7 @@ CHECKS = {
     "G9": "A music player (--player)",
     "G10": "Maximize and restore",
     "G11": "A click focuses a window",
+    "G12": "Right and middle clicks",
 }
 ORDER = list(CHECKS)
 
@@ -404,9 +405,40 @@ def g11_click(ctx: Context, r: Result) -> None:
             ctx.d.move(other, moved.x, moved.y)
 
 
+def g12_buttons(ctx: Context, r: Result) -> None:
+    """Real input with the other buttons: a right and a middle click reach a toolkit window
+    (testwindows notes each button pressed in it)."""
+    if sys.platform == "darwin":
+        r.skip("no test window of wjtest's notes its clicks on macOS")
+        return
+    if not has_geometry(ctx):
+        r.skip("the window system tells no window's place: nowhere to aim a click")
+        return
+    import testwindows
+    kind = "winforms" if os.name == "nt" else "gtk3"
+    wins = testwindows.open(ctx.d, [{"kind": kind, "title": "wjtest buttons", "rect": (240, 200, 640, 360)}])
+    try:
+        w = wins[0]
+        if not w.wid:
+            r.skip(f"the {kind} test window didn't open ({w.error})")
+            return
+        ctx.d.activate(w.wid)
+        wait_for(lambda: ctx.d.active_window() == w.wid, 3)
+        # Low on its right: the window itself, below the label, field and button at its top.
+        c = ctx.d.client_rect(w.wid)
+        x, y = c.x + c.w * 3 // 4, c.y + c.h * 3 // 4
+        for button in ("right", "middle"):
+            ctx.d.click(x, y, button)
+            r.expect(wait_for(lambda b=button: b in testwindows.clicks(w), 3),
+                     f"a {button} click at {x},{y} reached the {kind} window (it noted {testwindows.clicks(w)})")
+    finally:
+        ctx.d.park_pointer()
+        testwindows.close(wins)
+
+
 FUNCS = {"G1": g1_images, "G2": g2_windows, "G3": g3_screenshots, "G4": g4_focus, "G5": g5_move_resize,
          "G6": g6_drag, "G7": g7_fullscreen, "G8": g8_progress, "G9": g9_player, "G10": g10_maximize,
-         "G11": g11_click}
+         "G11": g11_click, "G12": g12_buttons}
 
 
 # ---- running and reporting -------------------------------------------------------------------

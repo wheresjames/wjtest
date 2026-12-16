@@ -96,3 +96,39 @@
   traceback
 - `!` A command whose output stops at a password prompt (sudo, ssh) is stopped
   after 15 s, saying what it asked, instead of waiting until sudo gives up
+
+## 1.2.0
+
+- `!` Windows run logs keep their line breaks: ConPTY's cursor moves (its blank
+  lines, the start of the next line) are turned into line breaks
+  (record.ConPTYText), and its screen clear and title no longer reach the
+  terminal
+- `+` click(x, y, button="right"|"middle") in every driver (GNOME: the
+  extension's PressButton); toolkit test windows note the buttons pressed in
+  them (testwindows.clicks); guest check G12
+- `*` wjtest test: a target that never started (refused for an AI agent, its
+  computer not reachable) is skipped with the reason; errors say why in the
+  summary; exit 77 when nothing failed but a target needs the user's
+  permission
+- `+` wjtest run --sudo (recipe `sudo = true`): passwordless sudo for the run's
+  user in containers
+- `+` wjtest task --lease (or `lease = true` in [tasks.<name>]): on a fresh
+  lease of the machine (also node/machine), on the project's layer, deployed
+  first (`deploy = false` leaves that out), released after; an AI agent needs
+  no permission for it
+- `+` Layer builds: a step quiet for 3 minutes says every 2 what the machine is
+  busy with (catalog/busy.py), in the log and the UI
+- `+` Building a merged environment (a+b) on a VM where one of them has a layer
+  of its own: a warning with how long that one took and the stack (b@a) that
+  would build only the rest on it
+- `*` wjtest leases --all says when and why each ended lease ended; a command
+  on a lease's VM that's gone says when and why its lease ended, and to lease
+  another
+- `+` wjtest run --check-formula Formula/x.rb (recipe `check_formula`): on
+  macOS targets, a Homebrew formula checked on the run's source in a tap of its
+  own (install --build-from-source, test, linkage --test, style, audit
+  --strict, uninstall); `--formula-source` for an archive the run built
+- `+` docs: OpenGL in macOS VMs is Apple's software renderer
+- `*` sound = true for macOS machines tried in a VM (mac1, macOS 27): the
+  card is the default output, afplay plays and a Core Audio process tap
+  records it; leases still resume from saved states

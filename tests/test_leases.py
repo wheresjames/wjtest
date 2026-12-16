@@ -193,3 +193,34 @@ def test_a_lease_is_found_by_its_ref_with_a_slash():
     assert clientcmds.get_lease(c, "", "l-7")["id"] == "l-7"          # an id: asked directly
     with pytest.raises(DaemonError):
         clientcmds.get_lease(c, "", "debian-xfce/l-9")
+
+
+def test_a_command_on_an_ended_lease_says_why_it_ended(tmp_path, monkeypatch):
+    """A lease's VM goes with its lease: a command that finds it gone says when and why its lease
+    ended (wjtestd's record) and to lease another, not to start this one again."""
+    import pytest
+
+    from wjtest import client, config, ui
+    from wjtest.catalog import guests
+    from wjtest.providers import qemu
+    rows = [{"id": "l-1", "ref": "m/l-1", "state": "released", "released": 1700000000.0, "reason": "idle"},
+            {"id": "l-2", "ref": "m/l-2", "state": "active"}]
+
+    class C:
+        def __init__(self, layout):
+            pass
+
+        def request(self, method, path, body=None, **kw):
+            assert path == "/leases?all=1"
+            return rows
+    monkeypatch.setattr(client, "Client", C)
+    lay = config.Layout(tmp_path)
+    assert qemu.ended_lease(lay, "m/l-1")["reason"] == "idle" and qemu.ended_lease(lay, "m/l-2") is None
+    g = type("G", (), {"ref": "m/l-1", "name": "m", "instance_meta": lambda self: {}})()
+    vm = qemu.VM.__new__(qemu.VM)
+    vm.g, vm.layout = g, lay
+    monkeypatch.setattr(qemu.VM, "running", lambda self: False)
+    with pytest.raises(ui.Fatal, match=r"m/l-1 is gone: its lease l-1 ended at .*: idle \(wjtest lease m for a new one\)"):
+        vm.need_running()
+    note = guests.stop_note({"last_stop": {"at": 1700000000.0, "reason": "idle"}}, verb="ended")
+    assert note.startswith("ended at ") and note.endswith(": idle")

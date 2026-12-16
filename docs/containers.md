@@ -375,7 +375,9 @@ They work the same on Docker images and on VMs.
 | `a+b@c@vm:m` | `a` and `b` merged, on `c` (`+` goes first) |
 
 - **Merged** (`a+b`): the order doesn't matter, and it's the same layer as one environment with
-  those tools. For tools that belong together and are quick to build.
+  those tools. For tools that belong together and are quick to build. On a VM, when one of them
+  has a layer of its own there already, building the merge says so first, with how long that
+  one took (its tools are built again) and the stack that would use its layer instead.
 - **Stacked** (`a@b`, read "a on b"): `b`'s layer is the one `b` alone has, and `a`'s goes on it,
   so only `a`'s tools are built. For a base that's slow to build and shared by several, such as
   MSVC's Build Tools. The order counts: `a@b` and `b@a` are two layers.

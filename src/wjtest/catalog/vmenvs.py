@@ -558,6 +558,8 @@ def _level(n: Named, g, layout: config.Layout, c, hold, *, on: str = "", force: 
         more = None if exact or force or not reuse_more else bigger(n, g, layout, c)
         if not exact and not more and not n.node and n.env:
             warn_replaced(n, g, layout, want)
+            if note := merged_note(n, layout):
+                ui.warn(note)
         if more:
             key, extra = more
             ui.log(f"{n.named}: on layer {key}, which has more: {', '.join(extra)} (reuse = \"more\")")
@@ -574,6 +576,29 @@ def _level(n: Named, g, layout: config.Layout, c, hold, *, on: str = "", force: 
     if n.env and not n.node:
         built_for(n, key, layout)
     return key, False
+
+
+def merged_note(n: Named, layout: config.Layout) -> str:
+    """Before a merged level (a+b) is built: when one of its environments has a layer of its own
+    on the machine, what this costs (all of their tools built again, in a layer of its own) and
+    the stack that builds only the others' on that layer (b@a). "" otherwise."""
+    level = (n.levels[-1].get("names") if n.levels else None) or n.env.split("+")
+    if len(level) < 2:
+        return ""
+    built: dict[str, float] = {}
+    for lay in layers.project_layers(layout, n.machine):
+        for e in lay.meta.get("envs") or []:
+            if e in level:
+                built[e] = max(built.get(e, 0.0), float(lay.meta.get("minutes") or 0))
+    if not built:
+        return ""
+    others = [e for e in level if e not in built]
+    took = max(built.values())
+    stacked = n.named.replace("+".join(level), "+".join(others) + "@" + "+".join(built), 1) if others else ""
+    return (f"{'+'.join(level)}: a new layer with all of their tools, each built again"
+            + (f" (about {took:g} min or more: {max(built, key=built.get)}'s own layer took {took:g})" if took else "")
+            + (f". To build only {' and '.join(others)}'s on {' and '.join(built)}'s layer, stack them: {stacked}"
+               if stacked and stacked != n.named else ""))
 
 
 def bigger(n: Named, g, layout: config.Layout, c=None) -> tuple[str, list[str]] | None:

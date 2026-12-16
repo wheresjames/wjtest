@@ -127,6 +127,11 @@ Using them:
   Audio tap). Output only: no microphone. Its leases may not resume from a saved state; when
   saving fails with it, wjtest notes that for the layer and its leases boot instead (a
   minute or two slower).
+- **OpenGL is software.** The VM's display is Apple's paravirtualized graphics device, which
+  serves Metal; OpenGL (CGL) finds only Apple's software renderer there. An app that draws with
+  OpenGL works, but spends several times the CPU it does on a real Mac: give checks that measure
+  its frame time or CPU a budget of their own on macOS VMs, or measure on a real Mac
+  ([below](#a-real-mac-as-a-test-machine)).
 
 ## A real Mac as a test machine
 

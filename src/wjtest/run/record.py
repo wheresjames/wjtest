@@ -224,6 +224,117 @@ def winsize(fd: int) -> None:
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 
+class ConPTYText:
+    """Windows' pseudo console (ConPTY, behind its SSH server's -tt) as a stream of lines.
+    ConPTY draws a screen: it paints the empty screen and goes back to its top, and a blank line,
+    or the start of the next line, is often a move of the cursor (ESC[<row>;<col>H) rather than a
+    line break. Here line breaks are held until text follows them, a move up takes back those it
+    goes over (a repaint), a move down is that many line breaks and a move along the row
+    (ESC[<n>C, or a column in ESC[...H) spaces; the screen's clearing and the window's title are
+    left out. So this terminal, the log and the UI get the lines as they were written."""
+
+    SEQ = re.compile(rb"\x1b\[([0-9;?]*)([A-Za-z@])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+    BREAKS = re.compile(rb"[\r\n]*\n[\r\n]*")
+
+    def __init__(self, rows: int = 0):
+        self.rows = rows or shutil.get_terminal_size((120, 40)).lines   # its screen: our pty's
+        self.row = 1
+        self.held = 0                      # line breaks not passed on yet
+        self.rest = b""
+
+    def feed(self, data: bytes) -> bytes:
+        data = self.rest + data
+        cut = data.rfind(b"\x1b")
+        if cut >= 0 and not self.SEQ.match(data, cut) and len(data) - cut < 64:
+            data, self.rest = data[:cut], data[cut:]           # a sequence cut between reads: with the next
+        elif data.endswith(b"\r"):
+            data, self.rest = data[:-1], b"\r"                 # a \r\n cut between reads: with the next
+        else:
+            self.rest = b""
+        out, at = [], 0
+        for m in self.SEQ.finditer(data):
+            out.append(self._text(data[at:m.start()]))
+            out.append(self._seq(m))
+            at = m.end()
+        out.append(self._text(data[at:]))
+        return b"".join(out)
+
+    def flush(self) -> bytes:
+        """The line breaks still held."""
+        out, self.held = b"\r\n" * self.held, 0
+        return out
+
+    def last(self) -> bytes:
+        """All that's still held, the output having ended (a \r of a line break that never came:
+        nothing)."""
+        rest, self.rest = (b"" if self.rest == b"\r" else self.rest), b""
+        return self.flush() + rest
+
+    def _down(self, n: int) -> None:
+        self.held += n
+        self.row = min(self.rows, self.row + n)
+
+    def _shown(self, text: bytes) -> bytes:
+        return self.flush() + text if text else b""
+
+    def _text(self, text: bytes) -> bytes:
+        out, at = [], 0
+        for m in self.BREAKS.finditer(text):
+            out.append(self._shown(text[at:m.start()]))
+            self._down(m.group(0).count(b"\n"))
+            at = m.end()
+        out.append(self._shown(text[at:]))
+        return b"".join(out)
+
+    def _seq(self, m: re.Match) -> bytes:
+        if m.group(2) is None:                                     # OSC: the window's title
+            return b""
+        params, cmd = m.group(1).decode(), m.group(2).decode()
+        nums = [int(x) if x.isdigit() else 0 for x in params.split(";")] if params and "?" not in params else []
+        if cmd in "Hf" and "?" not in params:
+            row = nums[0] if nums and nums[0] else 1
+            col = nums[1] if len(nums) > 1 and nums[1] else 1
+            if row > self.row:
+                self._down(row - self.row)
+            elif row < self.row:
+                self.held = max(0, self.held - (self.row - row))  # a repaint of the rows it goes over
+                self.row = row
+            elif col == 1 and not self.held:
+                return b"\r"
+            return self._shown(b" " * (col - 1))
+        if cmd in "BE":                                            # down n rows (E: to their start)
+            self._down(nums[0] if nums and nums[0] else 1)
+            return b""
+        if cmd == "C":                                             # forward n columns: spaces
+            return self._shown(b" " * (nums[0] if nums and nums[0] else 1))
+        if cmd == "J":                                             # clearing the screen: not this terminal's
+            return b""
+        return m.group(0)
+
+
+class ConPTYSink:
+    """A sink whose writes go through ConPTYText first (WindowsProc)."""
+
+    def __init__(self, sink, rows: int = 0):
+        self.sink, self.text = sink, ConPTYText(rows)
+
+    def write(self, data: bytes, final: bool = False) -> None:
+        data = self.text.feed(data)
+        if final:
+            data = data + self.text.last()
+        if data or final:
+            self.sink.write(data, final) if final else self.sink.write(data)
+
+    def end(self) -> None:
+        """What's still held (the output's last line breaks), passed on: the command has ended."""
+        data = self.text.last()
+        if data:
+            self.sink.write(data)
+
+    def __getattr__(self, name):
+        return getattr(self.sink, name)
+
+
 # A prompt nobody can answer: a run's commands have no input. sudo and ssh ask on the terminal
 # itself (/dev/tty), which a stdin of /dev/null doesn't stop.
 PROMPT = re.compile(r"(?i)(password|passphrase|\bpin\b)[^\n]*:\s*$|\(yes/no[^)]*\)\??\s*$")

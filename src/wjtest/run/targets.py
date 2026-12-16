@@ -104,7 +104,10 @@ class WindowsProc(Proc):
     status = staticmethod(lambda: "")
 
     def pump(self, sink) -> int:
-        rc = super().pump(sink)
+        from .record import ConPTYSink
+        text = ConPTYSink(sink)
+        rc = super().pump(text)
+        text.end()
         try:
             return int(self.status().strip())
         except ValueError:
@@ -307,7 +310,7 @@ class Container(Target):
         ctx.sink.note("environment: image")
         self.image = envmod.ensure_image(self.e, self.base, f"wjtest-{self.target}" if self.target else "wjtest-run", ctx.name,
                                          ctx.packages, ctx.setup, self.uid, self.gid, log, self.name,
-                                         files=ctx.setup_files)
+                                         files=ctx.setup_files, sudo=ctx.sudo)
         self.work = f"/src/{ctx.source.name}"
         self.cname = f"wjtest-run-{ctx.rid.removeprefix('r-')}-{envmod.slug(self.target or self.base)}"[:63]
         args = [self.e, "run", "-d", "--init", "--name", self.cname, "--label", f"wjtest.run={ctx.rid}",
