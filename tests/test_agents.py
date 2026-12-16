@@ -3,6 +3,7 @@
 
 import asyncio
 import json
+import sys
 
 import pytest
 
@@ -752,8 +753,9 @@ def test_the_agents_page(layout, monkeypatch):
                 CLIENT.reset(token)
             from urllib.parse import quote
             rows = await (await c.get(f"/api/v1/agents/log/{quote(ME)}", headers=h)).json()
-            assert [x["kind"] for x in rows] == ["shot", "input"] and rows[1]["did"] == "right-click 5,6; type 'hi'"
-            pic = await c.get(f"/api/v1/agents/log/{quote(ME)}/{rows[0]['frame']}.png", headers=h)
+            # its refused answer to its own request first, then the screen
+            assert [x["kind"] for x in rows] == ["refused", "shot", "input"] and rows[2]["did"] == "right-click 5,6; type 'hi'"
+            pic = await c.get(f"/api/v1/agents/log/{quote(ME)}/{rows[1]['frame']}.png", headers=h)
             assert await pic.read() == b"\x89PNGpicture"
             assert (await c.get(f"/api/v1/agents/log/{quote(ME)}/..%2Fx.png", headers=h)).status == 404
         finally:
@@ -886,3 +888,138 @@ def test_a_lab_follows_its_controller(layout, monkeypatch):
     resp = remote.Remotes._ask_here(types.SimpleNamespace(layout=layout), ME, "lab", r)
     assert resp.status == 403 and "request q-" in resp.text
     assert [(x["perm"], x["why"]) for x in agents.requests(layout)] == [("admin", "on lab: POST /lan")]
+
+
+def test_what_an_agent_is_doing(layout, tmp_path):
+    """agentlog: an agent's command is one entry however many requests it makes, again after a
+    while or when it's another; active while seen within ACTIVE_S; refusals are entries too."""
+    from wjtest.daemon import agentlog
+    now = [1000.0]
+    log = agentlog.AgentLog(tmp_path / "log", clock=lambda: now[0])
+    for _ in range(5):
+        log.note(ME, "wjtest test windows11", "captionfx")
+    log.note(ME)                                               # a request without a command: seen, no entry
+    assert [e["did"] for e in log.entries(ME)] == ["wjtest test windows11"]
+    assert log.entries(ME)[0]["project"] == "captionfx"
+    now[0] += 60
+    log.note(ME, "wjtest shot windows11")
+    log.refused(ME, "an AI agent may not delete machine m", "wjtest machine remove m")
+    assert [e["kind"] for e in log.entries(ME)] == ["command", "command", "refused"]
+    a = log.active(ME)
+    assert a["active"] and a["command"] == "wjtest shot windows11" and a["project"] == "captionfx"
+    now[0] += agentlog.ACTIVE_S + 1
+    assert not log.active(ME)["active"] and log.active(ME)["seen"] == 1060.0
+    log.note(ME, "wjtest shot windows11")                       # the same, a while later: an entry again
+    now[0] += agentlog.SAME_S + 1
+    log.note(ME, "wjtest shot windows11")
+    assert len(log.entries(ME)) == 4
+    # a restarted daemon: when it was last seen comes from its record
+    assert agentlog.AgentLog(tmp_path / "log").active(ME, 1234.0)["seen"] == 1234.0
+
+
+def test_the_agents_page_says_who_is_active_and_what_it_did(layout, monkeypatch):
+    """An agent's requests (the CLI's, with its command): /agents has it active now, its
+    command and project, and its latest entries, the refused one among them."""
+    from urllib.parse import quote
+
+    from wjtest.cli import agentcmds
+    monkeypatch.setattr(agentcmds, "running", lambda layout, agent: [])      # what it has running: another test's
+
+    async def go():
+        d = server.Daemon(layout, capacity_mb=64000, ui_port=0)
+        c, h = await client_for(d)
+        cli = {**h, **ON, "X-Wjtest-Command": quote("wjtest --json jobs"), "X-Wjtest-Project": "myapp"}
+        try:
+            assert (await c.get("/api/v1/jobs", headers=cli)).status == 200
+            refused = {**cli, "X-Wjtest-Command": quote("wjtest machine remove m")}
+            assert (await c.delete("/api/v1/machines/m", headers=refused)).status == 403
+            got = await (await c.get("/api/v1/agents", headers=h)).json()
+            a = next(x for x in got["agents"] if x["agent"] == ME)
+            assert a["active"] and a["command"] == "wjtest machine remove m" and a["project"] == "myapp"
+            assert [e["kind"] for e in a["recent"]][:3] == ["refused", "command", "command"]
+            assert a["recent"][2]["did"] == "wjtest --json jobs" and "agent" not in a["recent"][0]
+            assert got["agents"][0]["agent"] == ME                   # active first
+        finally:
+            await c.close()
+    asyncio.run(go())
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc")
+def test_where_an_agent_runs_and_whether_it_still_does(tmp_path, monkeypatch):
+    """The CLI says which process is the agent program (pid and start time) and its command's
+    folder; wjtestd reads where that program was started and its command line, keeps them, and
+    tells whether it still runs (another process with the same pid isn't it)."""
+    import subprocess
+    from pathlib import Path
+
+    from wjtest.daemon import agentlog
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    work = tmp_path / "code" / "app"
+    work.mkdir(parents=True)
+    p = subprocess.Popen(["sleep", "30"], cwd=work)
+    try:
+        start = agents._proc(p.pid, sys.platform)[1]
+        now = [1000.0]
+        log = agentlog.AgentLog(tmp_path / "log", clock=lambda: now[0])
+        log.note(ME, "wjtest test", "app", cwd=str(work / "sub"), origin="cli:pts/7", process=f"{p.pid}:{start}")
+        a = log.active(ME)
+        assert a["process"]["cwd"] == "~/code/app" and a["process"]["pid"] == p.pid and "sleep 30" in a["process"]["cmdline"]
+        assert a["cwd"] == "~/code/app/sub" and a["origin"] == "cli:pts/7" and a["alive"] is True
+        assert a["process"]["started"] > 0
+        assert agentlog.AgentLog(tmp_path / "log").process(ME)["pid"] == p.pid        # kept: a restart knows it
+        log.note(ME, process=f"{p.pid}:not-its-start")                                  # not that process: ignored
+        assert log.process(ME)["start"] == start
+    finally:
+        p.kill()
+        p.wait()
+    now[0] += 6                                                                          # asked again after 5 s
+    assert log.active(ME)["alive"] is False
+    assert agents.process_info(p.pid, start) is None
+
+
+def test_the_cli_says_where_its_agent_runs(monkeypatch, tmp_path):
+    from urllib.parse import unquote
+
+    from wjtest import client, config
+    monkeypatch.setattr(agents, "current", lambda env=None: ME)
+    monkeypatch.setattr(client, "_agent_process", lambda: (4321, "99 12"))
+    monkeypatch.chdir(tmp_path)
+    h = client.Client(config.Layout(tmp_path), origin=None).client_headers()
+    assert unquote(h["X-Wjtest-Agent-Process"]) == "4321:99 12" and unquote(h["X-Wjtest-Cwd"]) == str(tmp_path)
+    monkeypatch.setattr(agents, "current", lambda env=None: "")
+    h = client.Client(config.Layout(tmp_path)).client_headers()
+    assert "X-Wjtest-Cwd" not in h and "X-Wjtest-Agent-Process" not in h          # a person's: nothing of it
+
+
+def test_wjtests_own_helpers_are_not_an_agents_commands(tmp_path):
+    from wjtest.daemon import agentlog
+    log = agentlog.AgentLog(tmp_path / "log")
+    log.note(ME, "wjtest test --all")
+    log.note(ME, "wjtest relay mac1/macos-27/l-1")
+    log.note(ME, "wjtest --json guest-progress x")
+    log.note(ME, "wjtest test --all")
+    assert [e["did"] for e in log.entries(ME)] == ["wjtest test --all"]
+    assert log.active(ME)["command"] == "wjtest test --all"
+    # its terminal: a real one only, kept when a request without one comes (the UI, no tty)
+    log.note(ME, origin="cli:pts/7")
+    log.note(ME, origin="ui:3fa2b1")
+    log.note(ME, origin="cli:sid 2220158")
+    assert log.active(ME)["origin"] == "cli:pts/7"
+
+
+def test_an_agents_record_comes_a_page_at_a_time(tmp_path):
+    """The page's Show earlier: the newest `limit` entries before a time; and how many commands
+    each agent ran (its line on the page), wjtest's own helpers left out."""
+    from wjtest.daemon import agentlog
+    now = [1000.0]
+    log = agentlog.AgentLog(tmp_path / "log", clock=lambda: now[0])
+    for i in range(7):
+        now[0] += 1
+        log.add(ME, {"kind": "command", "ref": "", "did": f"wjtest c{i}"})
+    log.add(ME, {"kind": "command", "ref": "", "did": "wjtest relay m/l-1"})
+    first = log.entries(ME, limit=3)                     # the helper's (recorded before they were left out): not shown
+    assert [e["did"] for e in first] == ["wjtest c4", "wjtest c5", "wjtest c6"]
+    older = log.entries(ME, limit=3, before=first[0]["t"])
+    assert [e["did"] for e in older] == ["wjtest c1", "wjtest c2", "wjtest c3"]
+    assert log.entries(ME, limit=3, before=log.entries(ME, limit=100)[0]["t"]) == []
+    assert log.agents()[0]["commands"] == 7

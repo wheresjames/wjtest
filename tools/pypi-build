@@ -39,7 +39,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 echo "wjtest $version → $out"
-if [ -n "$(git -C "$root" status --porcelain -- src tests pyproject.toml PROJECT.txt README.md LICENSE 2>/dev/null)" ]; then
+if [ -n "$(git -C "$root" status --porcelain -- src tests pyproject.toml hatch_build.py PROJECT.txt README.md LICENSE 2>/dev/null)" ]; then
   echo "  note: src/, tests/ or the build's files have changes not committed: the package has them too"
 fi
 

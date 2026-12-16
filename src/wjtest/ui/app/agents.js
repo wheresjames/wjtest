@@ -2,10 +2,13 @@
 // containers, jobs, kept runs) with a Stop all; what agents ask to be allowed (one click allows
 // it for 30 minutes, its menu longer: only here, or the tray, or the user's terminal; never an
 // agent itself); what every agent may do ahead of any request, and for how long; and
-// each agent's record of the screens it looked at and the input it sent (#/agents/<agent>).
+// each agent: whether it's active now, what it's doing, and its record of the wjtest commands it
+// ran, what it was refused, the screens it looked at and the input it sent (#/agents/<agent>).
 import { $main, authHeaders, link, state } from "./core.js";
 import { api, esc, html, raw, toast } from "./helpers.js";
-import { ago } from "./views.js";
+import { refreshSoon } from "./theme.js";
+import { ago, foldBtn, foldOpen, wireFolds } from "./views.js";
+import { pageTabs } from "./errors.js";
 import { btn, pageHead } from "./screentools.js";
 
 const short = (a) => String(a || "").split(":")[0];
@@ -93,51 +96,222 @@ function requestsHtml(reqs) {
   </section>`;
 }
 
-function agentHtml(a) {
-  const rec = a.record;
-  const things = a.running.map((x) => html`<li><span class="muted">${x.what}</span> ${x.name}</li>`);
-  return html`<div class="panel agcard">
-    <div class="row"><strong>${short(a.agent)}</strong><span class="muted">${a.agent.split(":")[1] || ""}</span>
-      ${a.requests ? raw(`<span class="badge warn">${a.requests} asking</span>`) : ""}
-      <div class="spacer"></div>
-      ${rec ? raw(btn("What it did", { href: link(`agents/${enc(a.agent)}`), title: "The screens it looked at and the input it sent" })) : ""}
-      ${a.running.length ? raw(btn("Stop all", { agstop: a.agent, title: "End its VMs, containers, jobs and kept runs" }, "danger")) : ""}</div>
-    ${a.running.length ? html`<ul class="aglist">${things}</ul>` : raw('<p class="muted">Nothing running.</p>')}
-    ${rec ? html`<p class="muted asmall">${rec.entries} screen actions, ${rec.shots} pictures · last ${ago(rec.last)}</p>` : ""}
+// What an agent did, one entry of its record: a wjtest command, a refusal, input it sent, a
+// picture it took. The command without --json (the MCP tools' way of running it).
+const KIND = { command: ["Ran", "agk-cmd"], refused: ["Refused", "agk-no"], input: ["Input", "agk-in"], shot: ["Looked at", "agk-shot"] };
+const cmdText = (c) => String(c || "").replace(/^wjtest\s+(--json\s+)?/, "wjtest ");
+// When: its time today, else its day and time.
+function when(t) {
+  const d = new Date(t * 1000), hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? hm : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${hm}`;
+}
+function entryHtml(e, agent, pictures = false, day = false) {
+  const [label, cls] = KIND[e.kind] || [e.kind, ""];
+  const text = e.kind === "command" ? cmdText(e.did) : e.kind === "shot" ? `the screen of ${e.ref}`
+    : e.kind === "input" ? `${e.ref}: ${e.did || ""}` : `${e.did || ""}${e.command ? ` (${cmdText(e.command)})` : ""}`;
+  return html`<div class="agent-e ${cls}">
+    <span class="agk">${label}</span>
+    <span class="agt" title="${new Date(e.t * 1000).toLocaleString()}">${day ? new Date(e.t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : when(e.t)}</span>
+    <span class="agtxt">${e.kind === "command" ? raw(`<code>${esc(text)}</code>`) : text}${e.n > 1 ? raw(` <span class="badge">${e.n}×</span>`) : ""}${e.project ? raw(` <span class="muted">· ${esc(e.project)}</span>`) : ""}${pictures && e.cwd ? raw(` <span class="muted">· in ${esc(e.cwd)}</span>`) : ""}</span>
+    ${pictures && e.frame ? raw(`<img class="agshot" alt="" data-agframe="${esc(e.frame)}" loading="lazy">`) : ""}
   </div>`;
 }
 
-export async function viewAgents(agent = "") {
-  if (agent) return viewAgent(agent);
+// Active now (a request within the last minute and a half), else when it was last seen.
+// Active now (a request within the last minute and a half); else whether its program still runs
+// (its session is open, or has ended), with when it was last active.
+function presence(a) {
+  if (a.active) return '<span class="agpres on"><i></i>Active now</span>';
+  const seen = a.seen || a.record?.last || 0;
+  const state = a.alive === true ? ["open", "Session open", "Its program still runs: it may act again"]
+    : a.alive === false ? ["ended", "Session ended", "Its program isn't running any more"] : ["", "", ""];
+  const last = seen ? `Last active ${esc(ago(seen))}` : "Not seen";
+  return `<span class="agpres ${state[0]}"${state[2] ? ` title="${state[2]}"` : ""}${seen ? ` data-agseen="${seen}" data-agpre="${state[1] ? `${state[1]} · ` : ""}"` : ""}><i></i>${state[1] ? `${state[1]} · ` : ""}${last}</span>`;
+}
+
+// Where it runs: the folder its program was started in, the program's pid and since when, the
+// terminal its commands come from. Its command line in the tooltip.
+function whereHtml(a) {
+  const p = a.process;
+  const term = String(a.origin || "").replace(/^cli:/, "");
+  const parts = [p?.cwd ? `started in <code>${esc(p.cwd)}</code>` : a.cwd ? `in <code>${esc(a.cwd)}</code>` : "",
+    p?.pid ? `pid ${p.pid}` : "", p?.started ? `since ${esc(when(p.started))}` : "", term ? `terminal ${esc(term)}` : ""].filter(Boolean);
+  return parts.length ? `<div class="agwhere muted asmall"${p?.cmdline ? ` title="${esc(p.cmdline)}"` : ""}>${parts.join(" · ")}</div>` : "";
+}
+
+// What it has running, each a link where the UI has a page for it.
+function runningItem(x) {
+  const href = x.what === "job" ? link(`job/${enc(x.name)}`) : x.what === "kept run" ? link(`run/${enc(x.name)}`)
+    : x.what === "VM" ? link(`running/vm/${x.name.split("/").map(enc).join("/")}`) : "";
+  return html`<li><span class="badge run">${x.what}</span> ${href ? raw(`<a href="${href}">${esc(x.name)}</a>`) : x.name}</li>`;
+}
+
+// The same entry several times in a row (screenshots while waiting): once, with how many.
+function folded(es) {
+  const out = [];
+  for (const e of es) {
+    const p = out[out.length - 1];
+    if (p && p.kind === e.kind && p.did === e.did && p.ref === e.ref) p.n = (p.n || 1) + 1;
+    else out.push({ ...e });
+  }
+  return out;
+}
+
+// What a card shows under its heading: where it runs, what it's doing now, what it has running,
+// what it did lately.
+function cardBody(a) {
+  const recent = folded(a.recent || []);
+  const doing = a.active && a.command ? cmdText(a.command) : "";
+  // The command's folder, when it isn't the one the program was started in.
+  const elsewhere = doing && a.cwd && a.cwd !== a.process?.cwd ? a.cwd : "";
+  return html`${raw(whereHtml(a))}
+    ${doing ? html`<div class="agnow"><span class="muted">Now</span> <code>${doing}</code>${elsewhere ? raw(` <span class="muted">in</span> <code>${esc(elsewhere)}</code>`) : ""}</div>` : ""}
+    <div class="agcols${a.running.length ? "" : " one"}">
+      ${a.running.length ? html`<div><div class="agsub">Running</div><ul class="aglist">${a.running.map(runningItem)}</ul></div>` : ""}
+      <div><div class="agsub">Lately</div>
+        ${recent.length ? html`<div class="agrecent">${recent.map((e) => entryHtml(e, a.agent))}</div>` : raw('<p class="muted asmall">Nothing recorded.</p>')}</div>
+    </div>`;
+}
+
+// Its project and folder: as its latest request said, else as its newest entries recorded them
+// (a daemon restarted since it was last here knows them only from those).
+const projectOf = (a) => a.project || (a.recent || []).find((e) => e.project)?.project || "";
+const folderOf = (a) => a.process?.cwd || a.cwd || (a.recent || []).find((e) => e.cwd)?.cwd || "";
+
+const allItDid = (a) => (a.record ? btn("All it did", { href: link(`agents/${enc(a.agent)}`), title: "Its commands, refusals, input and the screens it looked at" }) : "");
+
+// A session at work (active now, its program still running, something running, a request waiting):
+// a card of its own. The others, one line each.
+const live = (a) => a.active || a.alive === true || a.running.length || a.requests;
+
+function agentHtml(a) {
+  const [name, session] = [short(a.agent), a.agent.split(":")[1] || ""];
+  return html`<section class="panel agcard${a.active ? " is-active" : ""}">
+    <div class="row aghead2">
+      <strong class="agname">${name}</strong>${session ? raw(`<span class="muted agsess">${esc(session)}</span>`) : ""}
+      ${raw(presence(a))}
+      ${projectOf(a) ? raw(`<span class="pkchip" title="The project it works in">${esc(projectOf(a))}</span>`) : ""}
+      ${a.requests ? raw(`<span class="badge warn">${a.requests} asking</span>`) : ""}
+      ${a.running.length ? "" : raw('<span class="muted asmall">· nothing running</span>')}
+      <div class="spacer"></div>
+      ${raw(allItDid(a))}
+      ${a.running.length ? raw(btn("Stop all", { agstop: a.agent, title: "End its VMs, containers, jobs and kept runs" }, "danger")) : ""}</div>
+    ${cardBody(a)}
+  </section>`;
+}
+
+// An earlier session: one line (who, where, when, how much), its card when unfolded.
+function lineHtml(a) {
+  const [name, session] = [short(a.agent), a.agent.split(":")[1] || ""];
+  const open = foldOpen(LINES_KEY, a.agent, 0, false);
+  const where = folderOf(a);
+  const n = a.record?.commands || 0;
+  return html`<div class="agline${open ? "" : " folded"}">
+    <div class="row aglhead">${raw(foldBtn(a.agent, open))}
+      <strong>${name}</strong>${session ? raw(`<span class="muted agsess">${esc(session)}</span>`) : ""}
+      ${raw(presence(a))}
+      ${projectOf(a) ? raw(`<span class="pkchip">${esc(projectOf(a))}</span>`) : ""}
+      ${where ? raw(`<code class="agwcode" title="Started in">${esc(where)}</code>`) : ""}
+      ${n ? raw(`<span class="muted asmall">${n} command${n === 1 ? "" : "s"}</span>`) : ""}
+      <div class="spacer"></div>${raw(allItDid(a))}</div>
+    <div class="agbody">${cardBody(a)}</div>
+  </div>`;
+}
+
+// The earlier sessions by the day each was last active, newest first: today's open, older days
+// folded (both remembered once opened or closed by hand).
+const LINES_KEY = "wjtest.agentlines", DAYS_KEY = "wjtest.agentdays";
+function dayLabel(t) {
+  const d = new Date(t * 1000), today = new Date();
+  const y = new Date(); y.setDate(today.getDate() - 1);
+  return d.toDateString() === today.toDateString() ? "Today" : d.toDateString() === y.toDateString() ? "Yesterday"
+    : d.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+}
+function earlierHtml(agents) {
+  if (!agents.length) return "";
+  const days = [];
+  for (const a of agents) {
+    const t = a.seen || a.record?.last || 0;
+    const key = new Date(t * 1000).toDateString();
+    if (!days.length || days[days.length - 1].key !== key) days.push({ key, t, label: dayLabel(t), agents: [] });
+    days[days.length - 1].agents.push(a);
+  }
+  return `<div class="agsub agearlier">Earlier</div>` + days.map((d) => {
+    const open = foldOpen(DAYS_KEY, d.key, d.t, false);
+    return `<section class="panel agday2${open ? "" : " folded"}"><div class="row agdhead">${foldBtn(d.key, open)}
+      <strong>${esc(d.label)}</strong><span class="muted asmall">${d.agents.length} session${d.agents.length === 1 ? "" : "s"}</span></div>
+      <div class="agdaybody">${d.agents.map(lineHtml).join("")}</div></section>`;
+  }).join("");
+}
+
+// The page's tabs: what agents do (Activity), and what they may do (Permissions); an agent's
+// own record is agents/<agent>. What they ask to be allowed shows above both.
+const TABS = [["", "Activity"], ["permissions", "Permissions"]];
+export async function viewAgents(sub = "") {
+  if (sub && !TABS.some(([k]) => k === sub)) return viewAgent(sub);
   const d = await api("/agents", { local: true });
   const busy = d.agents.some((a) => a.running.length);
+  const activeN = d.agents.filter((a) => a.active).length;
+  const allowedN = (d.allowances || []).filter((a) => a.always || a.until).length;
   if (d.warn_s) warnS = d.warn_s;
   $main.innerHTML = pageHead("AI agents", { info: "<p>What AI agents (Claude Code, Codex, Copilot …) do with wjtest on this computer: what "
       + "they ask to be allowed, what they have running, and what they did on screens.</p><p>Their limits: <code>wjtest agent status</code>.</p>",
     acts: busy ? btn("Stop all AI work", { agstop: "", title: "End every AI agent's VMs, containers, jobs and kept runs" }, "danger") : "" }) + String(html`
     ${raw(requestsHtml(d.requests))}
-    ${raw(allowancesHtml(d.allowances, d.lab))}
-    ${d.agents.length ? raw(d.agents.map(agentHtml).join("")) : raw('<div class="panel empty">No AI agent has used wjtest here lately.</div>')}`);
-  wire(() => viewAgents());
+    ${raw(pageTabs(TABS.map(([k, l]) => [k, `${l}<span class="ptabn">${k ? allowedN || "" : activeN || ""}</span>`]), sub, "agents"))}
+    ${sub === "permissions" ? raw(allowancesHtml(d.allowances, d.lab))
+      : d.agents.length ? raw(`<p class="muted asmall agsect">${activeN ? `${activeN} active now · ` : ""}the agents seen in the last two weeks: those at work first, the others by day</p>`
+        + d.agents.filter(live).map(agentHtml).join("") + earlierHtml(d.agents.filter((a) => !live(a))))
+        : raw('<div class="panel empty">No AI agent has used wjtest here lately.</div>')}`);
+  wire(() => viewAgents(sub));
+  // The lines first: their buttons are inside the days' (each wired once).
+  wireFolds(LINES_KEY, ".agline");
+  wireFolds(DAYS_KEY, ".agday2");
   // The time left, kept current; the page is drawn again when one ends (wjtestd says so).
-  const tick = setInterval(() => $main.querySelectorAll("[data-aguntil]").forEach((el) => {
-    const until = Number(el.dataset.aguntil);
-    el.querySelector("b").textContent = left(until);
-    el.classList.toggle("soon", until - Date.now() / 1000 <= warnS);
-  }), 15000);
+  const tick = setInterval(() => {
+    $main.querySelectorAll("[data-aguntil]").forEach((el) => {
+      const until = Number(el.dataset.aguntil);
+      el.querySelector("b").textContent = left(until);
+      el.classList.toggle("soon", until - Date.now() / 1000 <= warnS);
+    });
+    $main.querySelectorAll("[data-agseen]").forEach((el) => { el.lastChild.textContent = `${el.dataset.agpre || ""}Last active ${ago(Number(el.dataset.agseen))}`; });
+  }, 15000);
+  // Active now goes stale without a request: drawn again a minute and a half after the last one.
+  if (d.agents.some((a) => a.active)) {
+    const again = setTimeout(() => refreshSoon(0), 95000);
+    state.cleanup.push(() => clearTimeout(again));
+  }
   state.cleanup.push(() => clearInterval(tick));
 }
 
-async function viewAgent(agent) {
-  const rows = await api(`/agents/log/${enc(agent)}?limit=300`, { local: true });
+// An agent's record, PAGE entries at a time (Show earlier: the PAGE before the oldest shown).
+const PAGE = 100;
+async function viewAgent(agent, more = null, done = false) {
+  const rows = more || await api(`/agents/log/${enc(agent)}?limit=${PAGE}`, { local: true });
+  // The same command several times in a row: once, with how many (pictures and input, each one).
+  const newest = [];
+  for (const e of rows.slice().reverse()) {
+    const p = newest[newest.length - 1];
+    if (p && e.kind === "command" && p.kind === "command" && p.did === e.did && p.cwd === e.cwd
+        && new Date(p.t * 1000).toDateString() === new Date(e.t * 1000).toDateString()) p.n = (p.n || 1) + 1;
+    else newest.push({ ...e });
+  }
+  // By day, newest first: its commands and refusals as lines, its input and pictures with them.
+  const days = [];
+  for (const e of newest) {
+    const day = new Date(e.t * 1000).toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+    if (!days.length || days[days.length - 1][0] !== day) days.push([day, []]);
+    days[days.length - 1][1].push(e);
+  }
+  const counts = ["command", "refused", "input", "shot"].map((k) => [k, rows.filter((r) => r.kind === k).length]).filter(([, n]) => n);
+  const maybeMore = !done && rows.length >= PAGE;
   $main.innerHTML = `<p><a href="${link("agents")}">← AI agents</a></p>` + pageHead(esc(short(agent)), { small: esc(agent.split(":")[1] || ""),
-    sub: "The screens it looked at and the input it sent, newest first (the last 300).",
+    sub: `What it did, newest first: ${counts.map(([k, n]) => `${n} ${{ command: "commands", refused: "refused", input: "input", shot: "screens" }[k]}`).join(", ") || "nothing yet"}.`,
     acts: btn("Forget", { agforget: agent, title: "Delete this record" }) }) + String(html`
-    <div class="agstrip">${rows.slice().reverse().map((r) => html`<div class="agstep agstep-${r.kind}">
-      <div class="muted asmall">${new Date(r.t * 1000).toLocaleTimeString()} · ${r.ref}</div>
-      ${r.frame ? raw(`<img class="agshot" alt="" data-agframe="${esc(r.frame)}" loading="lazy">`) : html`<div class="agdid">${r.did || r.kind}</div>`}
-    </div>`)}</div>
-    ${rows.length ? "" : raw('<div class="panel empty">Nothing yet.</div>')}`);
+    ${days.map(([day, es]) => html`<section class="panel agday"><h3>${day}</h3>
+      <div class="agtimeline">${es.map((e) => entryHtml(e, agent, true, true))}</div></section>`)}
+    ${rows.length ? "" : raw('<div class="panel empty">Nothing yet.</div>')}
+    ${maybeMore ? raw(`<p class="agmorep">${btn("Show earlier", { agearlier: String(rows[0].t), title: `The ${PAGE} before these` })}</p>`) : ""}`);
   // The pictures, a few at a time as they come into view.
   const io = new IntersectionObserver((es) => es.forEach(async (e) => {
     if (!e.isIntersecting) return;
@@ -147,7 +321,22 @@ async function viewAgent(agent) {
   }));
   $main.querySelectorAll("img[data-agframe]").forEach((i) => io.observe(i));
   state.cleanup.push(() => io.disconnect());
-  wire(() => viewAgent(agent));
+  // Show earlier: the page before the oldest shown, added below (where the reader is).
+  const moreBtn = $main.querySelector("button[data-agearlier]");
+  moreBtn?.addEventListener("click", async () => {
+    moreBtn.disabled = true;
+    try {
+      const before = Number(moreBtn.dataset.agearlier);
+      const older = (await api(`/agents/log/${enc(agent)}?limit=${PAGE}&before=${before}`, { local: true })).filter((e) => e.t < before);
+      const y = window.scrollY;
+      await viewAgent(agent, [...older, ...rows], older.length < PAGE);
+      window.scrollTo(0, y);
+    } catch (err) { toast(err.message, true); moreBtn.disabled = false; }
+  });
+  wire(() => viewAgent(agent, rows, done));
+  // Drawn again as it goes on (wjtestd's events): the newest page again, unless earlier ones were
+  // loaded (that would take them away while they're being read).
+  state.refresh = () => (more ? null : viewAgent(agent));
 }
 
 // One click handler for the page, whichever of its views is drawn (drawn again: the same one).

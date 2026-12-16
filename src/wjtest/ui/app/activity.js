@@ -1,6 +1,6 @@
 // wjtest's web UI: Activity: jobs and runs in an IDE's layout. (ui/app.js loads the modules.)
 import { $main, API, authHeaders, ticketed, wsUrl, link, state, vncColours } from "./core.js";
-import { api, esc, instTabs, layoutCtl, pageTasks, toast } from "./helpers.js";
+import { api, esc, instTabs, layoutCtl, menuOpen, pageTasks, toast } from "./helpers.js";
 import { badge, btn, drawTask, dur, holdBtn, left, onNode, pageHead, restoreTab, screenTools, stopBtn, whereLink } from "./screentools.js";
 import { pageRedraw, pageRoot, streamLog, streamText } from "./runningtabs.js";
 import { instanceActionParts, menuSep, progSlot } from "./views.js";
@@ -284,7 +284,7 @@ async function actLiveView() {
   await draw();
   actLiveRefresh(draw);
   // What's recent ages out (and running times go on) without an event to say so.
-  state.timers.push(setInterval(() => { if (!document.hidden) draw(); }, 15000));
+  state.timers.push(setInterval(() => { if (!document.hidden && !menuOpen()) draw(); }, 15000));
 }
 
 function actGroupView(gid) {

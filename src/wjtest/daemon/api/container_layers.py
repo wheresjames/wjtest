@@ -379,7 +379,7 @@ class Routes:
 
     async def remove_layer_image(self, request):
         """A tools layer's or saved layer's image nothing refers to (Clean up, Left over, a tweak's
-        Remove)."""
+        Remove); ?with_above=1: with everything built on it (providers/container.remove_branch)."""
         self.need_admin(request)
         self.node_only(request)
         from ...containers import envs
@@ -389,6 +389,14 @@ class Routes:
             (x["Id"] for x in envs.tools_images(e) if x["Id"].removeprefix("sha256:").startswith(iid.removeprefix("sha256:"))), ""))
         if not full or len(iid.removeprefix("sha256:")) < 12:
             raise web.HTTPNotFound(text=f"no tools or saved layer {iid}")
+        if request.query.get("with_above"):
+            from ...providers import container as cp
+            try:
+                out = await self.loop_run().run_in_executor(None, cp.remove_branch, e, [full])
+            except (ValueError, RuntimeError) as ex:
+                raise Refused(str(ex)) from None
+            self.d._emit("container", {"event": "removed", "images": out["removed"]})
+            return web.json_response(out)
         try:
             await self.loop_run().run_in_executor(None, envs.remove_image, e, full)
         except ui.Fatal as ex:

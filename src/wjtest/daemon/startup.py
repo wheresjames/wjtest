@@ -170,6 +170,9 @@ async def serve(layout: config.Layout, *, ui: bool = True) -> None:
     print(f"  this daemon's certificate: {identity.show_fp(d.identity.fingerprint)}", flush=True)
     sched = asyncio.ensure_future(d.scheduler())
     cevents = asyncio.ensure_future(d.container_events())
+    # The Docker listing made once now: the first page that asks for it gets it at once.
+    warm = asyncio.ensure_future(d.containers_now())
+    warm.add_done_callback(lambda f: f.exception() if not f.cancelled() else None)
     asyncio.get_running_loop().run_in_executor(None, containerfs.leftovers)
     beats = asyncio.ensure_future(d.remote.heartbeats())
     sampling = asyncio.ensure_future(d.status.sampling())

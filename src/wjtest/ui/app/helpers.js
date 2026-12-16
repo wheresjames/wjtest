@@ -6,6 +6,9 @@ import { notPairedHtml, onLan } from "./theme.js";
 
 // ---- helpers ------------------------------------------------------------------------------
 // Text for HTML, an attribute's value too (double- or single-quoted).
+// A menu open on the page: a page that draws itself again waits until it's closed (drawn
+// again, the page would close it under the pointer).
+export const menuOpen = () => !!document.querySelector(".menu.open");
 export const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
   .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 // HTML with every value escaped unless it's raw(): html`<b>${name}</b>${raw(btn("Stop"))}`. For new

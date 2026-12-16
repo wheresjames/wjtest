@@ -819,14 +819,30 @@ def task_on_lease(task_name: str, name: str, project: Project, layout: config.La
     from .testcmd import _release
     if task_name not in project.tasks():
         ui.die(f"no task '{task_name}' in {project.root / 'wjtest.toml'} (tasks: {' '.join(project.tasks()) or 'none'})")
-    node, local = nodes.split(name, layout)
+    from ..catalog import placement, vmenvs
+    from ..catalog import targets as tg
+    c = Client(layout).ensure()
+    # As `wjtest test` takes its targets: a [targets] name of the project's (windows11), a
+    # description, env@machine, or a machine; then where it runs, and the environment's layer.
+    spec = name
+    w = tg.by_name(project, name) or (tg.parse(name, layout) if tg.is_description(name) else tg._bare_blueprint(name, layout))
+    if w is not None:
+        found = tg.fits(w, layout, project)
+        if not found:
+            ui.die(f"{name}: no machine fits it here: {tg.build_hint(w)}")
+        spec = f"{w.env}@vm:{found[0].ref}" if w.env else found[0].ref
+        ui.log(f"{w.label}: on {found[0].ref}")
+    x = vmenvs.parse(spec, layout, project)
+    ref = placement.place(c, layout, x.ref if x else spec)
+    node, local = nodes.split(ref, layout)
     machine, inst = guests.split_ref(local)
     if inst != "default":
         ui.die(f"--lease takes a machine, not an instance ({name}): wjtest task {task_name} {name} without --lease "
                "uses that one")
+    if x:
+        x.node, x.machine = node or "", machine
     at = remotevm.prefix(node)
-    c = Client(layout).ensure()
-    layer = project_layer(c, name, layout)
+    layer = vmenvs.ensure(x, layout, c, project=project) if x else project_layer(c, ref, layout)
     try:
         lease = c.request("POST", f"{at}/leases", {"target": f"qemu:{machine}", "env": dict(os.environ),
                                                    "layer": layer or "", "ends_with_hold": True})

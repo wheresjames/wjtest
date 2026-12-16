@@ -43,15 +43,22 @@ class Routes:
 
     async def listing(self, request):
         """{agents: [{agent, running: [{what, name}], record: {entries, shots, first, last} | None,
-        requests: n}], requests: [...]}"""
+        requests: n, seen, active, command, project, recent: [its latest entries, newest first]}],
+        requests: [...]}: the active ones first, then by when each was last seen."""
         from ...cli import agentcmds
         rows = await self.loop_run().run_in_executor(None, agentcmds.running, self.d.layout, "")
-        records = {x["agent"]: x for x in self.d.agent_log.agents()}
+        log = self.d.agent_log
+        records = {x["agent"]: x for x in log.agents()}
         pending = agents.requests(self.d.layout)
-        names = sorted({*(x["agent"] for x in rows), *records, *(r["agent"] for r in pending)},
-                       key=lambda a: -(records.get(a) or {}).get("last", 0))
-        out = [{"agent": a, "running": [{k: v for k, v in x.items() if k != "agent"} for x in rows if x["agent"] == a],
-                "record": records.get(a), "requests": sum(1 for r in pending if r["agent"] == a)} for a in names]
+        names = {*(x["agent"] for x in rows), *records, *(r["agent"] for r in pending), *log.seen}
+        out = []
+        for a in names:
+            now = log.active(a, (records.get(a) or {}).get("last", 0))
+            recent = [shown(e) for e in reversed(log.entries(a, limit=6))]
+            out.append({"agent": a, "running": [{k: v for k, v in x.items() if k != "agent"} for x in rows if x["agent"] == a],
+                        "record": records.get(a), "requests": sum(1 for r in pending if r["agent"] == a), **now,
+                        "recent": recent})
+        out.sort(key=lambda x: (not (x["active"] or x["running"]), -x["seen"]))
         return web.json_response({"agents": out, "requests": pending, "allowances": agents.allowances(self.d.layout),
                                   "warn_s": agents.WARN_S, "lab": agents.lab_mode()})
 
@@ -149,11 +156,14 @@ class Routes:
         return web.json_response(res)
 
     async def log(self, request):
+        """?since, ?before (times) and ?limit: the newest `limit` entries between them, oldest first."""
         try:
             since, limit = float(request.query.get("since") or 0), int(request.query.get("limit") or 100)
+            before = float(request.query["before"]) if request.query.get("before") else None
         except ValueError:
-            raise web.HTTPBadRequest(text="since: a time; limit: a number") from None
-        return web.json_response(self.d.agent_log.entries(request.match_info["agent"], since, max(1, min(limit, 1000))))
+            raise web.HTTPBadRequest(text="since, before: times; limit: a number") from None
+        rows = self.d.agent_log.entries(request.match_info["agent"], since, max(1, min(limit, 1000)), before)
+        return web.json_response([shown(e) for e in rows])
 
     async def forget(self, request):
         self.a_person(request)
@@ -164,6 +174,15 @@ class Routes:
         if not f:
             raise web.HTTPNotFound(text="no such picture")
         return web.FileResponse(f, headers={"Cache-Control": "max-age=86400"})
+
+
+def shown(e: dict) -> dict:
+    """A log entry for the page: without its agent (the page knows), its folder as ~/…."""
+    from ..agentlog import tilde
+    out = {k: v for k, v in e.items() if k != "agent"}
+    if out.get("cwd"):
+        out["cwd"] = tilde(out["cwd"])
+    return out
 
 
 def add(r: web.RouteTableDef, d: Daemon, h: Helpers) -> None:

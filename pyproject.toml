@@ -4,9 +4,10 @@ build-backend = "hatchling.build"
 
 [project]
 name = "wjtest"
-dynamic = ["version"]      # from PROJECT.txt, the one place it's kept ([tool.hatch.version])
+# version: from PROJECT.txt, the one place it's kept ([tool.hatch.version]); readme: README.md with
+# its links made absolute at the version's tag, for PyPI (hatch_build.py).
+dynamic = ["version", "readme"]
 description = "Run and check desktop applications on other desktops: containers, VMs and shared test machines"
-readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Robert Umbehant" }]
@@ -52,6 +53,8 @@ pdf = ["weasyprint>=60"]   # reports' PDFs (or the distribution's weasyprint, or
 path = "PROJECT.txt"
 pattern = "(?m)^version\\s+(?P<version>\\S+)"
 
+[tool.hatch.metadata.hooks.custom]          # hatch_build.py: the description PyPI shows
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/wjtest"]
 # A node update leaves the package's own PROJECT.txt in a checkout's src/wjtest
@@ -65,7 +68,7 @@ exclude = ["src/wjtest/PROJECT.txt"]
 # The source package (PyPI's .tar.gz): the package, its tests and what the build reads; never
 # a checkout's local folders (build/, .wjtest/, dist/, dev/), which hatch would otherwise pick up.
 [tool.hatch.build.targets.sdist]
-only-include = ["src/wjtest", "tests", "README.md", "LICENSE", "PROJECT.txt", "pyproject.toml"]
+only-include = ["src/wjtest", "tests", "README.md", "LICENSE", "PROJECT.txt", "pyproject.toml", "hatch_build.py"]
 exclude = ["__pycache__", "*.pyc"]
 
 [tool.pytest.ini_options]

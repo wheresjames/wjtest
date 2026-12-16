@@ -187,8 +187,15 @@ class X11Driver:
         time.sleep(0.05)
         _run("xdotool", "click", str(n))
 
+    # How long a window manager may go on with a move or resize after the button comes up.
+    DRAG_SETTLE = 0.5
+
     def drag(self, x: int, y: int, dx: int, dy: int) -> None:
-        """Presses the left button at (x, y), moves by (dx, dy) in steps, releases."""
+        """Presses the left button at (x, y), moves by (dx, dy) in steps, releases, and returns
+        once the window manager is done with it: a move or resize the window asked for
+        (_NET_WM_MOVERESIZE) goes on for a moment after the release in Mutter, and a pointer
+        moved before then (park_pointer into GNOME Shell's hot corner) takes the window along,
+        and opens the Activities overview."""
         _run("xdotool", "mousemove", str(x), str(y))
         time.sleep(0.15)
         _run("xdotool", "mousedown", "1")
@@ -198,6 +205,7 @@ class X11Driver:
             time.sleep(0.03)
         time.sleep(0.15)
         _run("xdotool", "mouseup", "1")
+        time.sleep(self.DRAG_SETTLE)
 
     def park_pointer(self) -> None:
         """Moves the pointer out of the way (hover effects change button looks)."""

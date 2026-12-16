@@ -11,8 +11,9 @@ import { routeLeft, routeNow } from "./routing.js";
 
 // The run form (Start's Build and test): what it starts from (a past run, a recipe, a target,
 // or nothing), and the form. Embedded in Start, its Source is Start's own input (hidden here).
-export async function runFormData(mode, arg, recs) {
-  const [t, c] = await Promise.all([api("/targets").catch(() => ({ vms: [] })), api("/containers").catch(() => ({ targets: [] }))]);
+// here: this computer's machines and Docker targets, when the caller asked for them already.
+export async function runFormData(mode, arg, recs, here = null) {
+  const [t, c] = await (here || Promise.all([api("/targets").catch(() => ({ vms: [] })), api("/containers").catch(() => ({ targets: [] }))]));
   // What the form starts from: a past run, a recipe, or nothing.
   let from = {}, title = "New run", note = "";
   if (mode === "edit" && arg) {

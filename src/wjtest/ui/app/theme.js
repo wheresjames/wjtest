@@ -1,6 +1,6 @@
 // wjtest's web UI: The theme, and the page's start (init). (ui/app.js loads the modules.)
 import { $main, API, authHeaders, session, ticketed, wsUrl, link, state } from "./core.js";
-import { api, esc, ORIGIN, toast } from "./helpers.js";
+import { api, esc, menuOpen, ORIGIN, toast } from "./helpers.js";
 import { badge, left, whereLink, whereName } from "./screentools.js";
 import { act, askAnyway, atBtn, streamLog } from "./runningtabs.js";
 import { ago, markStopping, progHtml, rebuildChoice } from "./views.js";
@@ -82,6 +82,7 @@ export function refreshSoon(delay = 400) {
     const typing = document.activeElement && $main.contains(document.activeElement) &&
       ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
     if (typing) { refreshSoon(2000); return; }
+    if (menuOpen()) { refreshSoon(1000); return; }          // after it's closed
     if (state.refresh) state.refresh();
     else if (LIVE_VIEWS.includes(state.view)) route();
     if (document.body.classList.contains("running") && state.ctx) runBarRefresh();   // its tabs' states

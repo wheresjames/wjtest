@@ -423,3 +423,21 @@ def test_the_drivers_click_each_button(monkeypatch):
         assert ran[-1] == ("xdotool", "click", n)
     with pytest.raises(ValueError, match="left, middle, right"):
         d.click(5, 6, "back")
+
+
+def test_the_x11_drivers_drag_returns_once_the_window_manager_is_done(monkeypatch):
+    """drag presses at (x, y), moves there by (dx, dy) in steps, releases, and only then waits
+    DRAG_SETTLE before returning: the pointer stays where the drag ended while the window
+    manager finishes the move or resize."""
+    monkeypatch.syspath_prepend(str(AGENT))
+    sys.modules.pop("drivers.x11", None)
+    from drivers import x11
+    events = []
+    monkeypatch.setattr(x11, "_run", lambda *a, **k: events.append(a) or "")
+    monkeypatch.setattr(x11.time, "sleep", lambda s: events.append(("sleep", s)))
+    x11.X11Driver().drag(100, 50, 80, 40)
+    xdo = [e for e in events if e[0] == "xdotool"]
+    assert xdo[0] == ("xdotool", "mousemove", "100", "50") and xdo[1] == ("xdotool", "mousedown", "1")
+    assert xdo[-2] == ("xdotool", "mousemove", "180", "90") and xdo[-1] == ("xdotool", "mouseup", "1")
+    after = events[events.index(("xdotool", "mouseup", "1")) + 1:]
+    assert after == [("sleep", x11.X11Driver.DRAG_SETTLE)] and x11.X11Driver.DRAG_SETTLE >= 0.3

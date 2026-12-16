@@ -41,6 +41,7 @@ class Routes:
         r.post(API + "/containers/{target}/make-current")(self.container_make_current)
         r.delete(API + "/containers/leftover/{target}")(self.container_leftover_delete)
         r.delete(API + "/containers/{target}/setups/{id}")(self.container_old_setup_delete)
+        r.delete(API + "/containers/{target}/gone")(self.container_gone_delete)
         r.delete(API + "/containers/{target}/bases/{id}")(self.container_old_base_delete)
         r.delete(API + "/containers/{target}/images/{tag}")(self.container_image_delete)
         r.get(API + "/containers/{target}/ls")(self.container_ls)
@@ -204,6 +205,37 @@ class Routes:
         self.d._emit("container", {"event": "removed", "target": t, "images": out["removed"]})
         return web.json_response(out)
 
+    async def container_gone_delete(self, request):
+        """What the Docker page shows under a target's "one that's gone": the tools layers and
+        project images whose setup image isn't there any more, each with everything built on it
+        (providers/container.remove_branch)."""
+        self.need_admin(request)
+        t = request.match_info["target"]
+        if t not in CONTAINER_TARGETS:
+            raise web.HTTPNotFound(text=f"no target {t}")
+        from ...containers import envs
+        from ...providers import container as cp
+        from ..server import place_tools
+        e = await self.loop_run().run_in_executor(None, util.engine)
+
+        def roots() -> list[str]:
+            projs = cp.project_images(e, t)
+            tree = cp.layer_tree(e, t, projs, cp.dangling_images(e))
+            place_tools(envs.listing(e).get(t, []), projs, tree)
+            return [row["full"] for row in tree.get("tools_unplaced", [])] + \
+                [f"{cp.image_name(t)}:{tag}" for tag in tree.get("unplaced", [])]
+        tops = await self.loop_run().run_in_executor(None, roots)
+        if not tops:
+            raise web.HTTPNotFound(text=f"nothing of {t}'s is on a setup that's gone")
+        try:
+            out = await self.loop_run().run_in_executor(None, cp.remove_branch, e, tops)
+        except ValueError as ex:
+            raise web.HTTPNotFound(text=str(ex)) from ex
+        except RuntimeError as ex:
+            raise Refused(str(ex)) from ex
+        self.d._emit("container", {"event": "removed", "target": t, "images": out["removed"]})
+        return web.json_response(out)
+
     async def container_old_base_delete(self, request):
         """An older, untagged base image of a target and everything on it: the containers made
         from it or what's built on it, its setups and their project images (their next runs
@@ -258,6 +290,8 @@ class Routes:
             raise web.HTTPNotFound(text=f"no container target {t}")
         if name:
             ours = {x["name"]: x for x in (await self.d.containers_now())["running"]}
+            if name not in ours:              # started a moment ago: not in the listing as kept
+                ours = {x["name"]: x for x in (await self.d.containers_now(fresh=True))["running"]}
             x = ours.get(name)
             image = str((x or {}).get("image") or "")
             of_t = (image.startswith("wjtest-run:") if t == "run"

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import functools
 from functools import cached_property
 from pathlib import Path
 from urllib.parse import quote
@@ -157,6 +158,12 @@ def _here_project() -> dict[str, str]:
     return out
 
 
+@functools.cache
+def _agent_process() -> tuple[int, str] | None:
+    """The agent program's process (agents.program_process), once for this command."""
+    return agents.program_process()
+
+
 class Client:
     def __init__(self, layout: config.Layout, origin: str | None = None):
         self.layout = layout
@@ -177,6 +184,12 @@ class Client:
             h[f"X-Wjtest-{k.title()}"] = quote(v, safe=SAFE)
         if not self.own_origin and (agent := agents.current()):
             h["X-Wjtest-Agent"] = quote(agent, safe=SAFE)
+            # Where it runs, for the Agents page: this command's folder, and the agent program's
+            # process (its pid and start time), which wjtestd reads where it started and whether it runs.
+            with contextlib.suppress(OSError):
+                h["X-Wjtest-Cwd"] = quote(os.getcwd()[:300], safe=SAFE)
+            if proc := _agent_process():
+                h["X-Wjtest-Agent-Process"] = quote(f"{proc[0]}:{proc[1]}", safe=SAFE)
         return h
 
     def endpoint(self) -> tuple[int, str]:

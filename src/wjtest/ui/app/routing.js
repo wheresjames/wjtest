@@ -26,6 +26,7 @@ import { viewAgents } from "./agents.js";
 let routeNo = 0;
 export const routeNow = () => routeNo;
 export const routeLeft = (n) => n !== routeNo;
+const LOADING_MS = 200;
 export let hashNav = false;                    // this route() is the address changing (not a page redrawing)
 export async function route() {
   const byHash = hashNav;
@@ -34,6 +35,7 @@ export async function route() {
   const busy = state.ctx?.loading;
   if (busy) await Promise.race([busy, new Promise((ok) => setTimeout(ok, 3000))]);
   routeNo += 1;
+  const mine = routeNo;
   const shownTab = state.ctx?.key || "";
   ctxSuspend();
   clearView();
@@ -98,6 +100,13 @@ export async function route() {
   // from Blueprints showed it under the Machines sidebar until the Docker page drew).
   // Not into Running: its tabs keep their pages (and its frame) in it themselves.
   if (byHash && view !== state.view && parts[0] !== "running") $main.replaceChildren();
+  // A page taking a moment (its data on its way): a bar along the top, and on an emptied page a
+  // line saying so, after LOADING_MS (a quick one shows neither). Not for a page drawn again.
+  const loading = byHash ? setTimeout(() => {
+    if (routeLeft(mine)) return;
+    document.body.classList.add("pageloading");
+    if (!$main.children.length) $main.innerHTML = '<div class="pgload"><span class="pgspin" aria-hidden="true"></span>Loading…</div>';
+  }, LOADING_MS) : 0;
   state.view = view;
   const navView = ["add", "install", "addcontainer", "addown", "machines"].includes(state.view) ? "" : state.view;
   document.querySelectorAll(".top a[data-v]").forEach((a) => a.classList.toggle("on", a.dataset.v.split(" ").includes(navView)));
@@ -134,6 +143,9 @@ export async function route() {
     fillHostActions();
   } catch (e) {
     if (e.message !== "unauthorized") $main.innerHTML = `<p class="panel"><span class="badge bad">error</span> ${esc(e.message)}</p>`;
+  } finally {
+    clearTimeout(loading);
+    if (!routeLeft(mine)) document.body.classList.remove("pageloading");
   }
 }
 

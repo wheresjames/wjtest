@@ -124,6 +124,14 @@ ages and outdated marks. Build, update, rebuild the setup, make an older setup c
 remove images, browse an image's files, and see the running containers with their leases.
 **Add image** makes a container blueprint from a form. See [Containers](containers.md).
 
+**Remove** on an older base or setup, or on a tools layer, takes everything built on it with it:
+the tools layers on it (their environments are built again when next used), the project images
+(built again by their next run) and the containers made from any of them (stopped and deleted);
+its button counts what goes. **One that's gone** (what's left of a setup that was removed) has
+the same in its menu, for all of it at once. Nothing goes when the branch holds what can't be
+built again (an alias naming one of its images, a saved layer), the current setup, or an image
+that isn't wjtest's: it says which, to remove first.
+
 Under each setup, its **tools layers** (TOOLS: their toolsets, key, size, and what uses them:
 aliases, projects, recent runs; badges when outdated, on an old setup or superseded), the
 **saved layers** on them, and the project images and containers on each. A tools layer's menu:
@@ -348,16 +356,29 @@ the failures not yet seen.
 
 ### AI agents
 
-What AI agents (Claude Code, Codex, Copilot …) do with wjtest here:
+What AI agents (Claude Code, Codex, Copilot …) do with wjtest here, in two tabs: **Activity**
+(each agent) and **Permissions** (what agents may do), each with a count beside it. What agents
+ask to be allowed shows above both.
 
 - **Asking to be allowed:** what an agent was refused, with **Allow for 30 min** (its **▾**:
   2 hours, the rest of the day, always) and **Refuse**. Only the user can answer.
-- **What agents may do:** each permission, whether it's allowed and for how long, with
+- **Permissions, what agents may do:** each permission, whether it's allowed and for how long, with
   **Allow ▾**, **+30 min** and **Take back**. Allow something here before agents need it; one
   allowance covers every agent. Five minutes before one ends, a notice offers **Add 30 min**.
-- **Each agent:** what it has running (VMs, containers, jobs, kept runs), with **Stop all**,
-  and **What it did**. That is its record: the pictures of screens it took and the clicks,
-  keys and text it sent, newest first.
+- **Activity, each agent**, the active ones first: **Active now** (a request within the last minute and
+  a half) or when it was last active, and whether its session is still open or has ended (its
+  program still runs, or not); the project it works in; where it runs: the folder its program was
+  started in, its pid and since when, and the terminal its commands come from (its command line
+  in the tooltip); and while it's active the wjtest command it's running (and its folder, when
+  that's another). Each session is its own card: two at once are two agents. Sessions at work
+  (active now, still open, with something running or a request waiting) have full cards; the
+  others are one line each (project, folder, how many commands, **All it did**) under **Earlier**,
+  by the day they were last active: today's open, older days folded, a line unfolding to its
+  card (what's opened or closed is remembered). An agent's own page loads 100 entries at a time,
+  **Show earlier** the next 100. Then what it has running (VMs, containers, jobs, kept runs; each a link)
+  with **Stop all**, and what it did lately. **All it did** is its record, by day, newest first:
+  the wjtest commands it ran, what it was refused and why, the pictures of screens it took, and
+  the clicks, keys and text it sent. A record goes two weeks after its last entry.
 
 See [AI agents](agents.md#asking-the-user) and [Allowing ahead of time](agents.md#allowing-ahead-of-time).
 

@@ -248,8 +248,8 @@ target's blueprint, and rebuilds.
 
 `build`, `setup` and `update` are jobs in wjtestd: they show on the Activity page, take their
 turn in the [build queue](daemon.md#the-build-queue), and can be cancelled. An older base or
-setup stays (untagged) after an update until removed, and
-`make-current` can go back to it.
+setup stays (untagged) after an update until removed (with everything built on it: the
+Docker page's Remove), and `make-current` can go back to it.
 
 ## Project images
 

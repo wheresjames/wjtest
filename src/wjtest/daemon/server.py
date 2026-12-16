@@ -337,6 +337,16 @@ async def zip_response(request, start, top: str, strip_first: bool, errors=None,
     return resp
 
 
+# What makes the Docker page's listing (containers()) old: Docker's own events about wjtest's
+# containers and images, leases, holds and jobs (builds). Anything else (another program's
+# containers) shows within LISTING_S.
+LISTING_CHANGES = frozenset({"container", "lease", "hold", "job"})
+LISTING_S = 15.0
+LISTING_STALE_S = 300.0   # older (nothing changed): still answered with at once, made again meanwhile
+# Requests that change nothing the listing shows (the UI's session and tickets, answers to agents,
+# progress, errors, a lease's heartbeat): the listing as kept stays.
+LISTING_SAME = re.compile(r"/(ui/|agents|progress|errors|activity|leases/[^/]+/(heartbeat|touch))")
+
 class Daemon(Commands, Holds, Transfers):
     def __init__(self, layout: config.Layout, *, capacity_mb: int | None = None, clock=time.time,
                  command=default_command, ui_port: int | None = None):
@@ -414,6 +424,9 @@ class Daemon(Commands, Holds, Transfers):
         self.cfs = containerfs.Readers()     # container images being browsed
         self._python: dict[str, bool] = {}   # other containers: has python3 (by container id)
         self._listing: asyncio.Future | None = None   # containers() under way, for requests meanwhile
+        # The last containers() and when (its generation: what changed since, by events, makes it old).
+        self._listing_kept: tuple[int, float, dict] | None = None
+        self._listing_gen = 0
         self.netwatch: dict[str, object] = {}  # VMs' network watchers (netwatch.Watcher), by ref
         # Start's staged starts (POST /start/staged), by id: kept in state/staged.json, so Start's
         # Recent lists one that failed before it started anything (it has no job of its own).
@@ -538,6 +551,8 @@ class Daemon(Commands, Holds, Transfers):
 
     # ---- events --------------------------------------------------------------------------
     def _emit(self, kind: str, data: dict) -> None:
+        if kind in LISTING_CHANGES:
+            self._listing_gen += 1                 # containers() as kept is old now
         seq = self.store.add_event(time.time(), {"kind": kind, **data})
         msg = json.dumps({"seq": seq, "kind": kind, **data})
         if not self.sockets:
@@ -2052,12 +2067,34 @@ class Daemon(Commands, Holds, Transfers):
                 # Aliases naming a layer, and the environments of this computer's [envs].
                 "layer_aliases": aliases_layer(), "envs": envs.user_envs()}
 
-    async def containers_now(self) -> dict:
-        """containers(), off the event loop; requests while one runs share it (the UI's pages
-        poll it, and a busy engine is slow to list). Read it, don't change it."""
+    async def containers_now(self, fresh: bool = False) -> dict:
+        """containers(), off the event loop: the last one while nothing has changed since (no
+        container, lease, hold or job event, no request that changes something). Under LISTING_S
+        old: as it is; under LISTING_STALE_S: as it is, and made again meanwhile (what Docker
+        doesn't say as an event, another program's containers, shows at the next ask); else, or
+        changed, made again first. Requests while one is made share it (the UI's pages all ask,
+        and listing the engine's images takes a second or more). Read it, don't change it."""
+        kept = self._listing_kept
+        if fresh:
+            self._listing_gen += 1
+        elif kept and kept[0] == self._listing_gen:
+            age = time.monotonic() - kept[1]
+            if age < LISTING_S:
+                return kept[2]
+            if age < LISTING_STALE_S:
+                if self._listing is None or self._listing.done():
+                    self._listing = asyncio.get_running_loop().run_in_executor(None, self._listing_made)
+                return kept[2]
         if self._listing is None or self._listing.done():
-            self._listing = asyncio.get_running_loop().run_in_executor(None, self.containers)
+            self._listing = asyncio.get_running_loop().run_in_executor(None, self._listing_made)
         return await asyncio.shield(self._listing)
+
+    def _listing_made(self) -> dict:
+        """containers(), kept with the generation it was made in (a change meanwhile: not kept as current)."""
+        gen = self._listing_gen
+        out = self.containers()
+        self._listing_kept = (gen, time.monotonic(), out)
+        return out
 
     def has_python(self, e: str, cid: str, up: bool) -> bool | None:
         """Whether a running container has python3 (the file browser needs it), asked once per
@@ -2392,11 +2429,19 @@ async def guard(request: web.Request, handler):
         client = request_client(req, caller(req))
         token = CLIENT.set(client)
         given = agents.GIVEN.set(lab_given(req, client.get("agent") or ""))
+        log = req.app[DAEMON].agent_log
         try:
             if agent := client.get("agent"):
+                # Seen now, what it's doing and where (the Agents page). Its process: only an
+                # agent of this computer's (a pid means nothing here otherwise).
+                local = not caller(req).remote
+                log.note(agent, client.get("command", ""), client.get("project", ""),
+                         cwd=_header(req, "X-Wjtest-Cwd", 300) if local else "", origin=client.get("origin", ""),
+                         process=_header(req, "X-Wjtest-Agent-Process", 60) if local else "")
                 try:
                     await agent_rules(req, agent)
                 except agents.NotAllowed as e:
+                    log.refused(agent, str(e), client.get("command", ""))
                     raise web.HTTPForbidden(text=str(e), headers=refused_headers(e)) from e
                 except ValueError as e:
                     raise web.HTTPBadRequest(text="not JSON") from e
@@ -2405,7 +2450,14 @@ async def guard(request: web.Request, handler):
             except agents.NotAllowed as e:
                 if getattr(e, "perm", None) is None:
                     raise
+                if agent:
+                    log.refused(agent, str(e), client.get("command", ""))
                 raise web.HTTPForbidden(text=str(e), headers=refused_headers(e)) from e
+            finally:
+                # A request that changes something: the Docker listing as kept may be old now
+                # (another program's container started, a name given): made again when next asked.
+                if req.method not in ("GET", "HEAD", "OPTIONS") and not LISTING_SAME.match(req.path.removeprefix(API)):
+                    req.app[DAEMON]._listing_gen += 1
         finally:
             agents.GIVEN.reset(given)
             CLIENT.reset(token)

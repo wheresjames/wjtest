@@ -852,28 +852,94 @@ def layer_tree(e: str, target: str, projects: list[dict], dangling: list[dict] |
 
 
 def remove_old_setup(e: str, target: str, setup_id: str) -> dict:
-    """Removes an older, untagged setup image of a target (the tree's), with the project images
-    still built on it (Docker keeps an image others are built on), then its base when that is
-    an older one nothing else is built on. Not the current setup or base. A container still
-    using one of them stops it: Docker refuses, and that's what this says."""
+    """Removes an older, untagged setup image of a target (the tree's) and everything built on it
+    (remove_branch: its tools layers, project images and the containers made from them), then its
+    base when that is an older one nothing else is built on. Not the current setup or base."""
     tree = layer_tree(e, target, project_images(e, target))
     hit = next(((b, s) for b in tree["bases"] for s in b["setups"] if s["id"] == setup_id[:12] and not s["current"]), None)
     if not hit:
         raise ValueError(f"no older setup image {setup_id} of {target}")
     base, setup = hit
-    removed = []
-    for tag in setup["projects"]:
-        r = subprocess.run([e, "rmi", f"{image_name(target)}:{tag}"], capture_output=True, text=True)
-        if r.returncode != 0:
-            raise RuntimeError(f"{image_name(target)}:{tag}: {r.stderr.strip()}")
-        removed.append(f"{image_name(target)}:{tag}")
-    r = subprocess.run([e, "rmi", setup_id], capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(f"{setup_id}: {r.stderr.strip()}")
-    removed.append(setup_id)
+    full = (engine_inspect(e, [setup["id"]]) or [{}])[0].get("Id")
+    if not full:
+        raise ValueError(f"no older setup image {setup_id} of {target}")
+    removed = remove_branch(e, [full])["removed"]
     if base["id"] and not base["current"] and len(base["setups"]) == 1:
         if subprocess.run([e, "rmi", base["id"]], capture_output=True).returncode == 0:
             removed.append(base["id"])
+    return {"removed": removed}
+
+
+def _rootfs(img: dict) -> list[str]:
+    return (img.get("RootFS") or {}).get("Layers") or []
+
+
+def image_branch(e: str, roots: list[str]) -> list[dict]:
+    """These images and every image built on any of them (an image's layers start with those of
+    the one it's built on: BuildKit records no parent), inspected, the deepest first."""
+    tops = engine_inspect(e, roots)
+    if not tops:
+        return []
+    ids = subprocess.run([e, "images", "-a", "-q", "--no-trunc"], capture_output=True, text=True).stdout.split()
+    every = engine_inspect(e, list(dict.fromkeys(ids)))
+    found: dict[str, dict] = {}
+    for top in tops:
+        mine = _rootfs(top)
+        found[top["Id"]] = top
+        for x in every:
+            theirs = _rootfs(x)
+            if len(theirs) > len(mine) and theirs[:len(mine)] == mine:
+                found[x["Id"]] = x
+    return sorted(found.values(), key=lambda x: -len(_rootfs(x)))
+
+
+def remove_branch(e: str, roots: list[str]) -> dict:
+    """Removes these images and everything built on them: tools layers (their environments are
+    built again when next used), project and run images (built again by their next run), and the
+    containers made from any of them (stopped and deleted), deepest first; then their records.
+    Refused, with nothing removed, when the branch holds what can't be had again (an alias naming
+    one of its images, a layer saved from a container), a target's current setup or base, or an
+    image that isn't wjtest's."""
+    from ..containers import envs
+    imgs = image_branch(e, roots)
+    if not imgs:
+        raise ValueError(f"no image {', '.join(r[:19] for r in roots)}")
+    tags = [t for x in imgs for t in x.get("RepoTags") or []]
+    foreign = [t for t in tags if not t.startswith("wjtest")]
+    if foreign:
+        raise RuntimeError(f"not wjtest's, built on it: {', '.join(foreign)} (remove {'them' if len(foreign) > 1 else 'it'} with docker rmi)")
+    current = [t for t in tags if not t.startswith("wjtest-tools") and not t.startswith("wjtest-tweak")
+               and t.rsplit(":", 1)[-1] in ("latest", "base")]
+    if current:
+        raise RuntimeError(f"the current {', '.join(current)} is built on it: not removed with it")
+    stop: dict[tuple, dict] = {}
+    for x in imgs:
+        for u in envs.blocking(envs.refs(x["Id"])):
+            stop[(u["kind"], u["name"])] = u
+    if stop:
+        raise RuntimeError(f"kept by {envs.said(list(stop.values()))}: remove {'those' if len(stop) > 1 else 'that'} first")
+    branch = {x["Id"] for x in imgs}
+    removed: list[str] = []
+    # Containers first: Docker keeps an image a container (even a stopped one) was made from.
+    cids = subprocess.run([e, "ps", "-a", "-q", "--no-trunc"], capture_output=True, text=True).stdout.split()
+    made = subprocess.run([e, "inspect", "-f", "{{.Id}} {{.Image}} {{.Name}}", *cids], capture_output=True, text=True).stdout if cids else ""
+    for line in made.splitlines():
+        cid, img, name = (line.split(" ", 2) + ["", ""])[:3]
+        if img in branch:
+            r = subprocess.run([e, "rm", "-f", cid], capture_output=True, text=True)
+            if r.returncode != 0:
+                raise RuntimeError(f"container {name.lstrip('/') or cid[:12]}: {r.stderr.strip()}")
+            removed.append(f"container {name.lstrip('/') or cid[:12]}")
+    gone = set()
+    try:
+        for x in imgs:
+            why = envs._remove_image(e, x["Id"])
+            if why:
+                raise RuntimeError(f"Docker kept {(x.get('RepoTags') or [x['Id'][7:19]])[0]}: {why}")
+            gone.add(x["Id"])
+            removed.append((x.get("RepoTags") or [x["Id"][7:19]])[0])
+    finally:
+        envs.forget_images(gone)
     return {"removed": removed}
 
 

@@ -87,27 +87,63 @@ _BETWEEN = {"sh", "bash", "zsh", "dash", "fish", "ksh", "mksh", "tcsh", "csh", "
             "script", "nice", "ionice", "time", "xargs", "uv", "uvx", "pipx", "pwsh", "powershell", "cmd", "cmd.exe"}
 
 
-def program_session() -> str:
+def program_process() -> tuple[int, str] | None:
     """The process above this one that isn't a shell, a launcher or wjtest (the agent program, as
-    it runs commands): an id of it (its pid and start time), "" when it can't be told."""
-    import hashlib
+    it runs commands): (its pid, its start time as _proc gives it), None when it can't be told."""
     import sys
     try:
         pid = os.getppid()
         for _ in range(12):
             if pid <= 1:
-                return ""
+                return None
             got = _proc(pid, sys.platform)
             if not got:
-                return ""
+                return None
             ppid, start, comm, cmdline = got
             base = os.path.basename(comm).lower()
             if base not in _BETWEEN and "wjtest" not in cmdline:
-                return hashlib.sha256(f"{pid}:{start}".encode()).hexdigest()[:8]
+                return pid, start
             pid = ppid
-    except Exception:  # noqa: BLE001 - a session it can't tell: the program's name alone
-        return ""
-    return ""
+    except Exception:  # noqa: BLE001 - a program it can't tell
+        return None
+    return None
+
+
+def program_session() -> str:
+    """An id of the agent program's process (program_process: its pid and start time), "" when
+    it can't be told."""
+    import hashlib
+    p = program_process()
+    return hashlib.sha256(f"{p[0]}:{p[1]}".encode()).hexdigest()[:8] if p else ""
+
+
+def process_info(pid: int, start: str) -> dict | None:
+    """An agent program's process, read by wjtestd (this computer's, the same user's): {cwd: the
+    folder it was started in (and works in), cmdline, started: when (epoch seconds, or 0)}; None
+    when that process isn't there any more (gone, or its pid is another process's now)."""
+    import sys
+    try:
+        got = _proc(pid, sys.platform)
+    except (OSError, ValueError, IndexError):
+        return None
+    if not got or got[1] != start:
+        return None
+    out = {"cwd": "", "cmdline": got[3].strip()[:300], "started": 0.0}
+    if sys.platform.startswith("linux"):
+        with contextlib.suppress(OSError):
+            out["cwd"] = os.readlink(f"/proc/{pid}/cwd")
+        with contextlib.suppress(OSError, ValueError):
+            btime = next(float(ln.split()[1]) for ln in Path("/proc/stat").read_text().splitlines() if ln.startswith("btime "))
+            out["started"] = btime + int(start) / os.sysconf("SC_CLK_TCK")
+    elif sys.platform == "darwin":
+        import subprocess
+        import time
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            r = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=5)
+            out["cwd"] = next((ln[1:] for ln in r.stdout.splitlines() if ln.startswith("n")), "")
+        with contextlib.suppress(ValueError):
+            out["started"] = time.mktime(time.strptime(start, "%a %b %d %H:%M:%S %Y"))
+    return out
 
 
 def _proc(pid: int, platform: str) -> tuple[int, str, str, str] | None:

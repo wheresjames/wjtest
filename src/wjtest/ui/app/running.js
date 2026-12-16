@@ -1,6 +1,6 @@
 // wjtest's web UI: Running: what runs in the lab, and a tab for each machine opened. (ui/app.js loads the modules.)
 import { $main, API, ticketed, wsUrl, link, state, vncColours } from "./core.js";
-import { api, esc } from "./helpers.js";
+import { api, esc, menuOpen } from "./helpers.js";
 import { badge, dur, left, pageHead, whereLink } from "./screentools.js";
 import { ctxDrop, ctxMake, ctxShow, pageRoot, runCalm, tabCtx } from "./runningtabs.js";
 import { progHtml, progSlot } from "./views.js";
@@ -212,15 +212,26 @@ async function runOverview(host) {
   // A computer's head (labHead): the same columns as Machines › Dashboard's.
   const runHead = (c) => labHead({ where: c.where, cpu: c.row?.cpu, t: c.t, n: c.vms.length + c.ctrs.length + c.tests.length + c.builds.length,
     down: !c.ok, error: c.error, links: labLinks(c.where, "running") });
+  // Each computer on its own: drawn as soon as this one has answered, the others added as each
+  // does (one slow to answer holds up only its own section: "asking…" meanwhile).
+  const lastOf = {};
   const draw = async () => {
     const lab = await api("/status?lab=1", { local: true }).catch(() => null);
     labNote(lab);
     const nodeRows = (lab?.lab || []).filter((x) => x.kind === "node");
     const phys = (lab?.lab || []).filter((x) => x.kind === "physical");
-    const rs = await runStates(["", ...nodeRows.filter((n) => n.ok).map((n) => n.name)]);
+    // Drawn again: each computer's last answer until its new one comes ("asking…" only before its first).
+    const of = { ...lastOf };
+    const asked = ["", ...nodeRows.filter((n) => n.ok).map((n) => n.name)].map((w) => runStatesOf(w).then((r) => { of[w] = r; lastOf[w] = r; }));
+    await asked[0];
     if (routeLeft(me)) return;
     runBarDraw("");
-    const of = Object.fromEntries(rs.map((r) => [r.where, r]));
+    let queue = Promise.resolve();
+    const again = () => (queue = queue.then(() => (routeLeft(me) ? null : paint(lab, nodeRows, phys, of))));
+    asked.slice(1).forEach((a) => a.then(again));
+    await again();
+  };
+  const paint = async (lab, nodeRows, phys, of) => {
     let others = 0;
     const comps = [{ where: "", name: state.info?.node || "this computer", ok: true, row: { ...(lab?.resources || {}), tests: lab?.tests || [], items: { builds: lab?.builds || [] } } },
       ...nodeRows.map((n) => ({ where: n.name, name: n.name, ok: n.ok, error: n.error, row: n }))].map((c) => {
@@ -234,9 +245,9 @@ async function runOverview(host) {
       const tests = (c.row?.tests || []).filter((t) => !onTiles.has(t.ref));
       // Image builds: every user's (the count in Running's tab has them all).
       const builds = c.row?.items?.builds || [];
-      return { ...c, vms: shown, ctrs, tests, builds, t: r?.t, hidden: vms.length - shown.length };
+      return { ...c, vms: shown, ctrs, tests, builds, t: r?.t, hidden: vms.length - shown.length, waiting: c.ok && !r };
     });
-    const now = JSON.stringify([all, comps.map((c) => [c.where, c.ok, c.vms.map((i) => [i.ref, i.vnc]), c.ctrs.map((x) => x.name), c.tests.map((t) => t.ref), c.builds.map((b) => [b.id, b.state, handWait(b)])]),
+    const now = JSON.stringify([all, comps.map((c) => [c.where, c.ok, c.waiting, c.vms.map((i) => [i.ref, i.vnc]), c.ctrs.map((x) => x.name), c.tests.map((t) => t.ref), c.builds.map((b) => [b.id, b.state, handWait(b)])]),
       phys.map((p) => [p.name, (p.tests || []).length, p.leased_by]), others]);
     if (now === sig) {
       // The same machines: their lines only (time left, uptime, progress, load).
@@ -265,6 +276,7 @@ async function runOverview(host) {
         <div class="rshot"><span class="muted">container · ${esc(String(x.image || ""))}</span></div>
         <div class="rmeta" data-rmeta="${esc(runKey(c.where, x.name))}">${ctrMeta(x)}</div></a>`;
     const section = (c) => {
+      if (c.waiting) return `<section class="rcomp idle"><div class="rchead"><strong>${esc(c.name)}</strong><span class="muted asmall"> asking…</span></div></section>`;
       const tiles = c.vms.map((i) => vmTile(c, i)).join("") + c.ctrs.map((x) => ctrTile(c, x)).join("");
       const idle = c.ok && !tiles && !c.tests.length && !c.builds.length;
       const head = runHead(c);
@@ -332,5 +344,5 @@ async function runOverview(host) {
   await draw();
   state.refresh = draw;
   // Other computers' events don't reach this page: the lab again every 12 s.
-  state.timers.push(setInterval(() => { if (!document.hidden && !routeLeft(me)) draw(); }, 12000));
+  state.timers.push(setInterval(() => { if (!document.hidden && !routeLeft(me) && !menuOpen()) draw(); }, 12000));
 }

@@ -46,6 +46,11 @@ export async function viewStart(mode, arg) {
     : mode === "example" ? `example:${arg}` : picked ? "new" : "";
   const me = routeNow();
   envChecks.clear();
+  // Every computer's machines and Docker targets (the form's places): asked now, beside the rest,
+  // not after it (this one's for the form itself too).
+  const here = Promise.all([api("/targets").catch(() => ({ vms: [] })), api("/containers").catch(() => ({ targets: [] }))]);
+  const otherLab = Object.fromEntries(hubComputers().filter((w) => w !== state.where && labSeen.per[w] !== null).map((w) => [w,
+    Promise.all([api("/targets", { where: w }).catch(() => null), api("/containers", { where: w }).catch(() => null)]).then(([t, c]) => ({ w, t, c }))]));
   const [recs, envl, combos, places] = await Promise.all([api("/recipes", { where: "" }).catch(() => []), state.where ? [] : api("/envs", { local: true }).catch(() => []),
     state.where ? [] : api("/envs/combinations", { local: true, quiet: true }).catch(() => []),
     state.where ? [] : api("/env-places", { local: true, quiet: true }).catch(() => []), startSide(sel, tab)]);
@@ -56,7 +61,7 @@ export async function viewStart(mode, arg) {
   const example = mode === "example" ? (await loadExamples()).find((x) => x.name === arg) || null : null;
   const exTargets = example?.example?.targets || [];
   const data = await runFormData(mode === "again" || mode === "staged" || mode === "path" || manualRecipe ? "" : example ? "recipe" : mode, arg,
-    example ? [{ ...example, editable: false, on: exTargets.filter((t) => t.tried).map((t) => t.on) }] : recs);
+    example ? [{ ...example, editable: false, on: exTargets.filter((t) => t.tried).map((t) => t.on) }] : recs, here);
   if (routeLeft(me)) return;
   if (mode === "example") {
     const ex = example?.example || {};
@@ -117,8 +122,7 @@ export async function viewStart(mode, arg) {
   if (input && data.from.source && !data.from.git) Object.assign(startState, { kind: "folder", kindSet: true });
   // The lab: each computer's machines and Docker targets (one that doesn't answer is left out).
   const lab = await Promise.all(hubComputers().filter((w) => labSeen.per[w] !== null).map((w) => (w === state.where
-    ? Promise.resolve({ w, t: data.t, c: data.c })
-    : Promise.all([api("/targets", { where: w }).catch(() => null), api("/containers", { where: w }).catch(() => null)]).then(([t, c]) => ({ w, t, c })))));
+    ? Promise.resolve({ w, t: data.t, c: data.c }) : otherLab[w])));
   if (routeLeft(me)) return;
   startData.lab = lab.filter((x) => x.t).map((x) => ({ ...x, vms: (x.t.vms || []).filter((v) => !v.physical && !v.plain), conts: x.c?.targets || [] }));
   startData.envs = envl || [];

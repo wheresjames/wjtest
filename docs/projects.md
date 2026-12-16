@@ -593,10 +593,11 @@ against names and process names alike.
 Custom commands, run against a running instance with `wjtest task <name> <ref> [args...]`.
 Each task is recorded as a run, so its output shows on the UI's Activity page.
 
-`wjtest task --lease <name> <machine>` (or `lease = true` in the task) needs no running
-instance: it leases a fresh one of the machine (this computer's, or `node/machine`) on the
-project's layer, deploys to it (when the project has a `[deploy.<os>]` for it), runs the task
-and releases it, as `wjtest test` does for checks.
+`wjtest task --lease <name> <target>` (or `lease = true` in the task) needs no running
+instance. The target is what `wjtest test` takes: a `[targets]` name of the project's (such as
+`windows11`), `env@machine`, a machine of this computer's, or `node/machine`. It leases a fresh
+instance on the target's environment layer (if it has one) and the project's layer, deploys to
+it when the project has a `[deploy.<os>]` for it, runs the task and releases the lease.
 That is also what an AI agent can do without the user's permission (`wjtest vm up` asks).
 
 ```toml

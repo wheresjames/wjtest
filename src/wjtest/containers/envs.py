@@ -1438,11 +1438,18 @@ def remove_image(e: str, full: str) -> None:
     why = _remove_image(e, full)
     if why:
         ui.die(f"Docker kept {full[7:19]}: {why}")
+    forget_images({full})
+
+
+def forget_images(gone: set[str]) -> None:
+    """Images removed: out of the layer records (a tools layer whose image went is built again
+    when next asked for; a saved layer's record goes)."""
     with layers_db(write=True) as d:
-        d["tweaks"].pop(full, None)
+        for full in gone:
+            d["tweaks"].pop(full, None)
         for k, rec in list(d["layers"].items()):
-            rec["images"] = [i for i in rec.get("images", []) if i != full]
-            if rec.get("image") == full:
+            rec["images"] = [i for i in rec.get("images", []) if i not in gone]
+            if rec.get("image") in gone:
                 d["layers"].pop(k)
 
 

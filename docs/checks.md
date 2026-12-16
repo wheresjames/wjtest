@@ -115,7 +115,7 @@ Every driver has the same methods. Windows are identified by an integer id.
 | `set_fullscreen(wid, on)` | Turn fullscreen on or off. |
 | `set_maximized(wid, on)` | Maximize it, or restore it. On macOS, which has no maximized state, it fills the screen less the menu bar and Dock (as Window › Fill does), and `off` puts it back. `states` then has `MAXIMIZED_VERT` and `MAXIMIZED_HORZ`. |
 | `click(x, y, button="left")` | A click at (x, y): a dialog's button or checkbox, as the user would; `button="right"` for a context menu, `"middle"`. |
-| `drag(x, y, dx, dy)` | Press the left button at (x, y), move by (dx, dy), release: a real pointer drag. |
+| `drag(x, y, dx, dy)` | Press the left button at (x, y), move by (dx, dy), release: a real pointer drag. On X11 it returns half a second after the release, once the window manager has finished the move or resize it started. |
 | `park_pointer()` | Move the pointer out of the way (before screenshots). |
 | `screenshot(region=None)` | An `Image` of the screen, or of a `Rect` of it. |
 

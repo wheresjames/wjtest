@@ -519,27 +519,123 @@ def test_starting_a_container_from_an_image(daemon, monkeypatch):  # noqa: F811
     asyncio.run(go())
 
 
-def test_removing_an_older_setup_image(monkeypatch):
-    """Its project images first (Docker keeps an image others are built on), then it, then its
-    older base when nothing else is built on that; never the current setup."""
+class FakeDocker:
+    """Images (id, tags, layers) and containers (made from an image), as the docker CLI shows
+    them: images, image inspect (JSON, or its tags with -f), ps, inspect, rm, rmi, tag. An image
+    something else is built on, or a container was made from, isn't removed."""
+
+    def __init__(self, images: dict, containers: dict | None = None):
+        import json as _json
+        self.json = _json
+        self.images = {i: {"Id": "sha256:" + i * 64, "RepoTags": list(tags), "RootFS": {"Layers": list(layers)}}
+                       for i, (tags, layers) in images.items()}
+        self.containers = dict(containers or {})       # name -> image id (one char)
+        self.removed: list[str] = []
+
+    def find(self, ref):
+        ref = ref.removeprefix("sha256:")
+        return next((x for i, x in self.images.items() if ref in x["RepoTags"] or x["Id"][7:].startswith(ref) or ref == i), None)
+
+    def run(self, cmd, **kw):
+        import subprocess as sp
+        ok = lambda out="": sp.CompletedProcess(cmd, 0, out, "")  # noqa: E731
+        if cmd[1] == "images":
+            return ok("\n".join(x["Id"] for x in self.images.values()))
+        if cmd[1:3] == ["image", "inspect"]:
+            if cmd[3] == "-f":
+                x = self.find(cmd[5])
+                return ok(" ".join(x["RepoTags"])) if x else sp.CompletedProcess(cmd, 1, "", "No such image")
+            return ok(self.json.dumps([x for x in (self.find(r) for r in cmd[3:]) if x]))
+        if cmd[1] == "ps":
+            return ok("\n".join(self.containers))
+        if cmd[1] == "inspect":
+            return ok("\n".join(f"{n} sha256:{i * 64} /{n}" for n, i in self.containers.items()))
+        if cmd[1] == "rm":
+            self.containers.pop(cmd[-1], None)
+            return ok()
+        if cmd[1] == "rmi":
+            x = self.find(cmd[2])
+            if not x:
+                return sp.CompletedProcess(cmd, 1, "", "No such image")
+            mine = x["RootFS"]["Layers"]
+            if cmd[2] in x["RepoTags"]:
+                x["RepoTags"].remove(cmd[2])
+                if x["RepoTags"]:
+                    return ok()
+            kids = [y for y in self.images.values() if y is not x and y["RootFS"]["Layers"][:len(mine)] == mine]
+            if kids or any(i == x["Id"][7] for i in self.containers.values()):
+                return sp.CompletedProcess(cmd, 1, "", "conflict: image has dependent child images")
+            del self.images[x["Id"][7]]
+            self.removed.append(x["Id"][7])
+            return ok()
+        return ok()
+
+
+def fake_docker(monkeypatch, images, containers=None):
     import subprocess as sp
 
+    from wjtest.containers import envs
     from wjtest.providers import container as cp
-    tree = {"bases": [{"id": "b" * 12, "current": True, "setups": [{"id": "5" * 12, "current": True, "projects": []}]},
-                      {"id": "a" * 12, "current": False, "setups": [{"id": "4" * 12, "current": False, "projects": ["myapp-x"]}]}],
+    d = FakeDocker(images, containers)
+    monkeypatch.setattr(sp, "run", d.run)
+    monkeypatch.setattr(cp, "engine_inspect", lambda e, refs: [x for x in (d.find(r) for r in refs) if x])
+    monkeypatch.setattr(envs, "refs", lambda key, **kw: [])
+    return d
+
+
+T = "ubuntu-24.04-cinnamon"
+# The current base and setup; an older setup with an environment layer on it, another on that,
+# a project image on the first; an image of someone else's elsewhere.
+IMAGES = {"b": ([f"wjtest-{T}:base"], ["l1"]), "5": ([f"wjtest-{T}:latest"], ["l1", "s5"]),
+          "4": ([], ["l1", "s4"]),
+          "e": (["wjtest-tools:tools-aaaa"], ["l1", "s4", "e"]), "f": ([], ["l1", "s4", "e", "f"]),
+          "9": ([f"wjtest-{T}:myapp-x"], ["l1", "s4", "e", "p"]),
+          "x": (["redis:7"], ["r"])}
+
+
+def test_removing_an_older_setup_image(monkeypatch):
+    """With everything built on it: the environment layers on it (and those on them), the
+    project images, the containers made from any, deepest first; never the current setup."""
+    import pytest as _pytest
+
+    from wjtest.providers import container as cp
+    tree = {"bases": [{"id": "b" * 12, "current": True, "setups": [{"id": "5" * 12, "current": True, "projects": []},
+                                                                    {"id": "4" * 12, "current": False, "projects": ["myapp-x"]}]}],
             "unplaced": []}
-    calls = []
     monkeypatch.setattr(cp, "layer_tree", lambda e, t, p: tree)
     monkeypatch.setattr(cp, "project_images", lambda e, t: [])
-    monkeypatch.setattr(cp.subprocess, "run", lambda cmd, **kw: (calls.append(cmd), sp.CompletedProcess(cmd, 0, "", ""))[1])
-    out = cp.remove_old_setup("docker", "ubuntu-24.04-cinnamon", "4" * 12)
-    assert [c[2] for c in calls] == ["wjtest-ubuntu-24.04-cinnamon:myapp-x", "4" * 12, "a" * 12]
-    assert out["removed"] == ["wjtest-ubuntu-24.04-cinnamon:myapp-x", "4" * 12, "a" * 12]
-    with pytest.raises(ValueError):
-        cp.remove_old_setup("docker", "ubuntu-24.04-cinnamon", "5" * 12)     # the current one
-    monkeypatch.setattr(cp.subprocess, "run", lambda cmd, **kw: sp.CompletedProcess(cmd, 1, "", "image is being used by running container x"))
-    with pytest.raises(RuntimeError, match="running container"):
-        cp.remove_old_setup("docker", "ubuntu-24.04-cinnamon", "4" * 12)
+    d = fake_docker(monkeypatch, IMAGES, {"look": "9"})
+    out = cp.remove_old_setup("docker", T, "4" * 12)
+    assert out["removed"][0] == "container look" and set(d.removed) == {"4", "e", "f", "9"}
+    assert d.removed[-1] == "4" and set(d.images) == {"b", "5", "x"}
+    with _pytest.raises(ValueError):
+        cp.remove_old_setup("docker", T, "5" * 12)     # the current one
+
+
+def test_a_layer_goes_with_everything_built_on_it(monkeypatch):
+    """remove_branch: the layer, the layers and project images on it, the containers made from
+    them; refused (nothing removed) when the current setup, someone else's image, or what can't
+    be had again (an alias, a saved layer) is among them."""
+    import pytest as _pytest
+
+    from wjtest.containers import envs
+    from wjtest.providers import container as cp
+    d = fake_docker(monkeypatch, IMAGES, {"look": "f"})
+    out = cp.remove_branch("docker", ["sha256:" + "e" * 64])
+    assert set(d.removed) == {"e", "f", "9"} and d.removed[-1] == "e" and out["removed"][0] == "container look"
+    assert set(d.images) == {"b", "5", "4", "x"}
+
+    d = fake_docker(monkeypatch, IMAGES)
+    with _pytest.raises(RuntimeError, match="current"):
+        cp.remove_branch("docker", ["sha256:" + "b" * 64])          # the base: the current setup is on it
+    d = fake_docker(monkeypatch, {**IMAGES, "y": (["mine:dev"], ["l1", "s4", "e", "y"])})
+    with _pytest.raises(RuntimeError, match="not wjtest's.*mine:dev"):
+        cp.remove_branch("docker", ["sha256:" + "e" * 64])
+    d = fake_docker(monkeypatch, IMAGES)
+    monkeypatch.setattr(envs, "refs", lambda key, **kw: [{"kind": "alias", "name": "dev", "blocks": True}] if "f" * 10 in key else [])
+    with _pytest.raises(RuntimeError, match="kept by alias dev"):
+        cp.remove_branch("docker", ["sha256:" + "e" * 64])
+    assert d.removed == [] and set(d.images) == set(IMAGES)
 
 
 def test_removing_an_older_base_image(monkeypatch):
@@ -794,3 +890,34 @@ def test_a_runs_image_on_another_image_can_be_removed(monkeypatch):
         container.manage("rm", ["run:nope"])
     with pytest.raises(ui.Fatal, match="only rm"):
         container.manage("build", ["run:run-proj-f76429763def"])
+
+
+def test_what_was_on_a_setup_thats_gone_goes_in_one(daemon, monkeypatch):  # noqa: F811
+    """DELETE /containers/<target>/gone: the tools layers and project images the Docker page
+    shows under "one that's gone", each with what's built on it."""
+    import asyncio
+
+    from test_daemon import client_for
+    from wjtest import util
+    from wjtest.containers import envs
+    from wjtest.providers import container as cp
+    tree = {"bases": [{"id": "b" * 12, "current": True, "setups": [{"id": "5" * 12, "current": True, "projects": []}]}],
+            "unplaced": ["myapp-old"]}
+    rows = [{"full": "sha256:" + "e" * 64, "parent": "4" * 12, "tweaks": []},          # its setup is gone
+            {"full": "sha256:" + "a" * 64, "parent": "5" * 12, "tweaks": []}]          # on the current one
+    got = []
+    monkeypatch.setattr(util, "engine", lambda: "docker")
+    monkeypatch.setattr(cp, "project_images", lambda e, t: [])
+    monkeypatch.setattr(cp, "dangling_images", lambda e: [])
+    monkeypatch.setattr(cp, "layer_tree", lambda e, t, p, d=None: {**tree, "bases": [dict(b) for b in tree["bases"]]})
+    monkeypatch.setattr(envs, "listing", lambda e: {T: [dict(r) for r in rows]})
+    monkeypatch.setattr(cp, "remove_branch", lambda e, roots: got.append(roots) or {"removed": roots})
+
+    async def go():
+        c, h = await client_for(daemon)
+        r = await c.delete(f"/api/v1/containers/{T}/gone", headers=h)
+        assert r.status == 200, await r.text()
+        assert got == [["sha256:" + "e" * 64, f"wjtest-{T}:myapp-old"]]
+        assert (await c.delete("/api/v1/containers/nope/gone", headers=h)).status == 404
+        await c.close()
+    asyncio.run(go())

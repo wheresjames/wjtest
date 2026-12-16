@@ -242,3 +242,23 @@ def test_settings_are_read_and_written_as_utf8(tmp_path, monkeypatch):
     config.set_setting("node", "listen", "0.0.0.0:7311")
     text = (tmp_path / "config.toml").read_bytes().decode("utf-8")      # written back as UTF-8
     assert "§6" in text and 'listen = "0.0.0.0:7311"' in text
+
+
+def test_pypi_gets_the_readme_with_absolute_links(monkeypatch):
+    """hatch_build.py: README.md's links into the repository become GitHub's, at the version's
+    tag (images as raw files); links elsewhere, anchors and site paths stay as they are."""
+    import re
+    from pathlib import Path
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
+    import hatch_build
+    text = ("![shot](docs/images/a.png) [docs](docs/README.md) [here](./docs/runs.md#outputs) [lic](LICENSE)\n"
+            "[brew](https://brew.sh) [top](#install) [site](/abs)")
+    out = hatch_build.absolute(text, "v1.2.1")
+    assert "](https://raw.githubusercontent.com/wheresjames/wjtest/v1.2.1/docs/images/a.png)" in out
+    assert "](https://github.com/wheresjames/wjtest/blob/v1.2.1/docs/README.md)" in out
+    assert "](https://github.com/wheresjames/wjtest/blob/v1.2.1/docs/runs.md#outputs)" in out
+    assert "](https://github.com/wheresjames/wjtest/blob/v1.2.1/LICENSE)" in out
+    assert "](https://brew.sh)" in out and "](#install)" in out and "](/abs)" in out
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+    left = re.findall(r"\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:|#)[^)]+\)", hatch_build.absolute(readme, "v1"))
+    assert left == []

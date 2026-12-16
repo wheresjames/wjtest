@@ -1,6 +1,6 @@
 // wjtest's web UI: Machines › Dashboard (this computer's and the lab's), and one engine's machines. (ui/app.js loads the modules.)
 import { $main, link, state } from "./core.js";
-import { api, esc, toast } from "./helpers.js";
+import { api, esc, menuOpen, toast } from "./helpers.js";
 import { badge, btn, dur, left, onNode, pageHead, updateHoldBtn, whereLink } from "./screentools.js";
 import { guestRows, leftoverMachinesCard, progHtml, stableOrder, wireFolds } from "./views.js";
 import { followBuilds, physicalCards, wirePhysical } from "./hardware.js";
@@ -126,15 +126,33 @@ export const labLinks = (w, page) => [w || hostScreenUseful() ? `<a href="${wher
 export async function viewLabDashboard() {
   const me = routeNow();
   const draw = async () => {
-    const st = await api("/status?lab=1", { local: true }).catch(() => null);
+    st = await api("/status?lab=1", { local: true }).catch(() => null);
     labNote(st);
-    const rows = { "": { ok: true, ...(st?.resources || {}), tests: st?.tests || [], items: { builds: st?.builds || [] } } };
+    rows = { "": { ok: true, ...(st?.resources || {}), tests: st?.tests || [], items: { builds: st?.builds || [] } } };
     for (const r of st?.lab || []) if (r.kind === "node") rows[r.name] = r;
     const comps = hubComputers();
-    const got = await Promise.all(comps.map((w) => (rows[w] && rows[w].ok === false ? Promise.resolve({ w, down: true })
+    // Each computer on its own: the page drawn as soon as this computer has answered, the others
+    // added as each does (one slow to answer holds up only its own section: "asking…" meanwhile).
+    // Drawn again: each computer's last answer until its new one comes ("asking…" only before its first).
+    got = comps.map((w) => last[w] || { w, waiting: true });
+    const mineNow = got;                     // a newer drawing's got replaces this one's: its answers go only here
+    const asked = comps.map((w, i) => (rows[w] && rows[w].ok === false ? Promise.resolve({ w, down: true })
       : Promise.all([api("/targets", { where: w }).catch(() => null), api("/containers", { where: w }).catch(() => null),
-        api("/engines", { where: w }).catch(() => null)]).then(([t, c, e]) => ({ w, t, c, e: Object.fromEntries((e || []).map((x) => [x.id, x])) })))));
+        api("/engines", { where: w }).catch(() => null)]).then(([t, c, e]) => ({ w, t, c, e: Object.fromEntries((e || []).map((x) => [x.id, x])) })))
+      .then((x) => { mineNow[i] = x; last[w] = x; }));
+    const first = comps.indexOf("");
+    await (first >= 0 ? asked[first] : Promise.race(asked));
     if (routeLeft(me)) return;
+    // One drawing at a time, each from what's come so far.
+    let queue = Promise.resolve();
+    const again = () => (queue = queue.then(() => (routeLeft(me) ? null : paint())));
+    asked.forEach((a) => a.then(again));
+    await again();
+  };
+  // The page from what's come so far: each computer's section, or "asking…" for one still answering.
+  let st = null, rows = {}, got = [];
+  const last = {};                          // each computer's latest answer, for the next drawing
+  const paint = async () => {
     // Each running build's progress: its job's latest line, and how far (a download's percent,
     // else one its line says: "installing macOS: 45%").
     const runningBuilds = got.filter((x) => !x.down && x.t).flatMap(({ w, t, c }) => [
@@ -152,9 +170,10 @@ export async function viewLabDashboard() {
     const phys = (st?.lab || []).filter((r) => r.kind === "physical");
     dashOutdated = got.filter((x) => !x.down && x.t).flatMap(({ w, t, c, e }) => outdatedOf(t, c, e).map((x) => ({ w, ...x })));
     const line = (badgeHtml, what, href, facts, ico = "") => `<div class="ldrow">${ico}${badgeHtml}${href ? `<a href="${href}"><strong>${what}</strong></a>` : `<strong>${what}</strong>`}<span class="muted">${facts}</span></div>`;
-    const section = ({ w, t, c, e, down }) => {
+    const section = ({ w, t, c, e, down, waiting }) => {
       const row = rows[w] || {};
       const name = w || `${state.info?.node || "this computer"} (this computer)`;
+      if (waiting) return `<section class="rcomp ldcomp idle"><div class="rchead"><strong>${esc(name)}</strong><span class="muted asmall"> asking…</span></div></section>`;
       const head = (n) => labHead({ where: w, cpu: row.cpu, t, applevirt: e?.applevirt, n, down: down || !t, error: row.error, links: labLinks(w, "machines") });
       if (down || !t) return `<section class="rcomp ldcomp idle">${head(0)}</section>`;
       const out = [];
@@ -218,7 +237,7 @@ export async function viewLabDashboard() {
   await draw();
   state.refresh = draw;
   // Other computers' changes don't reach this page as events: again every 15 s.
-  state.timers.push(setInterval(() => { if (!document.hidden && !routeLeft(me)) draw(); }, 15000));
+  state.timers.push(setInterval(() => { if (!document.hidden && !routeLeft(me) && !menuOpen()) draw(); }, 15000));
 }
 
 // Machines › QEMU and Apple Virt: the machines of one engine, each a card with its disk tree.

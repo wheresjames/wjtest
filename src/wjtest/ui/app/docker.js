@@ -326,8 +326,8 @@ export function dockerCards(c, inUse = false) {
             r0?.state === "built" ? btn("Get newer packages", { act: `/containers/tools/${x.key}/update`, label: `rebuild ${r0.env}`, title: "Built again with the newest packages" }) : "",
             !r0 && x.recorded && x.on_old_setup ? longBtn("Rebuild on the current setup", { crebuild: x.key, title: "Its tools, built on the current setup: a new layer. The old one stays while something uses it." }) : "",
             ...(r0 ? envItems(r0) : [unplaced ? btn("Add to this image", { envplace: unplaced, target: t.target, title: `${unplaced} becomes one of ${t.target}'s environments, on this layer (nothing is built)` }) : "",
-              nameIt ? nameEnvItem(t.target, asked) : "", menuSep, !stop.length ? guardBtn("Remove", { act: x.current ? `DELETE /containers/tools/${x.key}` : `DELETE /docker/layers/${x.id}`, label: `remove ${made || "tools layer"} ${x.key || x.id}`, reload: "1",
-              confirm: `Remove ${made ? `this ${made} layer` : `tools layer ${x.key || x.id}`} (${x.toolsets.join(", ") || "packages"})?${layerGoes(users, projs)}` })
+              nameIt ? nameEnvItem(t.target, asked) : "", menuSep, !stop.length ? guardBtn("Remove", { act: x.current ? `DELETE /containers/tools/${x.key}` : `DELETE /docker/layers/${x.id}?with_above=1`, label: `remove ${made || "tools layer"} ${x.key || x.id}`, reload: "1",
+              confirm: `Remove ${made ? `this ${made} layer` : `tools layer ${x.key || x.id}`} (${x.toolsets.join(", ") || "packages"})?${layerGoes(users, projs)}${!x.current && (x.children || []).length ? ` The ${plural(countLayers(x.children), "layer")} on it go${countLayers(x.children) === 1 ? "es" : ""} too.` : ""}${x.current ? "" : " Containers made from any of them are stopped and deleted."}` })
               : `<button disabled title="${esc(`Kept by ${stop.map((u) => `${u.kind} ${u.name}`).join(", ")}: remove ${stop.length > 1 ? "those" : "that"} first`)}">Remove</button>`])])}</div></td></tr>`);
         x.tweaks.forEach((tw, k) => {
           const tref = `wjtest-tweak:${tw.image}`;
@@ -362,6 +362,20 @@ export function dockerCards(c, inUse = false) {
     // Remove an older base and everything on it: its setups, their project images, and the
     // containers made from any of them (the confirmation counts each).
     const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+    // Removing what's built on a layer: its environment layers (each with those on it) and project
+    // images, for the button's label and its question.
+    const countLayers = (rows) => (rows || []).reduce((n, r) => n + 1 + countLayers(r.children), 0);
+    const projectsIn = (rows) => (rows || []).flatMap((r) => [...(r.projects || []), ...projectsIn(r.children)]);
+    const withWhat = (rows, projects) => {
+      const n = countLayers(rows), p = (projects || []).length + projectsIn(rows).length;
+      const parts = [n ? plural(n, "environment layer") : "", p ? plural(p, "project image") : ""].filter(Boolean);
+      return parts.length ? `Remove (with ${parts.join(", ")})` : "Remove";
+    };
+    const onIt = (rows, projects) => {
+      const n = countLayers(rows), tags = [...(projects || []), ...projectsIn(rows)];
+      return [n ? `: ${plural(n, "environment layer")} (built again when an environment next needs one)` : "",
+        tags.length ? `${n ? "," : ":"} ${plural(tags.length, "project image")} (${tags.join(", ")}: their next runs build them again on the current setup)` : ""].join("");
+    };
     const removeOldBase = (b) => {
       const tags = b.setups.flatMap((st) => st.projects);
       const ctrs = new Set([...mine.filter((r) => String(r.image).replace(/^sha256:/, "").startsWith(b.id)),
@@ -408,9 +422,9 @@ export function dockerCards(c, inUse = false) {
           <td>${st.size ? `${sizeTxt(st.size)} ${when(st.created)}` : ""}</td>
           <td class="${st.current ? "" : "muted"}">${what}</td><td class="acts"><div class="row">${st.id ? startImageBtn(st.current ? `wjtest-${t.target}` : st.id, true) : ""}${st.current ? menu([imageDetailBtn(`wjtest-${t.target}`),
             `<button data-cbrowse="${esc(t.target)}" data-image="">Browse files</button>`, rebuildSetupC(t), deleteCurrentC(t)])
-            : st.id ? menu([imageDetailBtn(st.id), b.id ? makeCurrentC(st.id) : "", menuSep, guardBtn(st.projects.length ? `Remove (with ${st.projects.length} project image${st.projects.length === 1 ? "" : "s"})` : "Remove", {
+            : st.id ? menu([imageDetailBtn(st.id), b.id ? makeCurrentC(st.id) : "", menuSep, guardBtn(withWhat(st.tools, st.projects), {
               act: `DELETE /containers/${t.target}/setups/${st.id}`, label: `remove ${t.target}'s older setup ${st.id}`, reload: "1",
-              confirm: `Remove the older setup image ${st.id}${st.projects.length ? ` and the ${st.projects.length} project image${st.projects.length === 1 ? "" : "s"} still on it (${st.projects.join(", ")}): their next runs build them again on the current setup` : ""}${b.id && !b.current && b.setups.length === 1 ? `, and the older base under it` : ""}?` })]) : ""}</div></td></tr>`);
+              confirm: `Remove the older setup image ${st.id} and everything built on it${onIt(st.tools, st.projects)}${b.id && !b.current && b.setups.length === 1 ? `, and the older base under it` : ""}? Containers made from any of them are stopped and deleted.` })]) : ""}</div></td></tr>`);
         const adding = st.current && !state.where && !inUse;
         toolsRows([...(st.current ? envItemsOn : []), ...othersOn(st.tools)], 3, curS, !adding && !st.projects.length && !(st.current && desktopKids.length));
         const kids = st.projects.map((tag) => byTag.get(tag)).filter(Boolean);
@@ -422,14 +436,19 @@ export function dockerCards(c, inUse = false) {
     });
     // Not built at all yet: its environments still show.
     if (!tree.bases.some((b) => b.setups.some((st) => st.current)) && envItemsOn.length) toolsRows(envItemsOn, 1, false, !tree.unplaced.length);
-    if (othersOn(tree.tools_unplaced).length) {
+    // A setup that's gone: what was built on it can only go, all of it at once (both groups: one call).
+    const goneTools = othersOn(tree.tools_unplaced);
+    const goneMenu = () => (state.where ? "" : menu([guardBtn(withWhat(goneTools, tree.unplaced), {
+      act: `DELETE /containers/${t.target}/gone`, label: `remove what was on ${t.target}'s setup that's gone`, reload: "1",
+      confirm: `Remove everything built on ${t.target}'s setup that's gone${onIt(goneTools, tree.unplaced)}? Containers made from any of them are stopped and deleted.` })]));
+    if (goneTools.length) {
       lines.push(`<tr class="sub d1"><td><span class="ctree">${tree.unplaced.length ? "├" : "└"}</span> ${kindTag("setup")} <span class="muted">one that's gone</span></td>
-        <td></td><td></td><td class="acts"></td></tr>`);
-      toolsRows(othersOn(tree.tools_unplaced), 2, false, !tree.unplaced.length);
+        <td></td><td></td><td class="acts"><div class="row">${goneMenu()}</div></td></tr>`);
+      toolsRows(goneTools, 2, false, !tree.unplaced.length);
     }
     if (tree.unplaced.length) {
       lines.push(`<tr class="sub d1"><td><span class="ctree">└</span> ${kindTag("setup")} <span class="muted">one that's gone</span></td>
-        <td></td><td></td><td class="acts"></td></tr>`);
+        <td></td><td></td><td class="acts"><div class="row">${goneTools.length ? "" : goneMenu()}</div></td></tr>`);
       const kids = tree.unplaced.map((tag) => byTag.get(tag)).filter(Boolean);
       kids.forEach((x, k) => projectRow(x, k === kids.length - 1, 2));
     }

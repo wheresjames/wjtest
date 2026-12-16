@@ -1076,3 +1076,34 @@ def test_the_uis_files_are_asked_for_again_each_time(daemon):
         finally:
             await c.close()
     asyncio.run(go())
+
+
+def test_the_docker_listing_is_kept_until_something_changes(daemon, monkeypatch):
+    """containers_now(): the last listing while nothing changed (no container, lease, hold or
+    job event; no request that changes something) and it's under LISTING_S old; else made again."""
+    made = []
+    monkeypatch.setattr(daemon, "containers", lambda: made.append(1) or {"n": len(made)})
+
+    async def go():
+        assert (await daemon.containers_now())["n"] == 1
+        assert (await daemon.containers_now())["n"] == 1                     # kept
+        daemon._emit("progress", {"ref": "x"})
+        assert (await daemon.containers_now())["n"] == 1                     # not a change of its
+        daemon._emit("container", {"event": "removed"})
+        assert (await daemon.containers_now())["n"] == 2
+        assert (await daemon.containers_now(fresh=True))["n"] == 3           # asked for afresh
+        c, h = await client_for(daemon)
+        try:
+            await c.post("/api/v1/ui/ticket", json={"path": "/api/v1/events"}, headers=h)
+            assert (await daemon.containers_now())["n"] == 3                 # the page's own: not a change
+            await c.post("/api/v1/nope", headers=h)                          # a change (even refused)
+        finally:
+            await c.close()
+        assert (await daemon.containers_now())["n"] == 4
+        monkeypatch.setattr(server, "LISTING_S", 0)
+        assert (await daemon.containers_now())["n"] == 4                     # old: as it is, made again meanwhile
+        await daemon._listing
+        assert (await daemon.containers_now())["n"] == 5                     # what was made meanwhile
+        monkeypatch.setattr(server, "LISTING_STALE_S", 0)
+        assert (await daemon.containers_now())["n"] == 6                     # too old: made first
+    asyncio.run(go())

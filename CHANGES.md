@@ -132,3 +132,51 @@
 - `*` sound = true for macOS machines tried in a VM (mac1, macOS 27): the
   card is the default output, afplay plays and a Core Audio process tap
   records it; leases still resume from saved states
+
+## 1.2.1
+
+- `!` wjtest task --lease takes a target as wjtest test does: a [targets] name
+  of the project's (windows11), env@machine, a machine or node/machine, leased
+  on its environment's layer and the project's
+- `+` Docker page: Remove on an older setup or a tools layer takes everything
+  built on it (tools layers, project images, the containers made from them);
+  "one that's gone" gets Remove for all that was on a removed setup
+  (`DELETE /containers/<target>/gone`, `DELETE /docker/layers/<id>?with_above=1`,
+  providers/container.remove_branch); refused while an alias or a saved layer
+  keeps part of it
+- `!` A page that draws itself again (on wjtestd's events: Machines, Docker…;
+  on a timer: the lab dashboard, Activity, Running) waits while one of its
+  menus is open, instead of closing it under the pointer
+- `!` X11 driver: drag returns half a second after the button comes up, once the
+  window manager has finished the move or resize; a pointer parked at once
+  (park_pointer) took the window into GNOME Shell's hot corner on Ubuntu, which
+  opened the Activities overview
+- `!` PyPI's page: the README's links to the docs, the screenshots and LICENSE
+  work there, made absolute at the release's tag on GitHub when the package is
+  built (hatch_build.py); README.md keeps them relative for GitHub
+- `+` AI agents page: Activity and Permissions in tabs of their own (what agents
+  ask to be allowed above both); each agent says whether it's active now (or when it was
+  last), its project and the command it's running; what it has running links
+  to its pages; what it did lately, and its record (by day) with the wjtest
+  commands it ran and what it was refused, beside its screens and input
+  (daemon/agentlog.py: note(), refused())
+- `+` AI agents page: where each agent runs (the folder its program was started
+  in, its pid and since when, its terminal) and whether its session is still
+  open or has ended; each command's folder in its record. The CLI sends the
+  agent program's process and the command's folder (X-Wjtest-Agent-Process,
+  X-Wjtest-Cwd); wjtestd reads the rest itself, for this computer's agents only;
+  wjtest's own helpers a command starts (relay, guest-progress) aren't listed
+  as an agent's commands, nor shown from records made before; the same command
+  several times in a row shows once, with how many
+- `+` AI agents page: sessions not at work fold into one line each under
+  Earlier, grouped by day (older days folded, remembered); an agent's record
+  loads 100 entries at a time (Show earlier; `GET /agents/log/<agent>?before=`)
+- `*` Pages show sooner: wjtestd keeps the Docker listing (`/containers`, a
+  second or more of `docker image inspect`s) until something changes (Docker's
+  events about wjtest's images and containers, leases, holds, jobs, a request
+  that changes something); older than 15 s it's still answered with at once
+  and made again meanwhile (up to 5 minutes); Machines' dashboard and Running draw
+  this computer's part first and add each paired computer's as it answers
+  ("asking…" before its first answer; drawn again, its last one until the new
+  one comes); Start asks every computer at once; a page taking more
+  than 0.2 s shows a bar along the top, and "Loading…" while it's empty
