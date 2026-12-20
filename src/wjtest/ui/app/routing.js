@@ -5,7 +5,11 @@ import { clearView, NAV_KEEPS, navWhere, whereLink } from "./screentools.js";
 import { ctxSuspend } from "./runningtabs.js";
 import { fillHostActions, viewHub } from "./machines.js";
 import { viewAdd } from "./addmachine.js";
+import { viewAddEnv } from "./addenv.js";
+import { viewAddDevice } from "./adddevice.js";
 import { viewEnvironments } from "./environments.js";
+import { viewNewToolset, viewToolsets } from "./toolsets.js";
+import { showLibNav } from "./library.js";
 import { viewStart } from "./start.js";
 import { actAllOn, viewActivity, viewJob, viewRun } from "./activity.js";
 import { errorsPoll, viewErrors } from "./errors.js";
@@ -19,6 +23,7 @@ import { viewAddContainer } from "./addimage.js";
 import { viewNewBlueprint } from "./newblueprint.js";
 import { viewInstall } from "./install.js";
 import { viewAgents } from "./agents.js";
+import { viewLab } from "./lab.js";
 
 // ---- routing and events -------------------------------------------------------------------
 // Each route() has its number: a page still loading when another is asked for doesn't draw
@@ -52,9 +57,10 @@ export async function route() {
   }
   showWhere();
   {
-    const sect = ["", "machines", "add", "install", "addcontainer"].includes(parts[0] || "") ? ""
+    const sect = ["", "machines", "add", "addenv", "adddevice", "install", "addcontainer"].includes(parts[0] || "") ? ""
       : ["job", "run"].includes(parts[0]) ? "jobs" : ["blueprint", "blueprint-import", "newblueprint"].includes(parts[0]) ? "blueprints" : parts[0];
     if (NAV_KEEPS.includes(sect)) navWhere[sect] = sect === "jobs" && actAllOn() ? "" : where;
+    showLibNav(parts[0] || "");
     document.querySelectorAll(".top a[data-p]").forEach((a) => { a.href = whereLink(NAV_KEEPS.includes(a.dataset.p) ? navWhere[a.dataset.p] || "" : "", a.dataset.p); });
   }
   // Screen shows a computer's own desktop: a remote one's, or this one's from a paired device.
@@ -62,8 +68,7 @@ export async function route() {
   // The Machines page's sidebar: shown on its sections only (viewHub draws it).
   const hub = !parts.length || parts[0] === "machines";
   // Activity's (actSide): its list, and whether something in it is picked (narrow: the list or it).
-  // Old places: the Runs pages are Start's now.
-  // A machine's page, the host's screen: tabs of Running now.
+  // Runs pages are Start's; a machine's page and the host's screen are tabs of Running.
   if (["instance", "container", "screen"].includes(parts[0])) {
     const to = parts[0] === "instance" ? ["running", "vm", ...parts.slice(1)] : parts[0] === "container" ? ["running", "container", ...parts.slice(1)] : ["running", "screen"];
     location.replace(link(to.map(encodeURIComponent).join("/")));
@@ -89,7 +94,7 @@ export async function route() {
     document.body.classList.remove("hub");
   }
   if (activity || starting || settings) document.body.classList.add("hub");
-  const who = `${state.info.user}@${state.info.node}`;            // this user, here: whatever page is shown
+  const who = `${state.info.user}@${state.info.name}`;            // this user, here: whatever page is shown
   document.getElementById("node").textContent = who;
 
   document.body.classList.toggle("running", parts[0] === "running");
@@ -108,16 +113,17 @@ export async function route() {
     if (!$main.children.length) $main.innerHTML = '<div class="pgload"><span class="pgspin" aria-hidden="true"></span>Loading…</div>';
   }, LOADING_MS) : 0;
   state.view = view;
-  const navView = ["add", "install", "addcontainer", "addown", "machines"].includes(state.view) ? "" : state.view;
+  const navView = ["add", "addenv", "adddevice", "install", "addcontainer", "addown", "machines"].includes(state.view) ? "" : state.view;
   document.querySelectorAll(".top a[data-v]").forEach((a) => a.classList.toggle("on", a.dataset.v.split(" ").includes(navView)));
 
   document.querySelectorAll(".menu.open").forEach((m) => m.classList.remove("open"));
   fitNav();
-  // Old places (bookmarks): Sharing, Downloads and System are Settings' sections now.
-  const moved = parts[0] === "nodes" ? whereLink("", "settings/remote") : parts[0] === "people" ? link("settings/access")
-    : parts[0] === "node" && parts[1] === "devices" ? link("settings/devices") : parts[0] === "node" ? link("settings/system")
+  // Bookmarked addresses lead to where those pages are: remote computers, who may use a computer
+  // and paired browsers on the Lab; Downloads and System in Settings.
+  const moved = parts[0] === "nodes" ? whereLink("", "lab") : parts[0] === "people" ? link("lab")
+    : parts[0] === "node" && parts[1] === "devices" ? link("lab/browsers") : parts[0] === "node" ? link("settings/system")
       : parts[0] === "downloads" ? link("settings/storage")
-        : parts[0] === "sharing" ? (!parts[1] ? whereLink("", "settings/remote") : link(`settings/${{ people: "access", devices: "devices", screen: "access" }[parts[1]] || "remote"}`)) : "";
+        : parts[0] === "sharing" ? (parts[1] === "devices" ? link("lab/browsers") : parts[1] ? link("lab") : whereLink("", "lab")) : "";
   if (moved) { location.replace(moved); return; }
   try {
     if (parts[0] === "settings") await viewSettings(parts[1] || "", parts[2] || "");
@@ -129,13 +135,19 @@ export async function route() {
     else if (parts[0] === "running") await viewRunning(parts[1] || "", parts[2] || "", parts[3] || "", { again: !byHash && shownTab !== "", shownTab });
     else if (parts[0] === "errors") await viewErrors();
     else if (parts[0] === "agents") await viewAgents(parts[1] || "");
+    else if (parts[0] === "lab") await viewLab(parts[1] || "", parts[2] || "");
     else if (parts[0] === "add") await viewAdd();
+    else if (parts[0] === "addenv") await viewAddEnv(parts[1] || "");
+    else if (parts[0] === "adddevice") await viewAddDevice();
     else if (parts[0] === "blueprints") await viewBlueprints();
     else if (parts[0] === "blueprint") await viewBlueprint(parts[1], parts[2] || "files");
     else if (parts[0] === "newblueprint") await viewNewBlueprint();
     else if (parts[0] === "addown") await viewNewBlueprint(true);
     else if (parts[0] === "blueprint-import") await viewImport(parts[1]);
-    else if (parts[0] === "environments") await viewEnvironments(parts[1] || "");
+    else if (parts[0] === "environments") await viewEnvironments(parts[1] || "", parts[2] || "");
+    else if (parts[0] === "newenv") await viewEnvironments("", "new");
+    else if (parts[0] === "toolsets") await viewToolsets(parts[1] || "", parts[2] || "");
+    else if (parts[0] === "newtoolset") await viewNewToolset();
     else if (parts[0] === "addcontainer") await viewAddContainer(parts[1] || "");
     else if (parts[0] === "install") await viewInstall(parts[1]);
     else if (parts[0] === "screenpop") await viewScreenPop(parts[1] || "", parts[2] || "", parts[3] || "");

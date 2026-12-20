@@ -470,7 +470,7 @@ def test_starting_a_container_from_an_image(daemon, monkeypatch):  # noqa: F811
     def run(cmd, **kw):
         calls.append(cmd)
         return sp.CompletedProcess(cmd, 0, "", "")
-    monkeypatch.setattr(util, "engine", lambda: "docker")
+    monkeypatch.setattr(util, "engine", lambda any_mode=False: "docker")
     monkeypatch.setattr(server.subprocess, "run", run)
 
     async def go():
@@ -906,7 +906,7 @@ def test_what_was_on_a_setup_thats_gone_goes_in_one(daemon, monkeypatch):  # noq
     rows = [{"full": "sha256:" + "e" * 64, "parent": "4" * 12, "tweaks": []},          # its setup is gone
             {"full": "sha256:" + "a" * 64, "parent": "5" * 12, "tweaks": []}]          # on the current one
     got = []
-    monkeypatch.setattr(util, "engine", lambda: "docker")
+    monkeypatch.setattr(util, "engine", lambda any_mode=False: "docker")
     monkeypatch.setattr(cp, "project_images", lambda e, t: [])
     monkeypatch.setattr(cp, "dangling_images", lambda e: [])
     monkeypatch.setattr(cp, "layer_tree", lambda e, t, p, d=None: {**tree, "bases": [dict(b) for b in tree["bases"]]})

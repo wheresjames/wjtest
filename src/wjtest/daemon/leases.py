@@ -36,6 +36,7 @@ GRACE_S = 10 * 60
 WARN_S = 5 * 60
 PER_USER = 3
 STARVE_S = 10 * 60        # a request waiting this long for memory holds back every later one that needs memory
+FRESH_S = 60             # a lease granted this recently: its VM may not have taken its memory yet
 STOP_S = 10 * 60          # how long a released instance's slot waits for it to stop, at most
 
 
@@ -62,6 +63,7 @@ class Lease:
     warned: list[str] = field(default_factory=list)
     info: dict = field(default_factory=dict)   # e.g. ssh port, display, job ids
     slot: str = ""         # a limited kind of target ("macos": at most `slots["macos"]` at once)
+    waiting: str = ""      # queued: what it waits for, in words ("" once granted)
 
     @property
     def ref(self) -> str:
@@ -71,6 +73,8 @@ class Lease:
             return name if self.instance == "default" else f"{name}/{self.instance}"
         if kind == "host":                 # the node's own screen (hostscreen.py)
             return f"host-{name}"
+        if kind == "device":               # a device (devicelease.py): host/<serial> once it runs
+            return self.info.get("ref") or (f"host/{name[6:]}" if name.startswith("phone/") else f"{name}/{self.instance}")
         return name
 
     @property
@@ -126,6 +130,10 @@ class Leases:
         self.grace_s = GRACE_S                         # a heartbeat lease's, after its last heartbeat
         self.on_change = on_change or (lambda lease: None)
         self.agent_rule: Callable[[str, str, bool], float] | None = None    # agents.check_lease
+        # Memory taken outside leases, counted in the budget (the Android devices running on this
+        # computer: Daemon sets it), and the computer's free memory now (None: not checked).
+        self.outside_mb: Callable[[], int] = lambda: 0
+        self.free_mb: Callable[[], int | None] = lambda: None
         # How many VMs an agent has at once (agents.vm_limit): one more waits for one to end.
         self.agent_vms: Callable[[], int] | None = None
         self.all: dict[str, Lease] = {}
@@ -141,8 +149,13 @@ class Leases:
     def current(self) -> list[Lease]:
         return sorted((x for x in self.all.values() if x.state != RELEASED), key=lambda x: x.seq)
 
-    def used_mb(self) -> int:
+    def leases_mb(self) -> int:
+        """The memory the active leases take (each its VM's or container's size)."""
         return sum(x.mem_mb for x in self.active())
+
+    def used_mb(self) -> int:
+        """wjtest's memory in use: its leases' and what runs outside them (outside_mb)."""
+        return self.leases_mb() + self.outside_mb()
 
     def slot_free(self, slot: str) -> bool:
         if not slot or slot not in self.slots:
@@ -154,8 +167,8 @@ class Leases:
 
     @staticmethod
     def agent_of(lease: Lease) -> str:
-        """The AI agent whose VM a lease is, or ""."""
-        return (lease.info.get("client") or {}).get("agent") or "" if lease.target.startswith("qemu:") else ""
+        """The AI agent whose VM or Android device a lease is, or ""."""
+        return (lease.info.get("client") or {}).get("agent") or "" if lease.target.startswith(("qemu:", "device:")) else ""
 
     def agent_full(self, agent: str) -> bool:
         if not agent or not self.agent_vms:
@@ -196,7 +209,7 @@ class Leases:
         now = self.clock()
         lid = "l-" + secrets.token_hex(3)
         if instance is None:
-            instance = lid if target.startswith("qemu:") else ""
+            instance = lid if target.startswith(("qemu:", "device:")) else ""
         lease = Lease(id=lid, target=target, instance=instance, user=user, kept=kept,
                       mem_mb=mem_mb, seq=next(self._seq), created=now, last_active=now,
                       idle_s=None if kept else idle_s, max_s=None if kept else max_s,
@@ -206,9 +219,10 @@ class Leases:
         if CLIENT.get():
             # The client that asked: the jobs that start and stop it later group with its own.
             lease.info.setdefault("client", dict(CLIENT.get()))
-        # The same holder asking again for what they hold (`wjtest vm up` twice) gets it back.
+        # The same holder asking again for what they hold (`wjtest vm up` twice) gets it back;
+        # not another process of theirs that holds it (two runs on one phone: one at a time).
         same = next((x for x in self.current() if x.key == lease.key and lease.instance), None)
-        if same and same.user == user:
+        if same and same.user == user and same.info.get("pid") == lease.info.get("pid"):
             same.last_active = now
             return same, []
         # An AI agent's VMs: so many at once, for so long (agents.py).
@@ -297,6 +311,11 @@ class Leases:
         # STARVE_S, nothing later takes memory until it fits (a big VM isn't starved by small ones).
         now = self.clock()
         starving = False
+        # The computer's free memory, less what leases granted lately (this pass's too) are
+        # about to take: a VM takes its memory over its first minute.
+        free = self.free_mb()
+        if free is not None:
+            free -= sum(x.mem_mb for x in self.active() if x.granted and now - x.granted < FRESH_S)
         waiting_targets: set[str] = set()
         waiting_keys: set[str] = set()
         waiting_slots: set[str] = set()
@@ -317,11 +336,22 @@ class Leases:
                 continue
             if starving and lease.mem_mb > 0:
                 continue
-            if self.used_mb() + lease.mem_mb > self.capacity_mb:
+            used = self.used_mb()
+            short = (f"wjtest's memory: {used} of {self.capacity_mb} MB in use, it needs {lease.mem_mb} MB"
+                     if used + lease.mem_mb > self.capacity_mb
+                     else f"the computer's free memory: {max(free, 0)} MB, it needs {lease.mem_mb} MB"
+                     if free is not None and lease.mem_mb > free else "") if lease.mem_mb > 0 else ""
+            if short:
+                if lease.waiting != short:
+                    lease.waiting = short
+                    self.on_change(lease)
                 waiting_targets.add(lease.target)
                 if now - lease.created >= STARVE_S:
                     starving = True
                 continue
+            if free is not None:
+                free -= lease.mem_mb
+            lease.waiting = ""
             lease.state = ACTIVE
             lease.granted = self.clock()
             lease.last_active = lease.granted

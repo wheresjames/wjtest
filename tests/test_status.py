@@ -276,3 +276,16 @@ def test_sections_count_everything_once_as_every_badge_shows_it(daemon):
     assert st["sections"]["physical"] == {"run": 0, "building": 0}
     reg = next(x for x in st["running"] if x.get("container") == "wjtest-registry-dockerhub")
     assert reg["ref"] == "registry-dockerhub" and reg["service"] is True
+
+
+def test_android_devices_on_the_computer_itself_count_as_physical_and_are_listed(daemon, monkeypatch):
+    """A device running here (mobile/android.py) is in use on Physical: its badge counts it, and
+    /status lists it (the dashboards' lines), its holder as the status's other names are."""
+    from wjtest.mobile import android
+    monkeypatch.setattr(android, "host_devices", lambda layout=None: [
+        {"serial": "emulator-5600", "device": "android-35", "holder": "bob", "started": 5.0, "kept": "", "window": False}])
+    st = daemon.status.summary()
+    assert st["sections"]["physical"]["run"] == 1
+    assert st["devices"] == [{"serial": "emulator-5600", "device": "android-35", "holder": "bob", "started": 5.0,
+                              "kept": "", "window": False}]
+    assert daemon.counts(False)["hardware"] == 1

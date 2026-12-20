@@ -10,6 +10,7 @@ from .. import __version__, config
 from ..catalog import guests
 from ..host import hostos
 from .. import project, ui
+from .. import util
 
 USAGE = """\
 usage: wjtest <command> [args]
@@ -25,12 +26,13 @@ Any project, no wjtest.toml needed (wjtest run --help for all options):
   recipes [list] | recipes add URL [--name N] | recipes update|remove NAME | recipes show NAME
                                   recipes, and pack repositories (their recipes are N:<name>)
   shell <run>                     a shell in what a run kept (--keep, --keep-failed)
-  term --on T [--keep] [--desktop] [--copy] [--root] [-- command]
+  term --on T [--keep] [--desktop] [--copy|--map|--no-map] [--root] [-- command]
+  term --on NODE [--map|--copy] [--shell S] [-- command]
                                   a shell in a container (a target, or an image: debian:13) with this
                                   folder mapped in at the same path; removed on exit unless
                                   --keep (the same folder comes back to it); --desktop: its
                                   desktop too (the Docker page shows it, apps open there)
-  term --on VM [--copy] [--keep] [--map nfs|webdav|sync] [-- command]
+  term --on VM [--copy|--map [nfs|webdav|sync]|--no-map] [--keep] [-- command]
                                   a shell in a fresh VM (a machine, env@vm:machine or an alias:
                                   win11-msys2) in this folder: mapped in (Windows: W:; Linux,
                                   macOS: ~/work/<name>; from another computer over SSH) or with
@@ -45,18 +47,49 @@ Any project, no wjtest.toml needed (wjtest run --help for all options):
   registry status|start|stop|clean
                                   the Docker Hub mirror VMs pull through (runs with
                                   --packages docker; 10.0.2.2:5000 in a VM)
+  licenses [list] | accept <id> | withdraw <id>
+                                  licences a toolset needs accepted first (android-sdk: Google's
+                                  Android SDK licence); the user's to accept, once per computer
+  toolset [list [--custom]] | show <id> | add <id> --from FILE.toml [--script FILE]... | review <id> | remove <id>
+                                  the toolsets environments are made of: wjtest's and this
+                                  computer's own ([toolsets.<id>]; reviewed before one is built here)
+  hostenv [list] | build <env> [toolset...] | run <env> -- <cmd> | rm <name>... | clean
+                                  environments on this computer: toolsets from conda-forge in a
+                                  folder of wjtest's, apart from the computer's own tools
+
+Android (an emulator in a Linux VM: android-35@vm:<machine>; docs/mobile.md):
+  android lease android-35@vm:<machine> [--headless] [--keep]
+                                  a fresh VM with the android-emulator environment and its device
+                                  started (in its desktop unless --headless); prints the VM's ref
+  android shot <ref> [-o FILE]    the device's screen (adb), <ref> the VM's
+  android tap <ref> X Y | android swipe <ref> X Y X2 Y2 | android text <ref> TEXT
+  android key <ref> KEY...        back, home, app_switch, enter, delete, power, volume_up, ...
+  android elements <ref> [--all] | android find <ref> TEXT [--tap]
+                                  the device's UI tree (uiautomator): what's on screen, where
+  android install <ref> APK | android start <ref> PACKAGE [ACTIVITY] | android stop <ref> PACKAGE
+  android log <ref> [PACKAGE]     logcat (the package's, if given)
+  android adb <ref> -- ARGS...    adb, for the device in that VM
+  android seen | android add NAME SERIAL [--no-awake] [--no-tidy] | android set NAME | android remove NAME
+                                  a phone plugged into this computer, joined as host/NAME
+                                  another computer's: <node>/host/<serial or name> as <ref>,
+                                  --node NODE for list, seen, add, set, remove and kept
 
 A project's tests (run here, in the project's directory; results in <project>/.wjtest/):
   test [target...] [--containers|--vms] [--only C1,C4]
                                   the project's checks on its targets, end to end: [targets]'s
                                   containers (built and checked side by side) then its machines
-                                  (one after another: a fresh lease, deploy, check, release), or
+                                  (one after another: a fresh lease, deploy, check, release) and
+                                  Android devices (the APK built once; each device started,
+                                  checked, stopped), or
                                   only the ones named (docker:<name>, vm:<name> to say which);
                                   one run, one report. Containers: --watch, --rebuild; machines:
                                   --keep-failed, --emulated, --node N, --auto
-  deploy <ref>                    copy the project over, build, install
+  deploy <ref>                    copy the project over, build, install; an Android device
+                                  (host/<serial>, <node>/host/<serial>): [deploy.android]'s APK
+                                  built here, installed and started
   check <ref> [--only C1,C4] [--repeat N]
-                                  the project's checks on a running, held instance
+                                  the project's checks on a running, held instance; on an
+                                  Android device, [check.android]'s
   task [--lease] <name> <ref> [args...]   a project task from wjtest.toml ([tasks.<name>]); --lease: on a
                                   fresh lease of the machine, deployed first, released after
   prepare <machine> [--force]     build the project's layer ([prepare]) on the machine; lease
@@ -205,8 +238,9 @@ Using instances:
                                   and check it as a run): what the UI's Start does
 
 Remote nodes; refs there start with the node: lab1/ubuntu-gnome:
-  pair <host> [--name N]          pair with a node: it's allowed there after comparing the
-                                  6-digit code shown here
+  scan                            the computers visible on this network (share visible there)
+  pair <host> [--name N]          pair with a node made visible: it's allowed there after
+                                  comparing the 6-digit code shown here
   pair <pairing code>             pair with a code made on the node (wjtest paired code): at once
   node list | rm <name>           the nodes this computer uses, and what each lets it do
   node update <name> [--now]      send this computer's wjtest to a node (control of it): it
@@ -215,12 +249,15 @@ Remote nodes; refs there start with the node: lab1/ubuntu-gnome:
   cert rotate                     a new key and certificate (pair again everywhere)
   share [on|off|status]           remote access to this computer (ports 7311, 7312 for pairing);
                                   off keeps the paired computers
+  share visible [<time>|off] [--node N]
+                                  visible for 10 minutes (or the time given): found by scans,
+                                  and requests to pair are taken; ends once one is paired
 Where tests run (a plain machine name is placed; `<computer>/<machine>` or --node pins it):
   locations [MACHINE...]          this machine and the remote computers, in the preferred order,
                                   with free memory, slots and what's built (or the machines named)
   locations order NAME...         set the preferred order (`local` is this machine)
   where MACHINE... [--emulated]   where each would run now, and why the others were skipped
-The web UI on the local network (a phone, another computer; paired devices only):
+The web UI on the local network (a phone, another computer; paired browsers only):
   lan [on|off|status] [--port N]  turn it on or off (HTTPS, port 7314 by default)
   pair                            a one-time QR code (10 minutes) to pair a phone with
 The machine's own screen in the UI's Screen page (wjtestd relays its VNC server):
@@ -296,8 +333,8 @@ used, which resets to the current image.
 # (test, deploy, check, task) run here, holding what they use through wjtestd.
 DAEMON_COMMANDS = {"vm", "container"}
 CLIENT_COMMANDS = {"lease", "leases", "release", "extend", "jobs", "job", "cancel", "ui", "tray", "widget", "daemon",
-                   "service", "relay", "dev"}
-NODE_COMMANDS = {"node", "paired", "settings", "id", "cert", "lan", "share", "locations", "where", "pair", "screen"}
+                   "service", "relay", "relay-run", "dev"}
+NODE_COMMANDS = {"node", "paired", "settings", "id", "cert", "lan", "share", "locations", "where", "pair", "scan", "screen"}
 LOCAL = False   # --local: no wjtestd at all (no holds); also how wjtestd runs its jobs
 REUSE = ""      # vm up --reuse exact|more
 
@@ -528,6 +565,21 @@ def _main(argv: list[str]) -> int:
         if argv[:1] == ["compare"]:
             from . import screencmds
             return screencmds.compare_command(argv[1:])
+        if argv[:1] == ["licenses"]:
+            from . import licensecmds
+            return licensecmds.command(argv[1:])
+        if argv[:1] == ["toolset"]:
+            from . import toolsetcmds
+            return toolsetcmds.command(argv[1:])
+        if argv[:1] == ["hostenv"]:
+            from . import hostenvcmds
+            return hostenvcmds.command(argv[1:])
+        if argv[:1] == ["_hostrun"] and len(argv) == 2:        # a node's wjtestd: a run's command here
+            from ..run import nodehost
+            return nodehost.hostrun(argv[1])
+        if argv[:1] == ["android"]:
+            from . import androidcmds
+            return androidcmds.command(argv[1:], config.Layout())
         if argv[:2] == ["container", "ps"]:
             from . import containercmds
             return containercmds.ps(argv[2:], config.Layout())
@@ -605,6 +657,10 @@ def _main(argv: list[str]) -> int:
         if argv[:1] == ["agent"] or argv[:1] == ["agent-info"]:
             from . import agentcmds
             return (agentcmds.agent if argv[0] == "agent" else agentcmds.agent_info)(argv[1:], config.Layout())
+        if argv[:1] == ["ssh"] and len(argv) > 1 and "host/" in argv[1]:
+            from . import devicecmds
+            if devicecmds.at(argv[1], config.Layout()):
+                return devicecmds.ssh(argv[1], argv[2:], config.Layout())
         if argv and (argv[0] in ("click", "type", "key") or argv[0] == "shot" and not LOCAL):
             from . import screencmds
             if LOCAL:
@@ -667,7 +723,7 @@ def dispatch(argv: list[str]) -> int:
         return 0
     if cmd == "clean":
         # Deletes things: anything it doesn't know (--help among them) stops it.
-        p = argparse.ArgumentParser(prog="wjtest clean", description="Remove wjtest's downloads (cloud images, "
+        p = util.Parser(prog="wjtest clean", description="Remove wjtest's downloads (cloud images, "
                                     "installer ISOs; built machines keep working) and with --all its container "
                                     "target images.")
         p.add_argument("--all", action="store_true", help="also remove the container target images")
@@ -696,7 +752,7 @@ def dispatch(argv: list[str]) -> int:
         return machinecmds.targets(project.need(), layout, build="--build" in rest)
     if cmd == "prepare":
         from ..catalog import prepare
-        p = argparse.ArgumentParser(prog="wjtest prepare")
+        p = util.Parser(prog="wjtest prepare")
         p.add_argument("machine")
         p.add_argument("--force", action="store_true", help="build it again even if it exists")
         a = p.parse_args(rest)
@@ -748,7 +804,7 @@ def dispatch(argv: list[str]) -> int:
                    "tools <name> <toolset>... | save <container> | alias <target> <name>... | unalias <name>... | aliases")
         return container.manage(rest[0], rest[1:])
     if cmd == "open":
-        p = argparse.ArgumentParser(prog="wjtest open", description="Bring something into a running VM (or "
+        p = util.Parser(prog="wjtest open", description="Bring something into a running VM (or "
                                     "container:<name>): a repository cloned in, a web page opened in its browser, a "
                                     "file or folder copied in (installed, opened, or installed and checked), or the "
                                     "folder it was started with mounted.")
@@ -783,39 +839,52 @@ def dispatch(argv: list[str]) -> int:
         runcore.LOCAL = LOCAL          # deploy and check are recorded runs: none without wjtestd
         if cmd == "deploy":
             proj = project.need()
+            from ..mobile import projectapp
+            if dev := projectapp.ref_place(rest[0] if rest else None, layout):
+                return projectapp.deploy(dev, proj, layout)
             with hold_instance(rest[0] if rest else None, f"{proj.name} deploy"):
                 guestcmds.deploy(rest[0] if rest else None, proj, layout)
             return 0
         if cmd == "check":
-            p = argparse.ArgumentParser(prog="wjtest check", description="The project's checks on a running "
+            p = util.Parser(prog="wjtest check", description="The project's checks on a running "
                                         "held instance (after wjtest deploy <ref>). On every target, each on a "
                                         "fresh lease: wjtest test.")
-            p.add_argument("guest", help="the running instance (<machine>/<name>, <node>/<machine>/<name>)")
+            p.add_argument("guest", help="the running instance (<machine>/<name>, <node>/<machine>/<name>), "
+                           "or an Android device (host/<serial>, <node>/host/<serial>)")
             p.add_argument("--only", help="only these checks, e.g. C1,C4")
             from .testcmd import repeat_count
             p.add_argument("--repeat", type=repeat_count, default=1, metavar="N",
                            help="run them N times: a flaky check shows as passed k of N")
             a = p.parse_args(rest)
             proj = project.need()
+            from ..mobile import projectapp
+            if dev := projectapp.ref_place(a.guest, layout):
+                if a.only or a.repeat > 1:
+                    ui.die("--only and --repeat: a machine's checks; a device's are I1-I5 and [check.android] command",
+                           ui.USAGE)
+                return projectapp.check(dev, proj, layout)
             with hold_instance(a.guest, f"{proj.name} check"):
                 return guestcmds.check(a.guest, proj, layout, a.only, repeat=a.repeat)
         if cmd == "shot":
-            p = argparse.ArgumentParser(prog="wjtest shot")
+            p = util.Parser(prog="wjtest shot")
             p.add_argument("guest")
             p.add_argument("-o", "--output", help="the PNG to write (default: ./<instance>-<time>.png)")
             a = p.parse_args(rest)
             guestcmds.shot(a.guest, layout, a.output)
             return 0
         if cmd == "ssh":
-            from .clientcmds import touch
-            touch(rest[0] if rest else None, layout)
-            return guestcmds.ssh(rest[0] if rest else None, rest[1:], layout)
+            from .clientcmds import touching
+            with touching(rest[0] if rest else None, layout):
+                return guestcmds.ssh(rest[0] if rest else None, rest[1:], layout)
         if cmd == "cp":
             rec = "-r" in rest
             args = [a for a in rest if a != "-r"]
             if len(args) != 2:
                 ui.die("wjtest cp [-r] <src> <dest>")
-            return guestcmds.cp(args[0], args[1], layout, rec)
+            from .clientcmds import touching
+            remote = next((x for x in args if ":" in x and "/" in x.split(":", 1)[0]), None)    # <ref>:<path>
+            with touching(remote, layout):
+                return guestcmds.cp(args[0], args[1], layout, rec)
         if cmd == "task":
             from ..run import core as runcore
             runcore.LOCAL = LOCAL

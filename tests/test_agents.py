@@ -243,6 +243,114 @@ def test_an_agents_vms_are_few_and_for_a_while(layout):
     asyncio.run(go())
 
 
+# ---- Android devices and phones ------------------------------------------------------------------
+
+def phone_here(monkeypatch, name="galaxy", serial="R5CT1"):
+    from wjtest.mobile import phones
+    monkeypatch.setattr(phones, "find", lambda which, layout=None: {"name": name, "serial": serial} if which in (name, serial) else None)
+
+
+def test_an_agents_android_commands(layout, monkeypatch):
+    from wjtest.mobile import android
+    phone_here(monkeypatch)
+    n = agents.needs
+    for line in ("android add galaxy R5CT1", "android set galaxy --tidy off", "android remove galaxy",
+                 "android pair 192.0.2.20:37099 123456"):
+        assert [x[0] for x in n(line.split())] == ["admin"], line
+    for line in ("android tap host/galaxy 10 20", "android shot host/galaxy", "android hold galaxy", "shot host/galaxy",
+                 "click host/R5CT1 1 2", "run --on android@host/galaxy -- true"):
+        assert [x[0] for x in n(line.split())] == ["screen"], line
+    assert n("android down host/emulator-5600".split()) == [("others", "device:emulator-5600",
+                                                              "stopping the device host/emulator-5600, which it didn't start")]
+    assert [x[:2] for x in n("android install host/emulator-5600 app.apk".split())] == [("others", "device:emulator-5600")]
+    for line in ("android shot host/emulator-5600", "android elements host/emulator-5600", "android find host/emulator-5600 OK",
+                 "android log host/emulator-5600", "android lease android-35@host", "android up host", "android list",
+                 "android kept", "lab1/host/emulator-5600", "android tap lab1/host/emulator-5600 1 2"):
+        assert n(line.split()) == [], line
+    assert [x[:2] for x in n("android find host/emulator-5600 OK --tap".split())] == [("others", "device:emulator-5600")]
+    assert [x[0] for x in n("android lease android-35@host --kept notes".split())] == ["keep"]
+    assert [x[:2] for x in n("android kept forget notes".split())] == [("others", "kept:notes")]
+    # Its own device it uses and stops; another's, it asks.
+    monkeypatch.setattr(agents, "_daemon_leases", lambda lay: [])
+    held = {"emulator-5600": ME, "emulator-5602": OTHER}
+    monkeypatch.setattr(android, "host_device", lambda which, layout=None: {"holder": held[which]} if which in held else None)
+    agents.check("android down host/emulator-5600".split(), layout, ME)
+    agents.check("android tap host/emulator-5600 1 2".split(), layout, ME)
+    with pytest.raises(agents.NotAllowed, match="agent allow others "):
+        agents.check("android down host/emulator-5602".split(), layout, ME)
+    with pytest.raises(agents.NotAllowed, match="agent allow screen "):
+        agents.check("android tap host/galaxy 1 2".split(), layout, ME)
+    with pytest.raises(agents.NotAllowed, match="agent allow admin "):
+        agents.check("android remove galaxy".split(), layout, ME)
+    # A device a lease of its own started (wjtest lease android-35@host): its own.
+    monkeypatch.setattr(agents, "_daemon_leases", lambda lay: [{"info": {"client": {"agent": ME}, "serial": "emulator-5604"}}])
+    agents.check("android down host/emulator-5604".split(), layout, ME)
+    agents.check("android remove galaxy".split(), layout, "")                  # a person: anything
+
+
+def test_wjtestd_holds_agents_to_their_own_devices(layout, monkeypatch):
+    phone_here(monkeypatch)
+
+    async def go():
+        d = server.Daemon(layout, capacity_mb=64000, ui_port=0)
+        c, h = await client_for(d)
+        me = {**h, **ON}
+
+        async def code(method, path, **kw):
+            r = await c.request(method, "/api/v1" + path, headers=me, **kw)
+            return r.headers.get("X-Wjtest-Code") == "refused"
+        try:
+            token = CLIENT.set({"agent": ME})
+            mine, _ = d.leases.request("device:android-35", d.user, info={"serial": "emulator-5600"})
+            CLIENT.reset(token)
+            d.leases.request("device:android-35", d.user, info={"serial": "emulator-5602"})
+            assert d.agent_owns(ME, "device:emulator-5600") and not d.agent_owns(ME, "device:emulator-5602")
+            # Its own: used and stopped without asking (what the device says then is another matter).
+            for method, path in (("POST", "/host-devices/emulator-5600/input"), ("POST", "/host-devices/emulator-5600/shell"),
+                                 ("DELETE", "/host-devices/emulator-5600"), ("GET", "/host-devices/emulator-5602/elements"),
+                                 ("GET", "/phones"), ("POST", "/nodes/n1/host-devices")):
+                assert not await code(method, path, json={}), path
+            # Another's, a phone, the phones themselves and another's kept device: asked.
+            for method, path in (("POST", "/host-devices/emulator-5602/input"), ("DELETE", "/host-devices/emulator-5602"),
+                                 ("POST", "/host-devices/R5CT1/input"), ("GET", "/host-devices/R5CT1/screenshot"),
+                                 ("POST", "/phones"), ("PATCH", "/phones/galaxy"), ("DELETE", "/phones/galaxy"),
+                                 ("DELETE", "/host-devices/kept/notes")):
+                assert await code(method, path, json={}), path
+            token = CLIENT.set({"agent": ME})                # started by it, made by another: still another's
+            d.leases.request("device:android-35", d.user, info={"serial": "emulator-5604", "kept": "notes"})
+            CLIENT.reset(token)
+            assert await code("DELETE", "/host-devices/kept/notes")
+            agents.made(layout, ME, "kept:notes")
+            assert not await code("DELETE", "/host-devices/kept/notes")
+        finally:
+            await c.close()
+    asyncio.run(go())
+
+
+def test_an_agents_devices_count_with_its_vms(layout):
+    async def go():
+        from wjtest.daemon import devicelease
+        d = server.Daemon(layout, capacity_mb=64000, ui_port=0)
+        d.leases.per_user = 0
+        config.set_setting("agents", "max_vms", "1")
+        token = CLIENT.set({"agent": ME})
+        vm, _ = d.leases.request(f"qemu:{M}", "u")
+        device, _ = d.leases.request("device:android-35", "u")
+        assert (vm.state, device.state) == ("active", "queued")                # one at a time, a device too
+        with pytest.raises(agents.NotAllowed, match="the phone R5CT1"):
+            d.leases.request("device:phone/R5CT1", "u", instance="phone")
+        # A kept device keeps its state with no end: the user's to allow.
+        from wjtest.daemon.common import Caller
+        who = Caller(user="u", admin=False)
+        with pytest.raises(agents.NotAllowed, match="agent allow keep "):
+            devicelease.ask(d, who, {"target": "device:android-35", "kept": "notes"})
+        agents.allow(layout, "keep", 60)
+        devicelease.ask(d, who, {"target": "device:android-35", "kept": "notes"})
+        assert agents.owns(layout, ME, "kept:notes")
+        CLIENT.reset(token)
+    asyncio.run(go())
+
+
 # ---- the command line -----------------------------------------------------------------------------
 
 def last_json(capsys) -> dict:
@@ -437,7 +545,7 @@ def test_a_session_from_the_agent_program_above(monkeypatch):
 def test_agent_info(capsys):
     assert cli.main(["--json", "agent-info"]) == 0
     d = last_json(capsys)["data"]
-    assert {"agent", "limits", "permissions", "machines", "containers", "environments", "guide"} <= set(d)
+    assert {"agent", "limits", "permissions", "machines", "containers", "environments", "android", "guide"} <= set(d)
     assert any(m["name"] == M for m in d["machines"])
 
 
@@ -634,7 +742,7 @@ def test_an_agents_containers_are_few_and_end(layout, monkeypatch, capsys):
         return subprocess.CompletedProcess(cmd, 0, "", "")
     monkeypatch.setattr(subprocess, "run", run)
     from wjtest import util
-    monkeypatch.setattr(util, "engine", lambda: "docker")
+    monkeypatch.setattr(util, "engine", lambda any_mode=False: "docker")
     agents.made_container(layout, ME, "c1", "id1")
     agents.made_container(layout, ME, "c2", "id2")
     agents.made_container(layout, ME, "gone-already", "id0")
@@ -666,7 +774,7 @@ def test_cleanup_ends_only_what_is_its(layout, monkeypatch, capsys):
     monkeypatch.setattr(agentcmds.agents, "live_containers", lambda lay, e, agent="": [
         x for x in [{"name": "c1", "agent": ME}, {"name": "c2", "agent": OTHER}] if not agent or x["agent"] == agent])
     from wjtest import util
-    monkeypatch.setattr(util, "engine", lambda: "docker")
+    monkeypatch.setattr(util, "engine", lambda any_mode=False: "docker")
     sent = []
 
     def request(self, method, path, *a, **k):
@@ -674,16 +782,21 @@ def test_cleanup_ends_only_what_is_its(layout, monkeypatch, capsys):
             return {"/jobs?limit=200": [{"id": "j-1", "state": "running", "agent": ME}, {"id": "j-2", "state": "running"},
                                          {"id": "j-3", "state": "running", "agent": ME, "argv": ["vm", "down", "m/l-9"]}],
                     "/runs?limit=200": [{"id": "r-1", "kept": {"x": 1}, "agent": OTHER}, {"id": "r-2", "kept": {"x": 1}, "agent": ME}],
-                    "/leases": [{"id": "l-1", "ref": "m/l-1", "info": {"client": {"agent": ME}}}, {"id": "l-2", "ref": "m/l-2", "info": {}}]}[path]
+                    "/leases": [{"id": "l-1", "ref": "m/l-1", "info": {"client": {"agent": ME}}}, {"id": "l-2", "ref": "m/l-2", "info": {}},
+                                {"id": "l-3", "ref": "device:android-35/l-3", "target": "device:android-35",
+                                 "info": {"client": {"agent": ME}, "serial": "emulator-5600"}}]}[path]
         sent.append((method, path))
         return {}
     monkeypatch.setattr(Client, "request", request)
     monkeypatch.setenv("WJTEST_AGENT", ME)
     assert cli.main(["--json", "agent", "cleanup", "--dry-run"]) == 0 and not sent
-    assert {x["name"] for x in last_json(capsys)["data"]["would_delete"]} == {"j-1", "r-2", "m/l-1", "c1"}
+    would = last_json(capsys)["data"]["would_delete"]
+    assert {x["name"] for x in would} == {"j-1", "r-2", "m/l-1", "host/emulator-5600", "c1"}
+    assert next(x for x in would if x["name"] == "host/emulator-5600")["what"] == "Android device"
     assert cli.main(["agent", "cleanup", "--agent", OTHER]) == 77 and not sent
     assert cli.main(["agent", "cleanup"]) == 0
-    assert sorted(sent) == [("DELETE", "/docker/containers/c1"), ("DELETE", "/jobs/j-1"), ("DELETE", "/leases/l-1"), ("POST", "/runs/r-2/discard")]
+    assert sorted(sent) == [("DELETE", "/docker/containers/c1"), ("DELETE", "/jobs/j-1"), ("DELETE", "/leases/l-1"),
+                            ("DELETE", "/leases/l-3"), ("POST", "/runs/r-2/discard")]
     sent.clear()
     monkeypatch.delenv("WJTEST_AGENT")
     assert cli.main(["agent", "cleanup"]) == 0                     # a person: all agents', never a person's

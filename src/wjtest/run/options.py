@@ -65,7 +65,7 @@ OPTIONS: tuple[Option, ...] = (
     Option("reports", "list", "--reports", recipe="reports", help="test reports to read"),
     Option("secrets", "list", "--secret", recipe="secrets", unique=True, help="environment variables passed, never shown"),
     Option("timeout", "duration", "--timeout", recipe="timeout", form=True, help="stop the run after this long"),
-    Option("keep", "keep", "--keep", recipe="keep", help="leave the container or VM afterwards"),
+    Option("keep", "keep", "--keep", recipe="keep", form=True, help="leave the container, VM or Android device afterwards"),
     Option("keep_failed", "keep", "--keep-failed", recipe="keep_failed", form=True, help="leave it when the run fails"),
     Option("no_try", "flag", "--no-try", form=True, help="build only: no install check ([try]) after it"),
 )

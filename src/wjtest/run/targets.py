@@ -9,9 +9,13 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import io
+import json
 import os
 import shlex
+import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -178,14 +182,56 @@ class Target:
 # ---- this host ----------------------------------------------------------------------------------
 
 class Host(Target):
-    """In place, as typing the command would: wjtest adds the record."""
+    """In place, as typing the command would: wjtest adds the record. <env>@host, or a recipe's
+    toolsets, run the commands in an environment on this computer (hostenvs.py): its tools only,
+    built once in wjtest's store and reused."""
 
     kind = "host"
     # This computer's own system: on Windows the command is PowerShell (or command_windows).
     os = "windows" if hostos.WINDOWS else "macos" if hostos.MACOS else "linux"
 
+    def __init__(self, spec: str, project=None):
+        super().__init__(spec)
+        self.env_name = spec.removesuffix("@host") if spec != "host" else ""
+        self.project = project
+        self.tools: list[str] = []             # the recipe's toolsets (with_tools)
+        self.he = None                         # the environment, once built
+
+    def request(self) -> dict | None:
+        """What the environment is asked for (None: the computer as it is). ui.Fatal: not here."""
+        if not self.env_name and not self.tools:
+            return None
+        from .. import hostenvs
+        try:
+            return hostenvs.request(self.env_name, tools=self.tools, project=self.project)
+        except ValueError as e:
+            raise ui.Fatal(f"{self.spec}: {e}") from None
+
+    def describe(self) -> dict:
+        if not self.he:
+            return super().describe()
+        rec = self.he.record() or {}
+        return {**super().describe(), "env": {"named": self.spec, "target": "host", "key": self.he.name.rsplit("-", 1)[-1],
+                                              "note": f"environment on this computer: {' '.join(rec.get('toolsets') or [])}",
+                                              "path": str(self.he.path)}}
+
     def start(self, ctx) -> None:
         self.work = ctx.source.root or Path.cwd()
+        req = self.request()
+        if req:
+            from .. import hostenvs
+            self.status("its environment")
+            try:
+                hostenvs.plan(req)
+            except ValueError as e:
+                raise ui.Fatal(f"{self.spec}: {e}") from None
+            self.he = hostenvs.build(req, ctx.layout)
+            ctx.sink.note(f"environment {self.he.name} ({' '.join(req['toolsets'])})")
+
+    def _env(self, ctx) -> dict[str, str]:
+        from .. import hostenvs
+        base = hostenvs.environ(self.he, layout=ctx.layout) if self.he else dict(os.environ)
+        return {**base, **self.variables(ctx), **ctx.secret_values}
 
     def variables(self, ctx) -> dict[str, str]:
         out = ctx.out / "artifacts"
@@ -194,14 +240,35 @@ class Host(Target):
         if ctx.cache_key:
             cache = ctx.layout.root / "cache" / "host" / envmod.slug(ctx.cache_key)
             v["WJTEST_CACHE"] = str(cache)
+        if self.he:                            # the tools' caches there too, not the home folder
+            from .. import hostenvs
+            d = hostenvs.cache_dir(ctx.cache_key, ctx.layout) if ctx.cache_key else self._run_cache(ctx)
+            d.mkdir(parents=True, exist_ok=True)
+            v.update(hostenvs.cache_vars(d))
         return v
 
+    def _run_cache(self, ctx) -> Path:
+        """--no-cache: the tools' caches for this run only, removed at its end."""
+        return ctx.layout.root / "cache" / "host" / f"run-{ctx.rid}"
+
+    def finish(self, ctx, keep: bool) -> dict | None:
+        if self.he and not ctx.cache_key:
+            from .. import hostenvs
+            try:
+                hostenvs.remove_tree(self._run_cache(ctx))
+            except OSError as e:
+                ui.warn(f"{self.spec}: the run's caches ({self._run_cache(ctx)}) weren't all removed: {e}")
+        return None
+
     def proc(self, ctx, command: str) -> Proc:
-        if hostos.WINDOWS and not ctx.o.shell:
+        if self.he:                                          # not a login shell: the user's profile sets PATH
+            from .. import hostenvs
+            argv = hostenvs.command(self.he, [ctx.shell_path(), "-c", command])
+        elif hostos.WINDOWS and not ctx.o.shell:
             argv = util.host_shell(command)                  # PowerShell
         else:
             argv = [ctx.shell_path(), "-lc", command]
-        return Proc(argv, cwd=str(self.work), env={**os.environ, **self.variables(ctx), **ctx.secret_values})
+        return Proc(argv, cwd=str(self.work), env=self._env(ctx))
 
     def mark(self, ctx) -> None:
         self.t0 = time.time() - 1
@@ -239,7 +306,246 @@ class Host(Target):
 
     def shell(self, ctx) -> None:
         argv = util.login_shell() if hostos.WINDOWS else [os.environ.get("SHELL") or "sh"]
-        subprocess.run(argv, cwd=str(self.work), env={**os.environ, **self.variables(ctx)})
+        if self.he:
+            from .. import hostenvs
+            argv = hostenvs.command(self.he, ["sh"])
+        subprocess.run(argv, cwd=str(self.work), env={k: v for k, v in self._env(ctx).items() if k not in ctx.secret_values})
+
+
+# ---- a node's own computer -----------------------------------------------------------------------
+
+class NodeHost(Host):
+    """<node>/host and <node>/<env>@host: as --on host and <env>@host, on a node's computer
+    (run/nodehost.py): the source sent there, each command run there by its wjtestd as its user,
+    in its environments; artifacts and reports fetched back. The node decides whether it may
+    (its Physical setting, control of it); this computer's acceptances of the licences its
+    environment needs go with each command."""
+
+    kind = "host"
+
+    def __init__(self, spec: str, node: str, local: str, layout: config.Layout, project=None):
+        super().__init__(local, project)
+        self.spec = self.name = spec
+        self.node, self.local, self.layout = node, local, layout
+        self.wid = ""
+        self.t0 = 0.0
+        from ..client import Client
+        self.c = Client(layout).ensure()
+        try:
+            info = self.c.request("GET", f"/nodes/{node}/info", timeout=30)
+        except Exception as e:  # noqa: BLE001 - the node's own words
+            ui.die(f"{spec}: {node} can't be reached: {e}")
+        self.os = str((info.get("system") or {}).get("os") or "linux")
+
+    def request(self) -> dict | None:
+        return None                     # the node's environments: it resolves and builds them
+
+    def licences(self) -> list[str]:
+        """The licences its environment needs, as this computer resolves it for the node's system:
+        asked for here before the run (core.licences_first), sent with each command."""
+        from .. import toolsets
+        try:
+            req = Host.request(self)
+        except ui.Fatal:
+            return []                       # the node says why
+        family = {"macos": "conda-macos", "windows": "conda-windows"}.get(self.os, "conda-linux")
+        return toolsets.needs_licences(req["toolsets"], family) if req else []
+
+    def describe(self) -> dict:
+        return {"kind": "host", "name": self.name, "node": self.node, "on": self.local,
+                **({"work": self.work} if getattr(self, "work", "") else {})}
+
+    def cpus(self) -> int | None:
+        return None
+
+    def _api(self, method: str, tail: str, body=None, timeout: float | None = 120):
+        try:
+            return self.c.request(method, f"/nodes/{self.node}/hostwork{tail}", body, timeout=timeout)
+        except Exception as e:  # noqa: BLE001 - the node's own words (refused, not allowed)
+            raise ui.Fatal(f"{self.spec}: {e}") from None
+
+    def start(self, ctx) -> None:
+        self.status("sending the source")
+        self._send(ctx, ctx.source.tar("src") if ctx.source.root else _empty_src())
+
+    def _send(self, ctx, data: bytes) -> None:
+        """A work folder on the node with this tar (src/...) as its source."""
+        try:
+            up = self.c.request("POST", f"/nodes/{self.node}/uploads?name=source.tar", data, timeout=600)
+        except Exception as e:  # noqa: BLE001
+            raise ui.Fatal(f"{self.spec}: sending the source to {self.node}: {e}") from None
+        made = self._api("POST", "", {"upload": up["id"], "spec": self.local, "name": ctx.name, "rid": ctx.rid}, timeout=600)
+        self.wid, self.work = made["id"], made["path"]
+        ctx.sink.note(f"on {self.node}: {self.work} ({len(data) >> 10} KB of source)"
+                      + (f"; {self.node}'s record of it: run {made['run']}" if made.get("run") else ""))
+
+    def variables(self, ctx) -> dict[str, str]:
+        return ctx.base_vars()              # the node adds WJTEST_OUT, WJTEST_CACHE and the tools' caches
+
+    def proc(self, ctx, command: str) -> Proc:
+        token = self._api("POST", f"/{self.wid}/command", {
+            "spec": self.local, "tools": self.tools, "command": command,
+            "vars": {**self.variables(ctx), **ctx.secret_values}, "secrets": sorted(ctx.secret_values),
+            "licenses": self._licences(),
+            **({"toolsets_defs": defs} if (defs := self._toolsets()) else {}),
+            **({"device_presets": dp} if (dp := self._presets()) else {}),
+            "cache_key": ctx.cache_key or "",
+            "shell": ctx.shell_path(), "rid": ctx.rid})["token"]
+        return Proc([sys.executable, "-m", "wjtest", "relay-run", self.node, self.wid, token], env=dict(os.environ),
+                    tty_stdin=True)
+
+    def _licences(self) -> dict[str, dict]:
+        """This computer's own acceptances its environment needs (licenses.to_send)."""
+        from .. import licenses
+        return licenses.to_send(self.licences())
+
+    def _presets(self) -> dict:
+        """The lab's device presets its command uses, as this computer defines them (NodeAndroid's)."""
+        return {}
+
+    def _toolsets(self) -> dict:
+        """The toolsets of this computer's own its environment has, for the node to build it
+        (usertoolsets.bundle: reviewed here first)."""
+        from .. import usertoolsets
+        try:
+            req = Host.request(self)
+        except ui.Fatal:
+            return {}
+        return usertoolsets.bundle(req["toolsets"]) if req else {}
+
+    def mark(self, ctx) -> None:
+        self.t0 = float(self._api("GET", f"/{self.wid}")["now"]) - 1
+
+    def collect(self, ctx) -> tuple[list[dict], list[Path]]:
+        listed = self._api("GET", f"/{self.wid}/files")
+        src = [f for f, _ in listed["src"]]
+        new = [f for f, t in listed["src"] if t >= self.t0]
+        arts = ctx.out / "artifacts"
+        wanted = [*(f"src/{f}" for f in select(src, ctx.artifacts)), *(f"out/{f}" for f, _ in listed["out"])]
+        if wanted:
+            self._fetch_into(wanted, arts)
+        got = self._fetch_into([f"src/{f}" for f in select(new, ctx.reports)], ctx.out / "reports")
+        reps = [ctx.out / "reports" / g for g in got]
+        return _listed(arts), reps
+
+    def _fetch_into(self, rels: list[str], dest: Path) -> list[str]:
+        """Those files from the node into dest, without their src/ or out/ prefix."""
+        if not rels:
+            return []
+        data = self._api("POST", f"/{self.wid}/fetch", {"files": rels}, timeout=600)
+        with tempfile.TemporaryDirectory() as tmp:
+            names = _extract(io.BytesIO(data), Path(tmp))
+            out = []
+            for n in names:
+                rel = n.split("/", 1)[1] if "/" in n else n
+                d = dest / rel
+                d.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(Path(tmp) / n), d)
+                out.append(rel)
+        return out
+
+    def shell(self, ctx) -> None:
+        ui.die(f"{self.spec}: a shell on {self.node}'s computer: wjtest term --on {self.node}")
+
+    def finish(self, ctx, keep: bool) -> dict | None:
+        if not self.wid:
+            return None
+        with contextlib.suppress(ui.Fatal):
+            self._api("POST", f"/{self.wid}/end", {"kept": keep})       # the node's record of it
+        if keep:
+            ctx.sink.note(f"kept on {self.node}: {self.work}")
+            return None
+        with contextlib.suppress(ui.Fatal):
+            self._api("DELETE", f"/{self.wid}")
+        return None
+
+
+class NodeAndroid(NodeHost):
+    """<node>/android-35@host (or <node>/android-35@host/<serial>): an Android device on a node's
+    computer, for a try. The APK goes to the node as the work's only file, and the node's own
+    wjtest tries it there (`wjtest android open --check`, checks/androidtry.py): on a device
+    started for it and stopped after, or on the running one named (the run's user's). Its
+    report (results.json, report.md, shots) comes back into the try's folder."""
+
+    kind = "android"
+
+    def __init__(self, spec: str, node: str, local: str, layout: config.Layout, project=None):
+        from ..mobile import android
+        super().__init__(spec, node, android.HOST, layout, project)
+        self.device, on = android.parse(local) or ("", "")
+        self.api = android.api_of(self.device)
+        self.attach = on.partition("/")[2]
+        self.os = "android"
+        from .. import hostenvs
+        self.arch = hostenvs._arch()           # not the node's, but its device's image is its own CPU's
+
+    def describe(self) -> dict:
+        return {"kind": "android", "name": self.name, "device": self.device, "os": "android", "on": "host",
+                "node": self.node, **({"serial": self.attach} if self.attach else {})}
+
+    def _presets(self) -> dict:
+        from ..mobile import android, profiles
+        m = android.SPEC_RE.match(self.device or "")
+        return profiles.carried((m.group(2) if m else "") or "") if not self.attach else {}
+
+    def licences(self) -> list[str]:
+        """The licences the node's android-emulator environment needs, if it builds it there."""
+        from .. import hostenvs
+        from ..mobile import android
+        if self.attach:
+            return []
+        try:
+            return hostenvs.licences_needed(android.env_request(self.api))
+        except ValueError:
+            return []
+
+    def start(self, ctx) -> None:
+        self.status("sending the APK")
+        f = Path(ctx.o.trying["file"])
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as t:
+            d = tarfile.TarInfo("src")
+            d.type, d.mode = tarfile.DIRTYPE, 0o755
+            t.addfile(d)
+            t.add(str(f), arcname=f"src/{f.name}", recursive=False)
+        self._send(ctx, buf.getvalue())
+
+    def try_command(self, ctx) -> str:
+        """What tries the APK on the node: its own wjtest's `android open --check`."""
+        from ..mobile import android
+        t = ctx.o.trying["try"]
+        on = f"{android.HOST}/{self.attach}" if self.attach else android.HOST
+        keep = ["--keep"] if ctx.o.keep else ["--keep-failed"] if ctx.o.keep_failed else []
+        words = ["android", "open", Path(ctx.o.trying["file"]).name, "--on", on, "--device", self.device, "--check",
+                 "--wait", f"{t.wait_s:g}", *(["--app", t.app] if t.app else []), *keep]
+        return '"$WJTEST_PYTHON" -m wjtest ' + " ".join(shlex.quote(w) for w in words) + ' --out "$WJTEST_OUT"'
+
+    def collect(self, ctx) -> tuple[list[dict], list[Path]]:
+        """The try's report from the node's out/ into the try's own folder (as a try here writes it)."""
+        listed = self._api("GET", f"/{self.wid}/files")
+        self._fetch_into([f"out/{f}" for f, _ in listed["out"]], ctx.out)
+        return [], []
+
+    def finish(self, ctx, keep: bool) -> dict | None:
+        """The work folder removed; a device the node left running (--keep) is the run's kept
+        one: <node>/host/<serial>."""
+        kept = None
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            d = json.loads((ctx.out / "device.json").read_text())
+            kept = {"device": d["device"], "ref": f"{self.node}/{d['ref']}"}
+            (ctx.out / "device.json").unlink()
+            ctx.sink.note(f"{self.device} left running on {self.node}: wjtest shot {kept['ref']}; wjtest release {kept['ref']}")
+        super().finish(ctx, False)
+        return kept
+
+
+def _empty_src() -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        d = tarfile.TarInfo("src")
+        d.type, d.mode = tarfile.DIRTYPE, 0o755
+        t.addfile(d)
+    return buf.getvalue()
 
 
 # ---- containers ---------------------------------------------------------------------------------
@@ -435,6 +741,7 @@ class VM(Target):
     kind = "vm"
     want = None               # the target it was picked for
     reuse = False             # a layer with more is fine (reuse = "more")
+    memory_mb = 0             # at least this much memory for its VM (0: the machine's own)
 
     def __init__(self, spec: str, layout: config.Layout, project=None):
         spec = placed(spec, layout)
@@ -578,6 +885,8 @@ class VM(Target):
                 self.lease = self.c.request("POST", f"{self.at}/leases", {"target": f"qemu:{self.machine}",
                                                                            "env": dict(os.environ),
                                                                            "layer": self.key or "",
+                                                                           **({"memory_mb": self.memory_mb}
+                                                                              if self.memory_mb else {}),
                                                                            # Ended by wjtestd should this run die
                                                                            # holding it (killed: no release of ours).
                                                                            "ends_with_hold": True})
@@ -777,7 +1086,7 @@ class VM(Target):
         return None
 
     def release_lease(self, wait_s: float = 15) -> dict:
-        """The lease released. Our hold was closed just before (stack.close()); a node hears
+        """The lease released. This run's hold was closed just before (stack.close()); a node hears
         of that through this computer's daemon, so its release can arrive first and be refused
         as held (by this run). Asked again for a while; any other refusal at once."""
         from ..client import DaemonError
@@ -789,6 +1098,209 @@ class VM(Target):
                 if "is held by" not in str(e) or time.monotonic() >= end:
                     raise
                 time.sleep(0.5)
+
+
+# ---- an Android device ------------------------------------------------------------------------------
+
+class AndroidDevice(VM):
+    """An Android device (mobile/android.py): a fresh VM of a Linux machine on the android-emulator
+    environment of its Android version, with more memory, and its emulator started from the device's clean snapshot
+    (android-35@vm:debian-13-xfce). Its system is android: what runs on it is an app (a try's
+    APK), through adb."""
+
+    kind = "android"
+    profile = ""                    # its hardware (mobile/profiles.py), "" the environment's own device
+
+    def __init__(self, spec: str, layout: config.Layout, project=None):
+        from ..mobile import android
+        device, on = android.parse(spec) or ("", "")
+        if not device:
+            ui.die(f"{spec}: an Android device is android-<API>@vm:<machine> (android-35@vm:debian-13-xfce)")
+        self.device, self.api = device, android.api_of(device)
+        self.profile = android.profile_of(device)
+        super().__init__(f"{android.env_name(self.api)}@{on.removeprefix('vm:')}", layout, project)
+        if self.os != "linux" or self.physical:
+            ui.die(f"{spec}: Android devices run on a Linux machine's VM (nested KVM), not on {self.machine}")
+        self.spec = self.name = spec
+        self.os = "android"
+        self.memory_mb = android.MEMORY_MB
+        self.window = True              # in the VM's desktop, seen as its screen
+        self.dev = None
+
+    def describe(self) -> dict:
+        return {**super().describe(), "kind": "android", "name": self.name, "device": self.device, "os": "android"}
+
+    @contextlib.contextmanager
+    def _vm_os(self):
+        """The VM's own steps (start, finish) see the Linux machine it is."""
+        self.os = "linux"
+        try:
+            yield
+        finally:
+            self.os = "android"
+
+    def start(self, ctx) -> None:
+        from ..mobile import android
+        with self._vm_os():
+            super().start(ctx)
+        self.status("starting the device")
+        ctx.sink.note(f"{self.device}: starting the emulator in {self.ref}")
+        self.dev = android.Device(android.VMHost(self.vm), self.api, self.profile)
+        secs = self.dev.start(window=self.window)
+        ctx.sink.note(f"{self.device}: booted in {secs:.1f} s ({android.SERIAL} in {self.ref})")
+
+    def _local_cache(self, ctx) -> Path | None:
+        return None                     # nothing is built on a device: no build cache in or out
+
+    def finish(self, ctx, keep: bool) -> dict | None:
+        if self.dev and not keep:
+            with contextlib.suppress(Exception):
+                self.dev.stop()
+        with self._vm_os():
+            kept = super().finish(ctx, keep)
+        if kept:
+            kept["device"] = self.device
+        return kept
+
+
+class AndroidHost(Target):
+    """An Android device on this computer (android-35@host): the emulator headless in the
+    android-emulator environment here (mobile/android.py: LocalHost), started from its clean
+    snapshot for the run and stopped after it (--keep: left running, wjtest android down
+    host/<serial>); android-35@host/<serial>: a device running here already (the run's user's,
+    a kept one perhaps), used as it is and left running.
+    Its system is android: what runs on it is an app (a try's APK), through adb. Physical's
+    setting decides whether this computer may be used."""
+
+    kind = "android"
+    os = "android"
+    on_host = True
+
+    def __init__(self, spec: str, layout: config.Layout, project=None):
+        from ..catalog import engines
+        from ..mobile import android
+        super().__init__(spec)
+        engines.refuse_off("devices")
+        self.device, on = android.parse(spec) or ("", "")
+        self.attach = on.partition("/")[2]          # host/<serial>: a running device (a phone), used and left running
+        if self.attach:                             # whichever version it is: android@host/<phone>
+            self.api, self.profile = android.version_of(self.device), android.profile_of(self.device)
+        else:
+            self.api, self.profile = android.api_of(self.device), android.profile_of(self.device)
+        self.phone = ""                             # a phone's serial, held for the run (mobile/phones.py)
+        self.lease: str | None = None               # the started device's lease (mobile/devleases.py)
+        self.layout, self.project = layout, project
+        self.dev = None
+        from .. import hostenvs
+        self.arch = hostenvs._arch()                # the device's image is this computer's CPU's
+
+    def describe(self) -> dict:
+        return {"kind": "android", "name": self.name, "device": self.device, "os": "android", "on": "host",
+                **({"serial": self.dev.serial} if self.dev else {})}
+
+    def cpus(self) -> int | None:
+        return None
+
+    def licences(self) -> list[str]:
+        """The licences its environment needs, if it isn't built here yet (asked for before the
+        run: core.licences_first)."""
+        from .. import hostenvs
+        from ..mobile import android
+        if self.attach:
+            return []                           # a device running already: nothing built
+        try:
+            return hostenvs.licences_needed(android.env_request(self.api))
+        except ValueError:
+            return []
+
+    def start(self, ctx) -> None:
+        from ..mobile import android
+        if self.attach:
+            self._attach(ctx)
+            return
+        from ..mobile import devleases
+        self.status("its environment")
+        self.dev = android.on_host(self.api, ctx.layout, profile=self.profile)
+        # Its lease first: the memory it takes, waited for in turn (Activity shows why).
+        self.status("waiting for its turn")
+        self.lease = devleases.ask(ctx.layout, "device:" + android.device_spec(self.api, self.profile),
+                                   label=f"run {ctx.rid}", say=ctx.sink.note)
+        self.status("starting the device")
+        ctx.sink.note(f"{self.device}: starting the emulator on this computer (headless)")
+        try:
+            secs = self.dev.start(window=False, holder=f"run {ctx.rid}")
+        except BaseException:
+            devleases.end(ctx.layout, self.lease, "it didn't start")
+            self.lease = None
+            raise
+        devleases.bind(ctx.layout, self.lease, self.dev.serial)
+        ctx.sink.note(f"{self.device}: booted in {secs:.1f} s ({self.dev.serial} on this computer)")
+
+    def _attach(self, ctx) -> None:
+        """The running device of that serial, if it is this device and its holder is who runs
+        this (the account, or the agent it runs for): a run never takes another's device."""
+        import getpass
+        from .. import agents
+        from ..mobile import android
+        h = android.LocalHost.current(ctx.layout, self.attach)
+        d = android.host_device(self.attach, ctx.layout)
+        if d is None:
+            raise ui.Fatal(f"no device {self.attach} on this computer (wjtest android list)")
+        me = {getpass.getuser(), agents.current() or getpass.getuser()}
+        if d.get("phone"):
+            # A phone: anyone's who may test here, one run at a time (the others wait).
+            from ..mobile import phones
+            if self.api and d["device"] not in ("android", f"android-{self.api}"):
+                raise ui.Fatal(f"{d['phone']} is an {d['device']}, not android-{self.api}")
+            ctx.sink.note(f"{d['phone']}: holding it for this run")
+            phones.hold(d["serial"], f"run {ctx.rid}", os.getpid(), ctx.layout, label=f"run {ctx.rid}", say=ctx.sink.note)
+            self.phone = d["serial"]
+        else:
+            if d["holder"] and d["holder"] not in me:
+                raise ui.Fatal(f"{self.attach} is {d['holder']}'s device: a run uses only its own user's")
+            # android-35@host/<serial> takes any profile of that version; android-35:tablet@... that one.
+            want = android.device_spec(self.api, self.profile)
+            if d["device"] and d["device"] != want and (self.profile or d["device"].split(":")[0] != want):
+                raise ui.Fatal(f"{self.attach} is an {d['device']}, not {want}")
+        self.dev = android.Device(h, self.api or android.DEFAULT_API)
+        if not self.dev.booted():
+            if d.get("phone"):
+                from ..mobile import phones
+                why = phones.health(phones.find(d["serial"], ctx.layout) or {"serial": d["serial"]}, ctx.layout).get("why")
+                raise ui.Fatal(f"{d['phone']} isn't answering: {why or 'is it plugged in?'}")
+            raise ui.Fatal(f"{self.attach} isn't answering (still booting, or stopped)")
+        ctx.sink.note(f"{self.device}: the phone {d['phone']} ({d.get('model') or d['serial']}); the apps the run installs "
+                      "removed after" if d.get("phone") else
+                      f"{self.device}: the running device {self.attach} on this computer"
+                      + (f" (kept device {h.kept})" if h.kept else "") + "; left running after")
+
+    def proc(self, ctx, command: str) -> Proc:
+        raise ui.Fatal(f"{self.spec}: an Android device runs an app a build made, not commands")
+
+    def finish(self, ctx, keep: bool) -> dict | None:
+        if not self.dev:
+            return None
+        if self.phone:
+            from ..mobile import phones
+            with contextlib.suppress(Exception):
+                gone = phones.release(self.phone, os.getpid(), ctx.layout)
+                if gone:
+                    ctx.sink.note(f"removed from the phone: {', '.join(gone)}")
+            self.phone = ""
+            return None
+        if self.attach:
+            # The user's running device: left running, as the run's (Rebuild & reinstall on it).
+            return {"device": self.device, "ref": f"host/{self.dev.serial}"}
+        if keep:
+            ref = f"host/{self.dev.serial}"
+            ctx.sink.note(f"{self.device} left running on this computer: wjtest android shot {ref}; wjtest android down {ref}"
+                          + (" (it stops when idle, as a lease does)" if self.lease else ""))
+            return {"device": self.device, "ref": ref}
+        with contextlib.suppress(Exception):
+            self.dev.stop()
+        from ..mobile import devleases
+        devleases.end(ctx.layout, self.lease)
+        return None
 
 
 def check_needs(t: Target, needs: dict) -> list[str]:
@@ -863,7 +1375,8 @@ def resolve(spec: str, layout: config.Layout, *, reuse: bool = False, project=No
     """host, image:<ref>, a container target, a machine (fresh lease), or an instance ref; or a
     target by what it needs (a description, a bare blueprint, a project's target)."""
     from ..catalog import targets as tg
-    picked = tg.concrete(spec, layout, project) if spec != "host" and not spec.startswith(("docker:", "image:")) else None
+    here = spec == "host" or spec.endswith(("@host", "/host"))
+    picked = tg.concrete(spec, layout, project) if not here and not spec.startswith(("docker:", "image:")) else None
     if picked and picked.want:
         t = VM(picked.spec.removeprefix("vm:"), layout, project)
         t.want, t.reuse = picked.want, reuse
@@ -885,7 +1398,15 @@ def with_tools(t: Target, ctx, layout: config.Layout, project=None) -> Target:
     proj = specmod.WithEnvs(project, {name: req})
     what = ", ".join(req["toolsets"])
     if isinstance(t, Host):
-        ui.warn(f"host: toolsets ({what}) aren't installed on this computer; it uses what it has")
+        # In its environment on this computer. Homebrew and MSYS2, added for a recipe's brew or
+        # msys2 packages (or --check-formula), stay the computer's own: those aren't installed.
+        own = {str(x).split("=")[0] for x in ctx.eff.get("toolsets") or []}
+        if req.get("packages"):
+            ui.warn(f"{t.spec}: packages ({', '.join(p for v in req['packages'].values() for p in v)}) "
+                    "aren't installed on this computer; it uses what it has")
+        t.tools = [x for x in req["toolsets"] if x.split("=")[0] not in ("homebrew", "msys2") or x.split("=")[0] in own]
+        if t.tools:
+            ctx.sink.note(f"toolsets: {', '.join(t.tools)}")
         return t
     if isinstance(t, Container):
         r = getattr(t, "resolved", None)
@@ -917,17 +1438,31 @@ def _resolve(spec: str, layout: config.Layout, project=None) -> Target:
     from ..catalog import machines
     from ..providers.container import TARGETS
     from ..catalog import aliases
+    from . import nodehost
+    if (on_node := nodehost.parse(spec, layout)):
+        return NodeHost(spec, *on_node, layout, project)            # a node's own computer
+    if (on_node := nodehost.parse_device(spec, layout)):
+        return NodeAndroid(spec, *on_node, layout, project)         # an Android device on a node's computer
     if spec == "host":
         # This computer, as the Physical page's: off with it ([engines] physical).
         from ..catalog import engines
         engines.refuse_off("physical")
         return Host(spec)
+    from ..mobile import android
+    if (dev := android.parse(spec)) and (dev[1] == android.HOST or dev[1].startswith(android.HOST + "/")):
+        return AndroidHost(spec, layout, project)                   # an Android device on this computer
+    if spec.endswith("@host") and spec != "@host" and not spec.startswith(("docker:", "vm:")):
+        from ..catalog import engines
+        engines.refuse_off("physical")
+        return Host(spec, project)              # an environment on this computer
     # docker:<name> and vm:<name> say which, where a name is both a Docker target (or one's
     # alias) and a machine.
     if spec.startswith("docker:"):
         return Container(spec, project)
     if spec.startswith("vm:"):
         return VM(spec.removeprefix("vm:"), layout, project)
+    if android.parse(spec):
+        return AndroidDevice(spec, layout, project)
     target = aliases.resolve(spec, "docker")
     # A container layer by name: an alias naming one, or <env>@<target>.
     from ..catalog import vmenvs

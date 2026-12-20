@@ -311,11 +311,12 @@ def install(a: argparse.Namespace) -> int:
                f"listens on {plan.listen} (port {port}, and {plan.enrol_port} for pairing)")
     host = hostos.host_name()
     if first_admin:
-        ui.log("then pair the computer that will control it: on that computer, Settings › Remote computers › "
+        ui.log("then pair the computer that will control it: make this Mac visible, then on that computer Lab › "
                f"Add a computer ({host}), or `wjtest pair {host}`; and here, after checking the 6-digit code matches:")
+        print(f"  {admin} share visible                # found by scans, requests to pair taken, for 10 minutes")
         print(f"  {admin} paired                       # requests waiting, with their codes")
         print(f"  {admin} paired allow <id> --control")
-    ui.log("on this machine (or from a computer with control, its Settings › Access for this node):")
+    ui.log("on this machine (or from a computer with control, this node's card in its Lab):")
     print(f"  {admin} paired                       # paired computers, and requests to allow")
     print(f"  {admin} paired code                  # or a one-time pairing code")
     print(f"  {admin} doctor                       # includes the network exposure check")

@@ -1,7 +1,7 @@
 // wjtest's web UI: Hardware: tests on real computers, not VMs, and on this computer. (ui/app.js loads the modules.)
 import { $main, link, state } from "./core.js";
 import { api, esc } from "./helpers.js";
-import { badge, btn, gb, guardBtn, holdBtn, onNode, pageHead, stopBtn, updateHoldBtn } from "./screentools.js";
+import { badge, btn, gb, guardBtn, holdBtn, memMeter, onNode, pageHead, problemTip, stopBtn, updateHoldBtn } from "./screentools.js";
 import { ago, changedBtn, changedTag, instanceActions, instanceFacts, kindTag, menuSep, outdatedBadge, progSlot, rebuildBaseBtn, rebuildSetupBtn, size, treeCell, treeWidth, when } from "./views.js";
 import { engineSwitches, engineTag, hubUnavailable, machIco } from "./machines.js";
 import { vcpkgAsked } from "./dashboard.js";
@@ -10,6 +10,8 @@ import { runDur, stateCell, testsText } from "./start.js";
 import { routeLeft, routeNow } from "./routing.js";
 import { copyItem, layerNames, nameLayerItem } from "./workbench.js";
 import { refreshSoon } from "./theme.js";
+import { starting } from "./addenv.js";
+import { TermText } from "./termtext.js";
 
 // ---- Hardware: tests on real computers, not VMs (wjtest physical), and on this computer ----
 // What runs on each now (deploys, checks, tasks and runs, live), what ran last, whether wjtest
@@ -21,26 +23,30 @@ const runTarget = (r) => (typeof r.target === "string" ? { name: r.target } : r.
 
 // Physical's cards: this computer (its `run --on host` runs, or its physical machine) and each
 // other computer; on the Dashboard (inUse) only those held or running something.
-export function physicalCards(t, runs, inUse = false) {
+export function physicalCards(t, runs, inUse = false, hostEnvs = null, devices = 0) {
   const phys = t.vms.filter((g) => g.physical);
   // This computer: a physical machine reached on its own loopback, else a card of its own for
-  // the runs on it (`wjtest run --on host`).
+  // the runs on it (`wjtest run --on host`, and a paired computer's --on <node>/host here). Not a
+  // run of this computer's on a node's (its target's node): that node's.
   const self = phys.find((g) => g.physical.this);
   const runsOf = (c) => runs.filter((r) => {
     const tg = runTarget(r);
-    return (c.guest && (tg.name === c.guest || tg.ref === c.guest)) || ((c.self || c.physical?.this) && tg.kind === "host");
+    return (c.guest && (tg.name === c.guest || tg.ref === c.guest)) || ((c.self || c.physical?.this) && tg.kind === "host" && !tg.node);
   });
-  const busy = (c) => runsOf(c).some((r) => ACTIVE.includes(r.state)) ||
+  // In use: a run on it, a lease, a hold; this computer itself, an Android device running on it.
+  const busy = (c) => ((c.self || c.physical?.this) && devices > 0) || runsOf(c).some((r) => ACTIVE.includes(r.state)) ||
     (c.instances || []).some((i) => i.running || i.lease || i.hold) || (c.queued || []).length;
   const cards = [...(self ? [self] : [{ guest: "", self: true }]), ...phys.filter((g) => g !== self)]
     .filter((c) => !inUse || busy(c));
-  return { html: cards.map((c) => hwCard(c, runsOf(c))).join(""), phys, n: cards.length };
+  return { html: cards.map((c) => hwCard(c, runsOf(c), c.self || c.physical?.this ? hostEnvs : null)).join(""), phys, n: cards.length };
 }
 // The live lines of what runs, and each machine's health (cached; Test asks again).
 export function wirePhysical(phys) {
   $main.querySelectorAll("[data-tail]").forEach(async (el) => {
     const text = await api(`/runs/${encodeURIComponent(el.dataset.tail)}/log?tail=4000`).catch(() => "");
-    const lines = String(text).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").split(/\r?\n|\r/).filter((x) => x.trim());
+    const term = new TermText();
+    term.feed(String(text));
+    const lines = term.text().split("\n").filter((x) => x.trim());
     el.textContent = lines.slice(-4).join("\n");
     el.hidden = !lines.length;
   });
@@ -50,15 +56,69 @@ export function wirePhysical(phys) {
 }
 export async function viewHardware(t, e) {
   const me = routeNow();
-  const runs = await api("/runs?limit=300").catch(() => []);
+  // The environments kept on this computer (or the picked node's: its admins'), each with the
+  // devices running from it; null when not ours to see.
+  const [runs, hostEnvs, ph] = await Promise.all([api("/runs?limit=300").catch(() => []), api("/hostenvs").catch(() => null),
+    api("/phones").catch(() => null)]);
   if (routeLeft(me)) return;            // another page was asked for meanwhile
-  const { html, phys } = physicalCards(t, runs);
+  const { html, phys } = physicalCards(t, runs, false, hostEnvs);
   $main.innerHTML = `${pageHead("Physical", { small: onNode(), info: `<p>Tests here run on real computers rather than in a VM or container. That can be this computer, or another one added with <code>wjtest physical add</code>.</p>
-      <p>Not a sandbox: the tests run as the computer's account, with everything it may do.</p>`, side: engineSwitches(e) })}
+      <p>Not a sandbox: the tests run as the computer's account, with everything it may do.</p>`, side: engineSwitches(e),
+    // As Add machine on QEMU's: in the page's head (environments are this computer's, or the picked node's).
+    acts: memMeter(t) + (hostEnvs ? btn("Add environment", { addhostenv: "1", title: "Install an environment on this computer, kept for the runs and devices after" }) : "")
+      + (ph?.manage ? btn("Add device", { href: link("adddevice"), title: "A phone or tablet plugged into this computer, joined as a test device" }) : "") })}
     ${hubUnavailable(e)}
-    <div class="mcards">${html}</div>
-    ${phys.length ? "" : `<p class="muted" style="font-size:13px">To lease, deploy to and check this computer like a machine: <code>wjtest physical enable</code>. Another one: <code>wjtest physical add &lt;name&gt; &lt;user&gt;@&lt;host&gt;</code>.</p>`}`;
+    ${devicesSwitch()}
+    <div class="mcards">${html}${phoneCards(ph)}</div>
+`;
   wirePhysical(phys);
+  followBuilds();                       // an environment being installed: its line, and the tree when it's done
+}
+
+// The Devices setting: Android emulators on this computer and the phones joined to it, a
+// switch of its own (Physical's own switches are for tests on the computer itself).
+function devicesSwitch() {
+  const mode = state.info?.devices;
+  if (!mode) return "";
+  return `<div class="devswitch"><span class="muted">Android devices</span>${engineSwitches({ id: "devices", label: "Devices", what: "Android devices", mode, state: "ok" })}</div>`;
+}
+
+// ---- phones and tablets plugged into this computer (wjtest android add; GET /phones) ----
+const PHONE_ICO = `<svg class="sico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M10.5 18.5h3"/></svg>`;
+export const PHONE_STATE = {
+  ready: ["ready", "ok"], locked: ["locked", "warn"], unplugged: ["unplugged", "warn"], unauthorized: ["not allowed yet", "warn"],
+  offline: ["not answering", "warn"], taken: ["held by another adb", "warn"], "no-permission": ["no USB access", "bad"], "no-tools": ["no adb here", "bad"],
+};
+export const phoneWhat = (p) => [[p.make, p.model].filter(Boolean).join(" "), p.release ? `Android ${p.release}` : ""].filter(Boolean).join(" · ");
+
+export function phoneCards(ph) {
+  if (!ph?.phones?.length) return "";
+  return ph.phones.map((p) => phoneCard(p, ph.manage)).join("");
+}
+
+function phoneCard(p, manage) {
+  const h = p.health || {}, [label, tone] = PHONE_STATE[h.state] || [h.state || "unknown", "warn"];
+  const usable = ["ready", "locked"].includes(h.state);
+  const facts = [h.battery != null ? `${h.battery}%${h.charging ? " charging" : ""}` : "", h.screen_on != null ? `screen ${h.screen_on ? "on" : "off"}` : ""]
+    .filter(Boolean).join(" · ");
+  // Its settings (the menu's) and who added it: the name's tooltip, not lines of their own.
+  const about = `${p.awake !== false ? "Screen kept on while in use" : "Screen left as it is"}; ${p.tidy !== false ? "the apps a run installs are removed after" : "the apps runs install are kept"}. Added by ${p.added_by || "?"} ${ago(p.added)}.`;
+  const set = (k, on, text, title) => btn(text, { phset: p.name, phkey: k, phval: on ? "0" : "1", title });
+  return `<div class="panel list mcard hwcard phcard" data-phone="${esc(p.name)}">
+  <div class="lrow guest">
+    <div class="lname">${PHONE_ICO}<button class="linkish" data-phdetail="${esc(p.name)}" title="${esc(about)}"><strong>${esc(p.name)}</strong></button><span class="etag">Phone</span> <span class="muted desc">${esc(phoneWhat(p) || p.serial)}</span></div>
+    <div class="lmeta"><div class="row" style="gap:6px">${p.held ? badge(`in use · ${p.held}`, "live") : badge(label, tone)}${!p.held && h.why ? problemTip(h.why) : ""}${facts ? `<span class="muted">${facts}</span>` : ""}</div>
+      <div class="muted" style="font-size:13px" title="serial ${esc(p.serial)}"><code>host/${esc(p.name)}</code>${p.device !== "android" ? ` · ${esc(p.device)}` : ""}</div></div>
+    <div class="lact">${usable ? btn("Open", { href: link(`running/device/${encodeURIComponent(p.serial)}`), title: "Its screen, live: touch, keys and typing; its apps, logs and a shell" }, "primary") : ""}
+      ${manage ? menu([
+        set("awake", p.awake !== false, p.awake !== false ? "Don't keep the screen on" : "Keep the screen on during runs",
+          "While a run holds it, its screen stays on (svc power stayon usb) and a lock screen without a PIN is dismissed"),
+        set("tidy", p.tidy !== false, p.tidy !== false ? "Keep the apps runs install" : "Remove the apps runs install",
+          "After a run: the apps it installed uninstalled, the home screen shown; nothing else on the phone is touched"),
+        menuSep,
+        guardBtn("Remove", { act: `DELETE /phones/${p.name}`, label: `forgetting ${p.name}`, reload: "1",
+          confirm: `Forget ${p.name}? The phone itself is left as it is; adding it again needs no new Allow.` })]) : ""}</div>
+  </div></div>`;
 }
 
 export async function hwCheck(name, fresh) {
@@ -74,7 +134,7 @@ function hwHealthHtml(name) {
   const h = hwHealth[name];
   if (!h) return '<span class="muted">checking whether wjtest gets in…</span>';
   if (h.error) return `${badge("unknown", "warn")} <span class="muted">${esc(h.error)}</span>`;
-  if (!h.reachable) return `${badge("no SSH", "bad")} <span class="muted">wjtest doesn't get in (<code>wjtest physical test ${esc(name)}</code> says why)</span>`;
+  if (!h.reachable) return `${badge("no SSH", "bad")}${h.why ? problemTip(h.why) : ""}`;
   // Wayland sessions with a check driver: KDE, GNOME, labwc (and other wlroots compositors).
   const wl = /^wayland/.test(h.session || "") && !/GNOME|KDE|labwc|wlroots/.test(h.session);
   const s = !h.session ? "no desktop session recorded (checks need one: log in to its desktop)"
@@ -93,14 +153,121 @@ function hwRun(r) {
     ${live ? `<pre class="hwtail" data-tail="${esc(r.id)}" hidden></pre>` : ""}</div>`;
 }
 
-function hwCard(g, runs) {
+// The real machine's tree (Phase 2: environments on the host): under it, each environment
+// installed there (hostenvs.py; versions side by side, as their own folders), kept or a cache,
+// and under one each device running from it (an instance of the environment, as a VM is of
+// its machine).
+// Installing an environment on this computer (or the picked node's): a named environment, or
+// toolsets with versions, built as a job (POST /hostenvs). What it can't have is greyed out
+// with why. On a node: this computer's own licence acceptances go with it (the node uses them
+// as for a run there, unless its [node] licences_from_others is off).
+// Add environment: the Add an environment page (addenv.js), the environment named picked.
+export function addHostEnv(envName = "") {
+  location.hash = link(`addenv${envName ? `/${encodeURIComponent(envName)}` : ""}`);
+}
+// The Android version of an environment row (its android-emulator toolset's pin, else the default).
+const rowApi = (r) => Number(((r.toolsets || []).find((t) => t.split(/[=<>]/)[0] === "android-emulator") || "").split("=")[1]) || 0;
+
+// When a device's lease stops it (its idle time, its maximum time): the sooner one.
+function leaseEnds(l) {
+  const ends = Object.entries(l?.ends || {}).sort((a, b) => a[1] - b[1]);
+  if (!ends.length) return "";
+  const [why, at] = ends[0], min = Math.max(0, Math.round((at - Date.now() / 1000) / 60));
+  return ` · stops ${why === "idle" ? "when idle " : ""}in ${min < 90 ? `${min} min` : `${Math.round(min / 60)} h`}`;
+}
+
+function hostEnvTree(envs) {
+  if (!envs) return "";
+  const building = envs.filter((r) => r.building);
+  const waiting = envs.filter((r) => r.queued_device);
+  envs = envs.filter((r) => !r.building && !r.queued_device);
+  // Devices waiting their turn (their lease is queued: wjtest's memory, a kept device in use).
+  const queued = waiting.map((q) => `<div class="lrow inst disk building" style="${treeWidth([])}">${treeCell([], !envs.length && !building.length)}
+    <div class="lname">${kindTag("instance", "device")} <strong>${esc(q.kept || q.device || "android")}</strong> <span class="muted mono">${esc(q.id)}</span></div>
+    <div class="lmeta">${badge("waiting", "run")} <span class="muted what">${esc(q.user)} · ${esc(q.waiting || "its turn")}${q.position ? ` · ${q.position} in line` : ""}${q.label ? ` · ${esc(q.label)}` : ""}</span></div>
+    <div class="lact">${q.mine ? guardBtn("Cancel", { act: `DELETE /leases/${q.id}`, label: `cancelling ${q.id}`, reload: "1",
+      title: "It stops waiting: the device isn't started" }) : ""}</div></div>`).join("");
+  const builds = queued + building.map((b) => `<div class="lrow inst disk building" style="${treeWidth([])}">${treeCell([], !envs.length)}
+    <div class="lname">${kindTag("env", "environment")} <strong>${esc(b.title)}</strong></div>
+    <div class="lmeta">${b.state === "queued" ? badge("queued", "run") : buildStatus(b.job)}</div>
+    <div class="lact">${buildLog(b.job)}${buildCancel(b.job, `installing ${b.title}`)}</div></div>`).join("");
+  if (!envs.length && builds) return `<div class="hwenvs">${builds}</div>`;
+  if (!envs.length) return "";
+  const max = Math.max(...envs.map((r) => r.bytes || 0));
+  const rows = [];
+  envs.forEach((r, i) => {
+    const last = i === envs.length - 1, devs = r.devices || [];
+    const pre = [];
+    const label = (r.envs || []).length ? r.envs.join(", ") : (r.toolsets || []).join(" ") || r.name;
+    const pins = (r.toolsets || []).filter((x) => /[=<>]/.test(x));
+    const meta = r.complete
+      ? `${size(r.bytes || 0, max)}${r.kept ? badge("kept", "ok") : ""}${r.in_use ? badge("in use", "live") : ""}
+         <span class="muted what">${esc((r.toolsets || []).join(" "))}${r.used ? ` · used ${ago(Date.parse(r.used) / 1000)}` : ""}</span>`
+      : `${size(r.bytes || 0, max)}${badge("unfinished", "warn")} <span class="muted what">a build that didn't finish (or one under way)</span>`;
+    const phones = r.complete && (r.toolsets || []).some((t) => t.split(/[=<>]/)[0] === "android-emulator");
+    // Start… (an Android environment's devices) on the row; the rest in its menu.
+    const acts = !r.complete ? "" : `${phones ? btn("Start", { startdev: String(rowApi(r) || ""),
+        title: "An Android device from it: its version and profile, and whether its state is kept between starts" }) : ""}
+      ${menu([r.kept
+      ? btn("Don't keep", { act: `/hostenvs/${encodeURIComponent(r.name)}/keep?on=0`, label: `${r.name}: a cache again`, reload: "1",
+        title: "Removed again when unused for [host] unused_tools_days (Clean up)" })
+      : btn("Keep", { act: `/hostenvs/${encodeURIComponent(r.name)}/keep?on=1`, label: `keeping ${r.name}`, reload: "1",
+        title: "Never removed by Clean up: it stays installed for the runs and devices after" }),
+      r.in_use ? "" : holdBtn("Remove", { act: `DELETE /hostenvs/${r.name}`, label: `remove ${r.name}`, reload: "1",
+        confirm: `Remove ${r.name} from this computer? It's built again when next used.` })])}`;
+    rows.push(`<div class="lrow inst disk" style="${treeWidth(pre)}">${treeCell(pre, last)}
+      <div class="lname" title="${esc(r.name)}">${kindTag("env", "environment")} <button class="linkish" data-hedetail="${esc(r.name)}" title="details: ${esc(r.name)}"><strong>${esc(label)}</strong></button>${pins.length ? ` <span class="muted">(${esc(pins.join(", "))})</span>` : ""}</div>
+      <div class="lmeta">${meta}</div><div class="lact">${acts}</div></div>`);
+    // Starts under way from this page (the start's request answers once it has booted).
+    const boot = starting.filter((x) => x.env === r.name && x.where === (state.where || ""));
+    const kept = (r.kept_devices || []).filter((x) => !boot.some((b) => b.kept === x.name));
+    boot.forEach((x, k) => {
+      const dpre = [!last];
+      rows.push(`<div class="lrow inst disk" style="${treeWidth(dpre)}">${treeCell(dpre, k === boot.length - 1 && !devs.length && !kept.length)}
+        <div class="lname">${kindTag("instance", "device")} <strong>${esc(x.label)}</strong>${x.kept ? ` <span class="muted">${esc(x.device)}</span>${badge("kept", "ok")}` : ""}</div>
+        <div class="lmeta"><span class="badge run"><span class="pspin"></span> starting</span> <span class="muted what">${x.profile && x.profile !== "phone"
+          ? "a profile's first start on a version makes its device: about a minute" : "booting from its snapshot: a few seconds"}</span></div>
+        <div class="lact"></div></div>`);
+    });
+    devs.forEach((d, k) => {
+      const dpre = [!last];
+      rows.push(`<div class="lrow inst disk" style="${treeWidth(dpre)}">${treeCell(dpre, k === devs.length - 1 && !kept.length)}
+        <div class="lname">${kindTag("instance", "device")} <strong>${esc(d.kept || d.device || "android")}</strong> <span class="muted mono">${esc(d.serial)}</span>${d.kept ? badge("kept", "ok") : ""}</div>
+        <div class="lmeta">${badge("running", "live")} <span class="muted what">${d.holder ? `${esc(d.holder)} · ` : ""}started ${ago(d.started)}${d.window ? " · in a window on the desktop (Screen)" : " · headless"}${leaseEnds(d.lease)}</span></div>
+        <div class="lact">${btn(d.mine ? "View" : "Watch", { href: link(`running/device/${d.serial}`),
+            title: d.mine ? "Its screen, live: touch, keys and typing" : `Its screen, live (${d.holder || "another user"}'s: watched, not touched)` }, d.mine ? "primary" : "")}
+          ${d.window ? btn("Screen", { href: link("running/screen"), title: "The computer's desktop, with the device's window" }) : ""}
+          ${guardBtn("Stop", { act: `DELETE /host-devices/${d.serial}`, label: `stopping ${d.serial}`, reload: "1",
+            confirm: d.kept ? `Stop the kept device ${d.kept}? Its state is saved; it starts again as it was left.`
+              : `Stop ${d.device || d.serial}? What was done on it is lost (it starts again from its snapshot).` })}</div></div>`);
+    });
+    kept.forEach((x, k) => {
+      const dpre = [!last];
+      rows.push(`<div class="lrow inst disk" style="${treeWidth(dpre)}">${treeCell(dpre, k === kept.length - 1)}
+        <div class="lname">${kindTag("instance", "device")} <button class="linkish" data-keptdetail="${esc(x.name)}" title="details"><strong>${esc(x.name)}</strong></button> <span class="muted">${esc(x.device || "")}</span>${badge("kept", "ok")}</div>
+        <div class="lmeta">${badge("stopped", "")} <span class="muted what">${x.owner ? `${esc(x.owner)} · ` : ""}made ${ago(x.made)}</span></div>
+        <div class="lact">${x.mine || x.may_start ? btn("Start", { startkept: x.name, keptdevice: x.device || "", keptenv: r.name,
+            title: x.mine ? "Started as it was left" : `${x.owner || "another user"}'s kept device: started as it was left, held by this user while it runs` }, "primary") : ""}
+          ${menu([holdBtn("Remove", { act: `DELETE /host-devices/kept/${x.name}`, label: `removing ${x.name}`, reload: "1",
+            confirm: `Remove the kept device ${x.name}, with everything done on it?` })])}</div></div>`);
+    });
+  });
+  return `<div class="hwenvs">${builds}${rows.join("")}</div>`;
+}
+
+function hwCard(g, runs, envs = null) {
   const active = runs.filter((r) => ACTIVE.includes(r.state));
   const recent = runs.filter((r) => !ACTIVE.includes(r.state)).slice(0, 3);
+  // Its Android devices running (in its environments' tree): in use too.
+  const devs = (envs || []).flatMap((e) => e.devices || []).length;
+  const inUse = [active.length ? `${active.length} running` : "", devs ? `${devs} device${devs === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
   if (g.self) {
     return `<div class="panel list mcard hwcard"><div class="lrow guest"><div class="lname">${machIco(g)}<strong>This computer</strong><span class="etag">Host</span>
-      <span class="muted desc">${esc(state.info?.node || "")} · runs with <code>--on host</code></span></div>
-      <div class="lmeta"><div class="row" style="gap:6px">${active.length ? badge(`${active.length} running`, "live") : badge("idle", "")}</div></div></div>
-      <div class="hwbody">${active.map(hwRun).join("") || '<p class="muted hwnone">Nothing runs on it now.</p>'}
+      <span class="muted desc">${esc(state.info?.name || "")}</span></div>
+      <div class="lmeta"><div class="row" style="gap:6px">${inUse ? badge(inUse, "live") : badge("idle", "")}</div></div>
+      <div class="lact"></div></div>
+      ${hostEnvTree(envs)}
+      <div class="hwbody">${active.map(hwRun).join("")}
       ${recent.length ? `<div class="hwrecent"><span class="muted">Last:</span>${recent.map(hwRun).join("")}</div>` : ""}</div></div>`;
   }
   const p = g.physical;
@@ -128,9 +295,10 @@ function hwCard(g, runs) {
         guardBtn("Remove machine", { act: `DELETE /machines/${g.guest}`, label: `remove ${g.guest}`, reload: "1",
           confirm: `Forget the physical machine ${g.guest}? The computer itself is left as it is.` })])}</div>
   </div>
+  ${hostEnvTree(envs)}
   <div class="hwbody">
     <div class="hwhealth" data-health="${esc(g.guest)}">${hwHealthHtml(g.guest)}</div>
-    ${active.map(hwRun).join("") || `<p class="muted hwnone">Nothing runs on it now${held ? "" : `: <code>wjtest lease ${esc(g.guest)}</code>, then deploy and check it`}.</p>`}
+    ${active.map(hwRun).join("")}
     ${recent.length ? `<div class="hwrecent"><span class="muted">Last:</span>${recent.map(hwRun).join("")}</div>` : ""}
   </div></div>`;
 }
@@ -377,7 +545,7 @@ function deleteLayer(g, n, on) {
     confirm: `Delete ${what}${w.what.length ? ` and what's on it: ${w.detail}` : ""}? ${after}` })].join("");
 }
 
-// The current version can't simply go: new VMs and project layers start from it. Shown (greyed)
+// The current version can't be deleted: new VMs and project layers start from it. Shown (greyed)
 // so the menu reads the same everywhere, saying what to do instead.
 function deleteCurrent(g, older) {
   const why = `The current version: new VMs and project layers start from it. Delete machine (the machine's menu) removes everything${older ? `; Make current on ${older} switches back to it, then this one can be deleted` : ""}.`;

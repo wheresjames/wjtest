@@ -43,6 +43,12 @@ class Routes:
         r.get(API + "/blueprints/{name}")(self.get_blueprint)
         r.get(API + "/wjtest-files/{rel:.+}")(self.wjtest_file)
         r.get(API + "/toolsets")(self.list_toolsets)
+        r.get(API + "/toolsets/bundle")(self.toolsets_bundle)
+        r.get(API + "/toolsets/own")(self.own_toolsets)
+        r.get(API + "/toolsets/{id}")(self.get_toolset)
+        r.put(API + "/toolsets/{id}")(self.save_toolset)
+        r.post(API + "/toolsets/{id}/review")(self.review_toolset)
+        r.delete(API + "/toolsets/{id}")(self.delete_toolset)
         r.post(API + "/blueprints/preview")(self.preview_blueprint)
         r.get(API + "/blueprints/{name}/files/{path:.+}")(self.blueprint_file)
         r.put(API + "/blueprints/{name}")(self.save_blueprint)
@@ -191,15 +197,96 @@ class Routes:
         return web.Response(text=p.read_text(errors="replace"))
 
     async def list_toolsets(self, request):
-        """The toolsets a container image can have (recipes/toolsets.toml): ?family= says each
-        one's packages there (null: not available) and what it lacks there."""
+        """The toolsets an environment can have (recipes/toolsets.toml), in a container, a VM or
+        on a computer (the conda families): ?family= says each one's packages there (null: not
+        available) and what it lacks there."""
         from ... import toolsets
         fam = request.query.get("family") or None
-        if fam and fam not in toolsets.ALL_FAMILIES:
-            raise web.HTTPBadRequest(text=f"family: one of {', '.join(toolsets.ALL_FAMILIES)}")
+        if fam and fam not in (*toolsets.ALL_FAMILIES, *toolsets.CONDA):
+            raise web.HTTPBadRequest(text=f"family: one of {', '.join((*toolsets.ALL_FAMILIES, *toolsets.CONDA))}")
         # As this computer builds them: a tool another architecture's only is said to be so.
         arch = await self.loop_run().run_in_executor(None, toolsets.build_arch)
         return web.json_response(toolsets.listing(fam, request.query.get("distro", ""), arch))
+
+    async def toolsets_bundle(self, request):
+        """?ids=a,b: the toolsets of this computer's own among them (and what they require), as a
+        request to another computer brings them (usertoolsets.bundle: {id: {entry, scripts,
+        digest}}); {} when there are none. This computer's own user's: refused (409) for one not
+        reviewed yet."""
+        from ... import usertoolsets
+        c = caller(request)
+        if c.remote or c.device:
+            raise web.HTTPForbidden(text="this computer's own toolsets: for its own user")
+        ids = [x for x in request.query.get("ids", "").split(",") if x]
+        try:
+            return web.json_response(await self.loop_run().run_in_executor(None, usertoolsets.bundle, ids))
+        except ui.Fatal as e:
+            raise Refused(str(e)) from None
+
+    def _toolset_user(self, request, what: str) -> None:
+        """This computer's own toolsets are changed by its own user, here: not from another
+        computer, a paired device or an AI agent (a toolset's script runs here as that user)."""
+        c = caller(request)
+        if c.remote or c.device:
+            raise web.HTTPForbidden(text="this computer's own toolsets: changed on this computer, by its user")
+        if agent := CLIENT.get().get("agent"):
+            raise web.HTTPForbidden(text=f"{what} is the user's to do, not an AI agent's ({str(agent).split(':')[0]}): "
+                                         "a toolset's script runs on this computer as its user",
+                                     headers={"X-Wjtest-Code": "refused"})
+
+    async def own_toolsets(self, request):
+        """This computer's own toolsets: [{id, label, group, review} or {id, error}]."""
+        from ... import usertoolsets
+        return web.json_response(await self.loop_run().run_in_executor(None, usertoolsets.page, self.d.layout))
+
+    async def get_toolset(self, request):
+        """A toolset as the Toolsets page shows it (usertoolsets.detail)."""
+        from ... import usertoolsets
+        tid = request.match_info["id"]
+        got = await self.loop_run().run_in_executor(None, usertoolsets.detail, tid, self.d.layout)
+        if got is None:
+            raise web.HTTPNotFound(text=f"no toolset {tid}")
+        return web.json_response(got)
+
+    async def save_toolset(self, request):
+        """{toml, scripts: {name: text}, new}: one of this computer's own toolsets made or changed
+        (usertoolsets.save; 422 says what's wrong). It's reviewed before it's built here."""
+        from ... import usertoolsets
+        tid = request.match_info["id"]
+        self._toolset_user(request, "changing a toolset")
+        body = await request.json()
+        scripts = body.get("scripts") or {}
+        if not isinstance(body.get("toml"), str) or not isinstance(scripts, dict) or not all(isinstance(v, str) for v in scripts.values()):
+            raise web.HTTPBadRequest(text="{toml: its keys as TOML, scripts: {name: text}}")
+        try:
+            await self.loop_run().run_in_executor(None, usertoolsets.save, tid, body["toml"], scripts, bool(body.get("new")))
+        except ValueError as e:
+            raise web.HTTPUnprocessableEntity(text=str(e)) from None
+        return web.json_response(await self.loop_run().run_in_executor(None, usertoolsets.detail, tid, self.d.layout))
+
+    async def review_toolset(self, request):
+        """{digest}: one of this computer's own toolsets accepted as it was shown (409 when it
+        changed since: shown again)."""
+        from ... import usertoolsets
+        tid = request.match_info["id"]
+        self._toolset_user(request, "accepting a toolset")
+        body = await request.json()
+        if tid not in usertoolsets.own()[0]:
+            raise web.HTTPNotFound(text=f"no toolset {tid} of this computer's own")
+        if body.get("digest") != usertoolsets.digest(tid):
+            raise Refused(f"{tid} changed since it was shown: look at it again")
+        return web.json_response({"id": tid, "digest": usertoolsets.mark_reviewed(tid, self.d.layout)})
+
+    async def delete_toolset(self, request):
+        """One of this computer's own toolsets taken out (its scripts stay in the config's toolsets/)."""
+        from ... import usertoolsets
+        tid = request.match_info["id"]
+        self._toolset_user(request, "removing a toolset")
+        try:
+            usertoolsets.remove(tid)
+        except ValueError as e:
+            raise web.HTTPNotFound(text=str(e)) from None
+        return web.json_response({"removed": tid})
 
     async def preview_blueprint(self, request):
         """A container blueprint's base Dockerfile before it's saved: {name, manifest} (a layer

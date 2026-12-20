@@ -357,7 +357,7 @@ application on its own, look at its sockets in the guest as well. A check can do
 Nothing needs installing in the guest, and on a machine whose network is blocked it still
 shows what the guest sent.
 
-`wjtest check` keeps the same record whatever the checks do: `network.json` beside the
+`wjtest check` keeps the same record regardless of what the checks do: `network.json` beside the
 results, covering the whole check run. It's the report's Network section, and `wjtest test`
 sums it up in the summary's Network column. Containers are watched the same way (see
 [Containers](containers.md#network)).

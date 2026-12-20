@@ -232,6 +232,7 @@ def _ensure_tools(project: Project, g: Guest, layout: config.Layout, *, hold=Non
         proj = vmenvs.made_up_project(g, req, Path(tmp), _below(g, layout, on))
         proj.label = f"{project.name}'s toolsets"
         if hasattr(g, "node") or not layers.layer_at(layout, g.name, key_for(proj, g, on, layout) or ""):
+            vmenvs.need_licences(f"{g.name}: [prepare.{g.os}] toolsets", req["toolsets"], g)
             for x in toolsets.licenses(req["toolsets"], vmenvs.family_of(g)):
                 ui.warn(toolsets.license_text(x))
         key = ensure(proj, g, layout, hold=hold, on=on)
@@ -438,8 +439,8 @@ def _linux(vm, stage: Path, sec: dict, family: str, pkgs: list[str], tools: bool
             raise layers.BuildError(f"no package installer for family {family}")
         if busy.ssh(vm, f"sudo sh -c {shlex.quote(cmd)}", "installing the packages") != 0:
             raise layers.BuildError("installing the packages failed (the output is above)")
-        # Installed, really: dnf once reported success for a fedora-kde layer that then lacked
-        # cmake. rpm -q --whatprovides takes package names and what packages provide alike.
+        # Verified as installed: a successful dnf run doesn't guarantee that every package is present.
+        # rpm -q --whatprovides takes package names and what packages provide alike.
         names = " ".join(shlex.quote(p.split("=")[0]) for p in pkgs)
         if family == "dnf" and vm.ssh(f"rpm -q --whatprovides {names} >/dev/null", quiet=True).returncode != 0:
             missing = vm.ssh_out(f'for p in {names}; do rpm -q --whatprovides "$p" >/dev/null 2>&1 || echo "$p"; done')

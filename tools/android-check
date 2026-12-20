@@ -1,0 +1,461 @@
+#!/usr/bin/env python3
+"""Check wjtest's Android support end to end on this computer, with wjtest itself: an app built
+and tried, then driven, crashed and stopped on a fresh Android 15 device in a VM.
+
+    tools/android-check                        every stage
+    tools/android-check --only drive,crash     some of them: build, drive, crash, stop, files, phone, shapes
+    tools/android-check --apk FILE             the calculator's APK from an earlier run (no build)
+    tools/android-check --machine NAME         the Linux machine the device's VM is of
+                                               (default debian-13-xfce)
+    tools/android-check --keep                 the device's VM left leased at the end
+    tools/android-check --only files --host-device lin1/android-35@host
+                                               the files stage on a node's device (default:
+                                               android-35@host, a device on this computer)
+
+1. build: wjtest run example:fossify-calculator. It builds the APK in a container and tries it
+   on a device: the try's checks I1-I5 all pass, with a screenshot of the app.
+2. drive: a device leased (headless), the APK installed and started, 2 + 2 = tapped through
+   wjtest android find --tap, and the result read back from the screen's elements: 4.
+3. crash: the app crashed (am crash): its own crash report (the exception, by its process) and
+   Android's exit reason, and no other app's crash in it.
+4. stop: the emulator frozen, so it can't answer; wjtest android down still ends all of it, and
+   the device boots again.
+5. files: the device page's Details and file browser, through wjtestd's API, on a device on a
+   computer (--host-device): its details; /sdcard listed (a link to a folder at /); /data read
+   as root; a folder made in Download, a file sent into it, read back, refused over itself
+   unless replaced, renamed, moved into a folder of its own, downloaded as a .zip, and removed
+   with the folder; then the APK's
+   own folder (a debug build's, run-as): a file put there, read back and removed.
+6. phone: that device joined as a phone on the network (127.0.0.1:<its adb port>), as Physical ›
+   Add device does: ready; its details, as a phone's; its files read and changed as Android's shell
+   user (/data closed, Download written); asleep, it's said to be locked; removed, it's gone.
+7. shapes: the APK on a tablet and a foldable of that computer (android-35:tablet@host, ...):
+   2 + 2 = 4 on each, its picture the device's size; the tablet's screen then turned a quarter:
+   the app still running, its screenshot turned with it (width and height swapped), its buttons
+   there.
+
+The files, phone and shapes stages need the device's Android version installed on that computer (Physical ›
+Add environment); the others need the machine (wjtest machine add), nested KVM, about 10 GB for the android-emulator layer
+(built on first use) and Google's Android SDK licence accepted here. It takes 5 to 10 minutes
+once the layers are built. The VM is released at the end, whatever happened (unless --keep).
+Exit status: 0 when every stage passed.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from wjtest.mobile import android  # noqa: E402  (the crash log's parsing: no wjtestd needed)
+
+STAGES = ("build", "drive", "crash", "stop", "files", "phone", "shapes")
+# The shapes stage's devices (presets of android-emulator), and whether each is turned: a
+# foldable's rotation follows its posture's setting, which takes wjtest's Rotate back.
+SHAPES = {"tablet": True, "foldable": False}
+HOST_STAGES = ("files", "phone")        # on a device on a computer (--host-device), one lease for both
+EXAMPLE = "fossify-calculator"
+PACKAGE = "org.fossify.math.debug"
+OUT = ROOT / "build" / "android-check"
+
+
+class Failed(Exception):
+    pass
+
+
+def say(msg: str) -> None:
+    print(f"==> {msg}", flush=True)
+
+
+def wj(*args: str, timeout: float = 600, check: bool = True) -> dict:
+    """wjtest --json <args>: its one result object (its log goes to the terminal)."""
+    print("+ wjtest " + " ".join(args), flush=True)
+    r = subprocess.run(["wjtest", "--json", *args], stdout=subprocess.PIPE, text=True, timeout=timeout)
+    try:
+        res = json.loads(r.stdout)
+    except ValueError:
+        raise Failed(f"wjtest {args[0]}: no JSON result (exit {r.returncode})") from None
+    if check and not res.get("ok"):
+        raise Failed(f"wjtest {' '.join(args[:2])}: {res.get('error') or res.get('status')}")
+    return res
+
+
+def adb(ref: str, *args: str) -> str:
+    return str((wj("android", "adb", ref, "--", *args, check=False).get("data") or {}).get("output") or "")
+
+
+def vm_sh(ref: str, command: str) -> str:
+    return str(wj("ssh", ref, "--", command, check=False).get("output") or "")
+
+
+# ---- the stages ------------------------------------------------------------------------------------
+
+def build() -> Path:
+    """The example built and tried: its try's results all PASS. The APK it built."""
+    res = wj("run", f"example:{EXAMPLE}", "--yes", timeout=3600, check=False)
+    data = res.get("data") or {}
+    tries = [r for r in data.get("runs") or [] if str(r.get("target", "")).startswith("android-")]
+    if not res.get("ok") or not tries:
+        raise Failed(f"the run didn't pass: {res.get('error') or [(r['target'], r['state']) for r in data.get('runs') or []]}")
+    out = Path(tries[0]["log"]).parent
+    got = json.loads((out / "results.json").read_text())
+    results = {r["id"]: r["result"] for r in got["results"]}
+    if list(results.values()) != ["PASS"] * 5:
+        raise Failed(f"the try's checks: {results}")
+    shot = out / "shots" / "screen.png"
+    if not shot.is_file():
+        raise Failed("the try left no screenshot")
+    say(f"tried on {tries[0]['target']}: {results}; its screenshot: {shot}")
+    return Path(got["info"]["source"])
+
+
+def lease(machine: str) -> str:
+    res = wj("android", "lease", f"android-35@vm:{machine}", "--headless", timeout=3600)
+    ref = res["data"]["ref"]
+    say(f"device in {ref}, booted in {res['data']['boot_s']} s")
+    return ref
+
+
+def element(ref: str, id_: str) -> dict | None:
+    return next((e for e in wj("android", "elements", ref)["data"] if e["id"] == id_), None)
+
+
+def drive(ref: str, apk: Path, shot_name: str = "drive.png") -> None:
+    """Installed, started, 2 + 2 = tapped, and 4 read back."""
+    inst = wj("android", "install", ref, str(apk))["data"]
+    if PACKAGE not in inst["packages"]:
+        raise Failed(f"installing it added {inst['packages']}, not {PACKAGE}")
+    wj("android", "start", ref, PACKAGE)
+    time.sleep(2)
+    for key in ("btn_2", "btn_plus", "btn_2", "btn_equals"):
+        wj("android", "find", ref, key, "--tap")
+        time.sleep(0.3)
+    time.sleep(1)
+    result = element(ref, "result")
+    shot = OUT / shot_name
+    wj("android", "shot", ref, "-o", str(shot))
+    if not result or result["name"].strip() != "4":
+        raise Failed(f"2 + 2 = gave {result['name'] if result else 'no result element'!r} (the screen: {shot})")
+    say(f"2 + 2 = {result['name']} (the screen: {shot})")
+
+
+def crash(ref: str) -> None:
+    """The app crashed: its own report and Android's reason, nothing of another app's."""
+    adb(ref, "shell", "am", "crash", PACKAGE)
+    time.sleep(3)
+    log = adb(ref, "logcat", "-d", "-b", "crash", "-v", "threadtime", "-t", "500")
+    mine = android.crashes(log, PACKAGE)
+    why = android.exit_reason(adb(ref, "shell", "dumpsys", "activity", "exit-info", PACKAGE))
+    if not any("shell-induced crash" in x for x in mine):
+        raise Failed(f"its crash report doesn't have the exception: {mine[:4]}")
+    if not why.startswith("APP CRASH"):
+        raise Failed(f"Android's exit reason: {why!r}")
+    if android.crashes(log, "com.android.settings"):
+        raise Failed("an app that didn't crash has a crash report")
+    say(f"crashed: {len(mine)} lines of its own ({mine[2].split(': ', 1)[-1]}); Android says {why}")
+
+
+def stop(ref: str) -> None:
+    """Frozen, then wjtest android down: nothing of the emulator left; and up again."""
+    vm_sh(ref, "pkill -STOP -f '/emulator/qem[u]/'")
+    t0 = time.time()
+    wj("android", "down", ref, timeout=180)
+    secs = time.time() - t0
+    left = vm_sh(ref, "pgrep -a -f '/emulato[r]/' || true").strip()
+    if left:
+        raise Failed(f"left after android down: {left}")
+    up = wj("android", "up", ref, "--headless", timeout=600)["data"]
+    say(f"a frozen emulator stopped in {secs:.0f} s, nothing left; booted again in {up['boot_s']} s")
+
+
+def png_size(path: Path) -> tuple[int, int]:
+    head = path.read_bytes()[:24]
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+
+def shape_ref(host_device: str, shape: str) -> str:
+    """lin1/android-35@host, tablet: lin1/android-35:tablet@host."""
+    spec, _, where = host_device.partition("@")
+    return f"{spec.split(':', 1)[0]}:{shape}@{where or 'host'}"
+
+
+def shapes(host_device: str, apk: Path) -> None:
+    """The app on each of SHAPES' devices: 2 + 2 = 4 on its screen, its picture the device's
+    size; then (if it's turned) the screen turned a quarter: the app still running, its screen
+    turned with it, its buttons there."""
+    for shape, turn in SHAPES.items():
+        dev = wj("android", "lease", shape_ref(host_device, shape), timeout=1800)["data"]["ref"]
+        try:
+            drive(dev, apk, f"{shape}.png")
+            w, h = png_size(OUT / f"{shape}.png")
+            if not turn:
+                say(f"{shape}: {w} × {h}, 2 + 2 = 4 ({OUT / f'{shape}.png'})")
+                continue
+            pid = adb(dev, "shell", f"pidof {PACKAGE}").strip()
+            turned = Api(dev).call("POST", "/rotate")
+            shot = OUT / f"{shape}-turned.png"
+            for _ in range(10):                # a device just booted takes a moment to turn
+                time.sleep(1)
+                wj("android", "shot", dev, "-o", str(shot))
+                if png_size(shot) == (h, w):
+                    break
+            if png_size(shot) != (h, w):
+                raise Failed(f"{shape}: turned ({turned}), its screen is {png_size(shot)}, not {(h, w)} ({shot})")
+            if adb(dev, "shell", f"pidof {PACKAGE}").strip() != pid:
+                raise Failed(f"{shape}: the app didn't outlive the turn (it was {pid})")
+            if not element(dev, "btn_equals"):
+                raise Failed(f"{shape}: no = button once turned ({shot})")
+            say(f"{shape}: {w} × {h}, 2 + 2 = 4; turned {h} × {w}, the app still running with its buttons ({shot})")
+        finally:
+            wj("release", dev, check=False)
+
+
+class Api:
+    """wjtestd's API for a device on a computer (ref: host/<serial>, <node>/host/<serial>), as
+    its device page asks it."""
+
+    def __init__(self, ref: str):
+        from wjtest import config
+        from wjtest.cli import devicecmds
+        from wjtest.client import Client
+        self.layout = config.Layout()
+        self.c = Client(self.layout)
+        self.ref = ref
+        self.base = devicecmds.at(ref, self.layout)
+        self.node = self.base.split("/host-devices/", 1)[0]       # "" here, /nodes/<name> a node's
+
+    def at(self, ref: str) -> Api:
+        return Api(ref)
+
+    def send(self, name: str, data: bytes) -> str:
+        """A file sent to the device's computer first (POST /uploads): its id."""
+        return self.c.request("POST", f"{self.node}/uploads?name={name}", data)["id"]
+
+    def call(self, method: str, route: str, body=None, **q):
+        from urllib.parse import urlencode
+        return self.c.request(method, f"{self.base}{route}{'?' + urlencode(q) if q else ''}", body, timeout=600)
+
+    def computer(self, method: str, route: str, body=None):
+        """A route of the device's computer (/phones, ...)."""
+        return self.c.request(method, f"{self.node}{route}", body, timeout=600)
+
+    def refused(self, method: str, route: str, body=None, **q) -> str:
+        from wjtest.client import DaemonError
+        try:
+            self.call(method, route, body, **q)
+        except DaemonError as e:
+            return str(e)
+        raise Failed(f"{method} {route}: done, though it shouldn't be")
+
+    def names(self, folder: str, **q) -> dict:
+        return {e["name"]: e for e in self.call("GET", "/files/ls", path=folder, **q)["entries"]}
+
+
+def files(api: Api, apk: Path | None) -> None:
+    """The device page's Details and files, through the API, on a device on a computer."""
+    import io
+    import secrets
+    import zipfile
+
+    call, refused, names, send = api.call, api.refused, api.names, api.send
+    got = {s["title"]: dict(s["rows"]) for s in call("GET", "/details")["sections"]}
+    if got.get("Device", {}).get("Connection") != "emulator" or not got.get("Android", {}).get("API level"):
+        raise Failed(f"details: {got.get('Device')}, {got.get('Android')}")
+    say(f"details: {got['Device'].get('Model')}, Android {got['Android'].get('API level')}, {len(got)} sections")
+    top = names("/")
+    if not (top.get("sdcard") or {}).get("dir"):
+        raise Failed(f"/: no sdcard link to a folder in {sorted(top)[:12]}")
+    if "Download" not in names("/sdcard"):
+        raise Failed("/sdcard: no Download")
+    if not names("/data"):
+        raise Failed("/data: nothing listed as root")
+    d = f"/sdcard/Download/wjtest-check-{secrets.token_hex(3)}"
+    call("POST", "/files/mkdir", {"path": d})
+    data = secrets.token_bytes(200_000)
+    if call("POST", "/files/upload", {"path": d, "upload": send("check.bin", data)})["path"] != f"{d}/check.bin":
+        raise Failed("upload: not where it was sent")
+    if call("GET", "/files/cat", path=f"{d}/check.bin", limit=1 << 20) != data:
+        raise Failed("the file read back isn't the one sent")
+    up = send("check.bin", b"again")
+    if "there already" not in refused("POST", "/files/upload", {"path": d, "upload": up}):
+        raise Failed("a file there already was replaced unasked")
+    call("POST", "/files/upload", {"path": d, "upload": up, "replace": True})
+    if call("GET", "/files/cat", path=f"{d}/check.bin") != b"again":
+        raise Failed("replace: the old file is still there")
+    call("POST", "/files/rename", {"path": f"{d}/check.bin", "to": "renamed.bin"})
+    call("POST", "/files/mkdir", {"path": f"{d}/sub"})
+    if call("POST", "/files/move", {"path": f"{d}/renamed.bin", "to": f"{d}/sub"})["path"] != f"{d}/sub/renamed.bin":
+        raise Failed("move: not where it was moved")
+    if "renamed.bin" in names(d) or "renamed.bin" not in names(f"{d}/sub"):
+        raise Failed(f"move: {sorted(names(d))}, {sorted(names(f'{d}/sub'))}")
+    if "not into itself" not in refused("POST", "/files/move", {"path": f"{d}/sub", "to": f"{d}/sub"}):
+        raise Failed("a folder moved into itself")
+    z = zipfile.ZipFile(io.BytesIO(call("GET", "/files/zip", path=d)))
+    if z.read(f"{d.rsplit('/', 1)[1]}/sub/renamed.bin") != b"again":
+        raise Failed(f"zip: {z.namelist()}")
+    if "at the top" not in refused("POST", "/files/delete", {"path": "/sdcard"}):
+        raise Failed("/sdcard was removed")
+    call("POST", "/files/delete", {"path": d})
+    if d.rsplit("/", 1)[1] in names("/sdcard/Download"):
+        raise Failed(f"{d}: still there after delete")
+    say("files: listed, read as root, a folder and a file made, read back, renamed, moved, zipped and removed")
+    if apk:
+        wj("android", "install", api.ref, str(apk), timeout=600)
+        mine = names("/", app=PACKAGE)
+        call("POST", "/files/upload", {"path": "/", "upload": send("note.txt", b"in the app"), "app": PACKAGE})
+        if call("GET", "/files/cat", path="/note.txt", app=PACKAGE) != b"in the app":
+            raise Failed("the app's own folder: the file read back isn't the one put there")
+        call("POST", "/files/delete", {"path": "/note.txt", "app": PACKAGE})
+        say(f"files: {PACKAGE}'s own folder ({', '.join(sorted(mine)) or 'empty'}): a file put, read back, removed")
+
+
+def phone(api: Api) -> None:
+    """The emulator joined as a phone on the network (127.0.0.1:<its adb port>, on its own
+    computer), as Physical › Add device does: a phone's health, details and files (as Android's
+    shell user), its locked screen said, and removed."""
+    import secrets
+    serial = api.ref.rsplit("/", 1)[1]
+    if not serial.startswith("emulator-"):
+        raise Failed(f"{api.ref}: the phone stage takes an emulator (emulator-<port>)")
+    address = f"127.0.0.1:{int(serial.split('-')[1]) + 1}"
+    name = f"check-{secrets.token_hex(3)}"
+    api.computer("POST", "/phones/connect", {"address": address})
+    rec = api.computer("POST", "/phones", {"serial": address, "name": name})
+    say(f"phone: {address} joined as host/{name} ({rec.get('make')} {rec.get('model')}, API {rec.get('api')})")
+    try:
+        ph = api.at(f"{api.ref.rsplit('host/', 1)[0]}host/{name}")
+
+        def state() -> dict:
+            p = next((x for x in api.computer("GET", "/phones")["phones"] if x["name"] == name), None)
+            if not p:
+                raise Failed(f"host/{name} isn't in the phones' list")
+            return p["health"]
+
+        if (h := state())["state"] != "ready":
+            raise Failed(f"health: {h}")
+        det = ph.call("GET", "/details")
+        got = {s["title"]: dict(s["rows"]) for s in det["sections"]}
+        if det.get("emulator") or not got.get("Device", {}).get("Model"):      # a phone: its files as the shell user
+            raise Failed(f"details: {det}")
+        why = ph.refused("GET", "/files/ls", path="/data")
+        if "shell user" not in why:
+            raise Failed(f"/data as the shell user: {why}")
+        d = f"/sdcard/Download/wjtest-check-{secrets.token_hex(3)}"
+        ph.call("POST", "/files/mkdir", {"path": d})
+        ph.call("POST", "/files/upload", {"path": d, "upload": ph.send("p.txt", b"as the shell user")})
+        if ph.call("GET", "/files/cat", path=f"{d}/p.txt") != b"as the shell user":
+            raise Failed("the file read back isn't the one sent")
+        if "shell user" not in ph.refused("POST", "/files/mkdir", {"path": "/data/wjtest-check"}):
+            raise Failed("/data: a folder made as the shell user")
+        ph.call("POST", "/files/delete", {"path": d})
+        say("phone: ready; its details; /data closed, Download written and cleaned up as the shell user")
+        # The emulator has no lock screen of its own: a swipe one, as a test phone has.
+        adb(ph.ref, "shell", "cmd lock_settings set-disabled false; input keyevent KEYCODE_SLEEP")
+        for _ in range(20):
+            if state()["state"] == "locked":
+                break
+            time.sleep(1)
+        else:
+            raise Failed(f"a sleeping phone: {state()}")
+        adb(ph.ref, "shell", "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; cmd lock_settings set-disabled true")
+        for _ in range(20):
+            if state()["state"] == "ready":
+                break
+            time.sleep(1)
+        else:
+            raise Failed(f"woken and its lock screen dismissed: {state()}")
+        say("phone: asleep behind its lock screen it's locked; woken, ready again")
+    finally:
+        api.computer("DELETE", f"/phones/{name}")
+        if any(p["name"] == name for p in api.computer("GET", "/phones")["phones"]):
+            raise Failed(f"host/{name}: still joined after it was removed")
+
+
+# ---- the whole -------------------------------------------------------------------------------------
+
+def main() -> int:
+    p = argparse.ArgumentParser(prog="tools/android-check", description=__doc__.split("\n\n")[0])
+    p.add_argument("--only", default=",".join(STAGES), help=f"some of: {', '.join(STAGES)}")
+    p.add_argument("--apk", type=Path, help="the calculator's APK from an earlier run, instead of building it")
+    p.add_argument("--machine", default="debian-13-xfce")
+    p.add_argument("--keep", action="store_true", help="leave the device's VM leased")
+    p.add_argument("--host-device", default="android-35@host",
+                   help="the files, phone and shapes stages' device (<node>/android-35@host: a node's)")
+    a = p.parse_args()
+    only = [s for s in a.only.split(",") if s]
+    if bad := [s for s in only if s not in STAGES]:
+        sys.exit(f"android-check: --only {', '.join(bad)}? ({', '.join(STAGES)})")
+    OUT.mkdir(parents=True, exist_ok=True)
+    done: dict[str, str] = {}
+    t0 = time.time()
+    apk = a.apk.expanduser().resolve() if a.apk else None
+    ref = ""
+    try:
+        if "build" in only:
+            say("build: the example built and tried")
+            try:
+                apk = build()
+                done["build"] = "PASS"
+            except Failed as e:
+                done["build"] = f"FAIL: {e}"
+        device = [s for s in only if s not in ("build", "shapes", *HOST_STAGES)]
+        if (device or "shapes" in only) and not apk:
+            raise Failed("no APK to drive: give --apk, or include build")
+        if device:
+            ref = lease(a.machine)
+            for stage in device:
+                say(f"{stage}")
+                try:
+                    {"drive": lambda: drive(ref, apk), "crash": lambda: crash(ref), "stop": lambda: stop(ref)}[stage]()
+                    done[stage] = "PASS"
+                except Failed as e:
+                    done[stage] = f"FAIL: {e}"
+                except Exception as e:  # noqa: BLE001 - this stage failed; the others still run
+                    done[stage] = f"FAIL: {type(e).__name__}: {e}"
+        if host := [s for s in only if s in HOST_STAGES]:
+            say(f"{', '.join(host)}: a device on a computer, through the API")
+            dev = ""
+            try:
+                dev = wj("android", "lease", a.host_device, timeout=1800)["data"]["ref"]
+                say(f"device: {dev}")
+                for stage in host:
+                    try:
+                        {"files": lambda: files(Api(dev), apk), "phone": lambda: phone(Api(dev))}[stage]()
+                        done[stage] = "PASS"
+                    except Failed as e:
+                        done[stage] = f"FAIL: {e}"
+                    except Exception as e:  # noqa: BLE001 - the API's own errors: this stage failed
+                        done[stage] = f"FAIL: {type(e).__name__}: {e}"
+            finally:
+                if dev:
+                    wj("release", dev, check=False)
+        if "shapes" in only:
+            say(f"shapes: the app on a {' and a '.join(SHAPES)}")
+            try:
+                shapes(a.host_device, apk)
+                done["shapes"] = "PASS"
+            except Failed as e:
+                done["shapes"] = f"FAIL: {e}"
+            except Exception as e:  # noqa: BLE001 - this stage failed
+                done["shapes"] = f"FAIL: {type(e).__name__}: {e}"
+    except Failed as e:
+        done["setup"] = f"FAIL: {e}"
+    finally:
+        if ref and not a.keep:
+            wj("release", ref, check=False)
+        elif ref:
+            say(f"{ref} stays leased: wjtest release {ref}")
+    print()
+    for stage, result in done.items():
+        print(f"  {stage:<6} {result}")
+    bad = [s for s, r in done.items() if r != "PASS"]
+    print(f"\nandroid-check: {'FAILED' if bad else 'passed'} in {(time.time() - t0) / 60:.1f} min")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

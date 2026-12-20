@@ -57,6 +57,7 @@ class Routes:
         r.post(API + "/recipes/{name}/run")(self.run_recipe)
         r.get(API + "/examples")(self.list_examples)
         r.post(API + "/runs/{id}/again")(self.run_again)
+        r.post(API + "/runs/{id}/rebuild")(self.rebuild_run)
         r.get(API + "/git/refs")(self.git_refs)
         r.post(API + "/runs/detect")(self.detect_run)
         r.get(API + "/runs/detect/{id}")(self.detect_run_get)
@@ -144,11 +145,19 @@ class Routes:
         return web.json_response({"cancelled": self.d.jobs.cancel(request.match_info["id"])})
 
     # -- runs: recorded here, run by the CLI --
+    @staticmethod
+    def done_for(run: dict | None, c: Caller) -> bool:
+        """A run this computer did for a paired computer (--on <node>/host, its Android devices:
+        its target's "for"): the only runs here that computer sees."""
+        return bool(run and run.get("user") == c.user and (run.get("target") or {}).get("for") == c.user)
+
     def own_run(self, request) -> dict:
+        """A run of the caller's: its own user's here; for a paired computer, only a run this
+        computer did for it (done_for)."""
         c = caller(request)
-        if c.remote:
-            raise web.HTTPForbidden(text="runs are recorded on the node of the CLI that runs them")
         run = self.d.runs.get(request.match_info["id"])
+        if c.remote and not self.done_for(run, c):
+            raise web.HTTPForbidden(text="runs are recorded on the node of the CLI that runs them")
         if not run:
             raise web.HTTPNotFound(text="no such run")
         if not c.admin and run.get("user") != c.user:
@@ -165,12 +174,15 @@ class Routes:
             raise Refused(str(e)) from e
 
     async def list_runs(self, request):
-        if caller(request).remote:
-            return web.json_response([])
+        """The runs, newest first. A paired computer: only those this computer did for it (its
+        dashboard there shows them running)."""
+        c = caller(request)
         q = request.query
-        return web.json_response(self.d.runs.list(max(1, min(number(q.get("limit", 50), "limit"), 1000)),
-                                             q.get("set") or None, q.get("project") or None,
-                                             timestamp(q.get("before"), "before")))
+        limit = max(1, min(number(q.get("limit", 50), "limit"), 1000))
+        if c.remote:
+            return web.json_response([r for r in self.d.runs.list(1000) if self.done_for(r, c)][:limit])
+        return web.json_response(self.d.runs.list(limit, q.get("set") or None, q.get("project") or None,
+                                                  timestamp(q.get("before"), "before")))
 
     def report_root(self, run: dict) -> Path | None:
         """The folder with the run's report (wjtest-report.html): its own, or its run's (a
@@ -489,6 +501,37 @@ class Routes:
         # On the event loop: a job's task is made there (parsing the options is quick).
         return web.json_response(self.d.submit_command(["run", *core.to_argv(opts)], None, {}, user=c.user, remote=c.remote))
 
+    async def rebuild_run(self, request):
+        """Rebuild & reinstall: a run's set again, its source as it is now (a git source's ref at
+        its newest; a folder's, for this computer's own user), built where it was and tried on
+        the device the run kept, the app installed over the one there and started again. The
+        device then is the new run's. A run (the try's) that kept no Android device: 409."""
+        run = self.own_run(request)
+        c = caller(request)
+        kept = run.get("kept") or {}
+        ref, device = str(kept.get("ref") or ""), str(kept.get("device") or "")
+        node, _, serial = ref.rpartition("host/")
+        if not device or not serial:
+            raise Refused(f"{run['id']} kept no Android device to install on again")
+        build = next((x for x in self.d.store.runs(300) if x.get("set") == run.get("set") and x["id"] != run["id"]
+                      and (x.get("target") or {}).get("kind") != "android" and x.get("options")), None)
+        if not build:
+            raise Refused(f"the build of {run['id']}'s set isn't recorded any more")
+        src, opts = build.get("source") or {}, dict(build.get("options") or {})
+        if src.get("kind") == "git" and src.get("url"):
+            opts["git"] = src["url"] + (f"#{src['ref']}" if src.get("ref") else "")
+        elif src.get("kind") == "dir" and src.get("path"):
+            if c.remote:
+                raise Refused(f"{run['id']}'s source is a folder of {self.d.node_name}'s: rebuilt by its own user only")
+            opts["src"] = src["path"]
+        else:
+            raise Refused(f"{run['id']}'s build has no source to build again")
+        for k in ("save", "keep", "keep_failed"):
+            opts.pop(k, None)
+        from ...run import core
+        argv = ["run", "--try-on", f"{node}{device}@host/{serial}", *core.to_argv(opts)]     # before a `-- command`
+        return web.json_response(self.d.submit_command(argv, None, {}, user=c.user, remote=c.remote))
+
     async def git_refs(self, request):
         """A repository's branches and tags, for the New run form (git ls-remote)."""
         self.need_admin(request)
@@ -575,6 +618,14 @@ class Routes:
 
     async def discard_run(self, request):
         run = self.own_run(request)
+        kept = run.get("kept") or {}
+        node, _, serial = str(kept.get("ref", "")).partition("/host/")
+        if kept.get("device") and node and serial:
+            # A try's device on a node's computer: stopped there (its holder is this computer's user).
+            with contextlib.suppress(Exception):
+                n = self.d.remote.node(node)
+                async with self.d.remote.session(n).delete(self.d.remote.url(n, f"host-devices/{serial}")) as r:
+                    await r.read()
         await self.loop_run().run_in_executor(None, self.d.discard_run, run)
         return web.json_response(self.d.runs.get(run["id"]))
 

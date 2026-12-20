@@ -181,6 +181,9 @@ def project_targets(project) -> list[str | Want]:
             if ":" in x and not x.startswith(("qemu:", "vm:")) and "@" not in x:
                 continue   # container:, host:, tart:
             x = x.removeprefix("qemu:")
+            from ..mobile import projectapp
+            if projectapp.looks_like(x):
+                continue   # an Android device: projectapp.project_devices
             out.append(parse(x, config.Layout()) if is_description(x) else x)
     return out
 

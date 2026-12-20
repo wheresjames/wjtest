@@ -1,13 +1,14 @@
 // wjtest's web UI: Add a machine: from a blueprint, a custom image or an ISO. (ui/app.js loads the modules.)
 import { $main, link, state } from "./core.js";
 import { api, esc, toast } from "./helpers.js";
-import { badge, btn, gb, onNode, pageHead } from "./screentools.js";
+import { badge, btn, gb, infoTip, onNode, pageHead } from "./screentools.js";
+import { addSteps } from "./addsteps.js";
 import { hubBack } from "./machines.js";
 import { copyText, dlProgress } from "./errors.js";
 import { appearanceFields, appearanceValues, dialog, field, HW_PARTS } from "./workbench.js";
 import { sizeTxt, waitJob } from "./disks.js";
 import { bpLink, cmMode } from "./blueprints.js";
-import { acAliasNote, acEnvCard, acEnvName, acEnvSave } from "./addimage.js";
+import { acAliasNote, acEnvCard, acEnvName, acEnvSave, wireEnvCard } from "./addimage.js";
 import { newToolPicker, wireToolPicker } from "./toolpicker.js";
 
 // Add a machine: everything it is made from, from its blueprint:
@@ -112,7 +113,7 @@ function addRender() {
   $main.innerHTML = `<a class="back" href="${hubBack()}">← Machines</a>${pageHead("Add a machine", { small: onNode() })}
     <div class="addpage">
     ${startCard()}
-    ${card(2, "Blueprint", "The operating system it starts from", `
+    ${card(2, "Blueprint", "", `
       ${bpPicker()}
       <div class="abig" style="margin-top:10px"><span class="muted">${bp.builtin ? "built in" : bp.extends ? `custom, on ${esc(bp.extends)}` : "custom"} · <a href="${bpLink(st.name)}">its blueprint</a></span></div>
       ${bp.verified?.notes ? `<p class="muted anote">${esc(bp.verified.notes)}</p>` : ""}
@@ -123,13 +124,11 @@ function addRender() {
           <span class="muted">· the tester user, SSH key and base script</span>`)}
       </div>
       <div class="row aacts">${btn("Use another source…", { asource: "1" })}${src.url ? btn("Copy address", { acopy: src.url }) : ""}${pv.user_data ? btn("Show user-data", { aud: "1" }) : ""}</div>`, verified)}
-    ${osName ? card(3, "Desktop", "What runs on its screen", `<p class="muted">${osName}'s own, set up by the unattended install: the <code>tester</code> user logs in automatically.</p>
-      ${sys.os === "macos" ? `<label class="opt"><input type="checkbox" id="f-byhand"${st.byHand ? " checked" : ""}><span>Set it up by hand
-        <small class="muted">macOS installs by itself; then Setup Assistant on its screen is completed manually (any choices, an Apple Account optional), and one line in Terminal lets wjtest in</small></span></label>` : ""}`) : card(3, "Desktop", "What runs on its screen", `
+    ${osName ? card(3, "Desktop", "", `<p class="muted">${osName}'s own; <code>tester</code> logs in automatically.</p>
+      ${sys.os === "macos" ? `<label class="opt"><input type="checkbox" id="f-byhand"${st.byHand ? " checked" : ""}><span>Set it up by hand ${infoTip("macOS installs by itself; then Setup Assistant on its screen is completed manually (any choices, an Apple Account optional), and one line in Terminal lets wjtest in.")}</span></label>` : ""}`) : card(3, "Desktop", "", `
       ${desks.length || (sys.os || "linux") !== "windows" ? `<div class="abig"><select id="f-desktop">${desks.map((d) => `<option value="${esc(d)}"${d === st.desktop ? " selected" : ""}>${esc(bp.manifest.desktops[d].description || d)}</option>`).join("")}
           ${(sys.os || "linux") !== "windows" ? `<option value="console"${st.desktop === "console" ? " selected" : ""}>No desktop (console only)</option>` : ""}</select></div>` : '<p class="muted">This blueprint has no desktops.</p>'}
-      ${noDesk ? `<p class="muted anote">Boots to a text console: SSH, the browser's terminal and <code>wjtest run</code> work on it; checks and session hooks need a desktop.
-          Its base builds in minutes (no desktop to download).</p>` : ""}
+      ${noDesk ? `<p class="muted anote">Checks and session hooks need a desktop.</p>` : ""}
       ${st.desktop && !noDesk ? `<div class="arows">
         ${row("Packages", `${chips(dsk.packages)} ${edit(["desktops", st.desktop, "packages"], "the desktop's packages")}${chg(["desktops", st.desktop, "packages"])}`)}
         ${row("Login", `<code>${esc(dsk.dm || "-")}</code> ${edit(["desktops", st.desktop, "dm"], "the display manager")}<span class="muted"> logs in to </span><code>${esc(dsk.default || "-")}</code> ${edit(["desktops", st.desktop, "default"], "the default session")}${chg(["desktops", st.desktop, "dm"], ["desktops", st.desktop, "default"])}`)}
@@ -152,6 +151,7 @@ function addRender() {
   wireAddPage();
   document.getElementById("f-desktop")?.addEventListener("change", (ev) => addLoad(st.name, ev.target.value));
   $main.querySelector("details.abase")?.addEventListener("toggle", (ev) => { st.baseOpen = ev.target.open; });
+  addSteps($main.querySelector(".addpage"), "machine");
 }
 
 async function addClick(ev) {
@@ -311,7 +311,7 @@ function byHandRender() {
   $main.innerHTML = `<a class="back" href="${hubBack()}">← Machines</a>${pageHead("Add a machine", { small: onNode() })}
     <div class="addpage">
     ${startCard()}
-    ${acardHtml(2, "Blueprint", "The operating system it starts from", `
+    ${acardHtml(2, "Blueprint", "", `
       ${bpPicker()}<div class="abig" style="margin-top:10px"><span class="muted">custom · <a href="${bpLink(st.name)}">its blueprint</a></span></div>
       <div class="ainset">
         ${arow("Source", `<span class="muted">${esc(src.kind === "iso" ? "installer ISO" : "disk image")}</span> ${srcLine}
@@ -319,7 +319,7 @@ function byHandRender() {
         ${arow("wjtest tools", byHand ? "Installed manually: after installing the OS in its screen, run the setup command shown there"
           : iso ? "Not installed. Install them later from the machine's menu (Install wjtest tools), or not at all: the VM's screen works without them." : "Not installed: screen access only")}
       </div>`)}
-    ${acardHtml(3, "Desktop", "What runs on its screen", `<p class="muted anote" style="margin-top:0">${byHand
+    ${acardHtml(3, "Desktop", "", `<p class="muted anote" style="margin-top:0">${byHand
       ? `Determined by the installed system: the setup command records its display manager and sessions${desks.length ? ` (an earlier install reported ${desks.map(esc).join(", ")})` : ""}.`
       : iso ? "Determined by the installed system. Installing wjtest tools later records its display manager and sessions." : "Determined by the disk. No wjtest tools are installed."}</p>`)}
     ${acardHtml(4, "Base", byHand ? "Recorded by the setup command" : iso ? "A blank disk booting the ISO" : "The disk as it is", `<p class="muted anote" style="margin-top:0">${byHand
@@ -329,7 +329,7 @@ function byHandRender() {
     <div class="afoot"><div class="afootinfo"><span class="muted">${esc(bp.description || st.name)} · ${byHand ? "installed manually on its screen (Add and build opens it)" : iso ? "starts shortly, then its screen opens" : "ready in about a minute"}</span>
       </div><div class="afootbtns">${btn("Add only", { add: "0", title: "Add it now, build it later" })}${btn(iso ? "Add and start" : "Add and build", { add: "1" }, "primary")}</div></div>
     </div>`;
-  wireAddPage();
+  wireAddPage();  addSteps($main.querySelector(".addpage"), "machine");
 }
 const ISO_BASE_NOTE = `Its screen opens here: install the system manually, save a layer at any point
   (a VM's Save as layer, once it is installed on the disk), and start again from any saved layer.`;
@@ -344,6 +344,10 @@ const START_ICONS = {
     <path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5"/></svg>`,
   // A container image of one's own: a box.
   container: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>`,
+  // No environment: a circle struck through.
+  none: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M6 18L18 6"/></svg>`,
+  // A new environment: a wrench with a plus.
+  tools: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4.5a4 4 0 0 0-4.9 5.2L4 15.3V20h4.7l5.6-5.6a4 4 0 0 0 5.2-4.9l-2.6 2.6-2.8-.6-.6-2.8z"/><path d="M19 15v6M16 18h6"/></svg>`,
 };
 // A start-from tile (the Add pages' step 1): its icon, title, what it is, examples.
 export const startTile = (attr, cur, v, icon, title, sub, eg) => `<button type="button" class="atile${cur === v ? " on" : ""}" data-${attr}="${v}" aria-pressed="${cur === v}">
@@ -386,7 +390,7 @@ function machineCard(defName, sys = {}, n = 5) {
     return `<label class="fld hwfld"><span>${esc(label)}</span><select name="f-hw-${k}">${opts.map(([v, l, h]) =>
       `<option value="${v}" data-hint="${esc(h)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>
       <small class="muted hwhint">${esc((opts.find(([v]) => v === cur) || opts[0])[2])}</small></label>`; };
-  return acardHtml(n, "Machine", "What it's called and what it gets when it runs", `<div class="afields addmach">
+  return acardHtml(n, "Machine", "", `<div class="afields addmach">
     ${afld("Name", `<input id="f-name" class="text" autocomplete="off" value="${esc(nameVal && st.named ? nameVal : defName)}">`)}
     ${afld("Memory", `<input id="f-memory" class="text" placeholder="${esc(sys.memory || (iso ? "4G" : "6G"))}" value="${kept("f-memory")}">`, iso ? "" : "the blueprint's default when empty")}
     ${afld("Disk", `<input id="f-disk" class="text" placeholder="${esc(sys.disk || "32G")}" value="${kept("f-disk")}">`, "grows as it's used")}
@@ -438,7 +442,7 @@ function lastCards(n, defName, sys, family, from, distro, desk) {
   Object.assign(addState, { from, desk, defName });
   const out = [];
   if (can) out.push(acEnvCard(es, n++));
-  out.push(acardHtml(n++, "Alias", "A short name to run it by (optional).", `<div class="afields acfields">${afld("Alias", `<input id="f-alias" class="text" autocomplete="off" spellcheck="false" value="${esc(es.alias)}" placeholder="optional, e.g. work">`,
+  out.push(acardHtml(n++, "Alias", "", `<div class="afields acfields">${afld("Alias", `<input id="f-alias" class="text" autocomplete="off" spellcheck="false" value="${esc(es.alias)}" placeholder="optional, e.g. work">`,
     `<span id="f-aliasnote">${acAliasNote(es)}</span>`)}</div>`));
   out.push(machineCard(defName, sys, n++));
   out.push(acardHtml(n, "Review", "", '<p class="acsays" id="f-says"></p>'));
@@ -466,7 +470,7 @@ function wireAddPage() {
     if (no) no.innerHTML = acAliasNote(es);
   };
   ["f-alias", "f-name"].forEach((id) => document.getElementById(id)?.addEventListener("input", says));
-  document.getElementById("ac-env")?.addEventListener("change", (ev) => { es.env = ev.target.value; addAgain(); });
+  wireEnvCard(es, () => addAgain());
   document.getElementById("ac-envname")?.addEventListener("input", (ev) => { es.envName = ev.target.value.trim(); es.named = !!es.envName; says(); });
   const tp = document.getElementById("ac-tools");
   if (tp) wireToolPicker(tp, es.ps);
@@ -524,7 +528,7 @@ function customRender() {
   $main.innerHTML = `<a class="back" href="${hubBack()}">← Machines</a>${pageHead("Add a machine", { small: onNode() })}
     <div class="addpage">
     ${startCard()}
-    ${acardHtml(2, "Image", "The file it starts from: an installer ISO, a disk image or a cloud image", `
+    ${acardHtml(2, "Image", "", `
       <div class="cimg">${afld("Image", `<input id="c-src" class="text" value="${esc(cs.src)}" placeholder="https://…/installer.iso   or   /path/on/this/node.qcow2" autocomplete="off">`,
         "an http(s) address is downloaded into Downloads")}${btn(cs.busy ? "Looking…" : "Look inside", { clook: "1" }, cs.found ? "" : "primary")}${cs.src || cs.found ? btn("Clear", { cclear: "1", title: "Start again with another image" }) : ""}</div>
       ${(st.dlFiles || []).length && !f && !cs.busy ? `<div class="abig cdl"><select id="c-dlpick"><option value="">or one already in Downloads…</option>
@@ -543,26 +547,25 @@ function customRender() {
           <div class="muted asmall">saved with the machine; more machines from it: Add machine → A blueprint${isIso ? " (one of this name from the same ISO is used again)" : ""}</div>`) : ""}
       </div>`, f ? badge(f.family === "other" ? `${f.package_management || "unknown"}: by the blueprint` : `${f.family}: known`, f.family === "other" ? "warn" : "ok") : "")}
     ${!f ? dimCard(3, "Desktop", "after Look inside") + dimCard(4, "Base", "after Look inside") + dimCard(5, "Machine", "after Look inside") : ""}
-    ${!f ? "" : isIso ? acardHtml(3, "Desktop", "What runs on its screen", '<p class="muted anote" style="margin-top:0">Determined by the installed system. Installing wjtest tools later records its display manager and sessions.</p>')
+    ${!f ? "" : isIso ? acardHtml(3, "Desktop", "", '<p class="muted anote" style="margin-top:0">Determined by the installed system. Installing wjtest tools later records its display manager and sessions.</p>')
       + acardHtml(4, "Base", "A blank disk booting the ISO", `<p class="muted anote" style="margin-top:0">${ISO_BASE_NOTE}</p>`)
-      : !auto ? acardHtml(3, "Desktop", "What runs on its screen", `<p class="muted anote" style="margin-top:0">${byHand
+      : !auto ? acardHtml(3, "Desktop", "", `<p class="muted anote" style="margin-top:0">${byHand
       ? "Determined by the installed system: the setup command records its display manager and sessions in the blueprint (none: a console machine)."
-      : "Determined by the disk. No wjtest tools are installed: screen access only (no SSH, no checks)."}</p>`) : acardHtml(3, "Desktop", "What runs on its screen", `
+      : "Determined by the disk. No wjtest tools are installed: screen access only (no SSH, no checks)."}</p>`) : acardHtml(3, "Desktop", "", `
       <div class="abig"><select id="c-desktop">${desks.map((d) => `<option value="${esc(d)}"${d === cs.desktop ? " selected" : ""}>${esc(d)}</option>`).join("")}
         <option value="console"${noDesk ? " selected" : ""}>No desktop (console only)</option></select>
         ${cs.family !== "other" && donors.length ? `<span class="muted">as</span><select id="c-closest">${donors.map((b) => `<option value="${esc(b.name)}"${b.name === cs.closest ? " selected" : ""}>${esc(b.description || b.name)}</option>`).join("")}</select>` : ""}</div>
-      <p class="muted anote">${cs.family === "other" ? "Console only for now: a desktop on this distribution is written into its blueprint (its packages, display manager and sessions) once it exists."
-        : noDesk ? "Boots to a text console: SSH, the browser's terminal and <code>wjtest run</code> work on it."
-          : `Its packages, display manager and sessions are ${esc(cs.closest)}'s: edit them in the blueprint if this distribution names them differently.`}</p>`)}
+      ${noDesk && cs.family !== "other" ? "" : `<p class="muted anote">${cs.family === "other" ? "Console only for this distribution."
+          : `Its packages, display manager and sessions are ${esc(cs.closest)}'s.`}</p>`}`)}
     ${!f || isIso ? "" : !auto ? acardHtml(4, "Base", byHand ? "Recorded by the setup command" : "The disk as it is", `<p class="muted anote" style="margin-top:0">${byHand
-      ? "The setup command records which package manager it has. wjtest adds its setup (session, tools) when it knows it (apt, dnf, or the blueprint's own commands, which can be added later); otherwise the machine gets SSH access only."
+      ? `SSH access, and wjtest's setup when it knows the package manager. ${infoTip("The setup command records which package manager it has. wjtest adds its setup (session, tools) when it knows it (apt, dnf, or the blueprint's own commands, which can be added later); otherwise the machine gets SSH access only.")}`
       : "No wjtest tools are installed. Its firmware: " + esc(f?.firmware || "guessed from its partition table when it's built") + "."}</p>`) : ""}
     ${!f || isIso || !auto ? "" : `<details class="acard abase"${baseOpen ? " open" : ""}><summary class="ahead"><span class="anum">4</span>
         <div class="atitle"><h2>Base</h2><p>${esc(cs.family === "other" ? "installs with its own commands" : `${cs.family}: as wjtest knows it`)}</p></div><div class="aside"><span class="achev">›</span></div></summary>
       <div class="arows">
         ${arow("Package family", `<select id="c-fam">${[["apt", "apt (Debian, Ubuntu, …)"], ["dnf", "dnf (Fedora, RHEL, …)"], ["other", "other: its own commands"]].map(([v, l]) => `<option value="${v}"${v === cs.family ? " selected" : ""}>${l}</option>`).join("")}</select>`)}
         ${cs.family === "other" ? PKG_FIELDS.map(([k, label, hint, ph]) => arow(label, `<input id="c-${k}" class="text cwide mono" value="${esc(val(k))}" placeholder="${esc(ph)}" autocomplete="off"><div class="muted asmall">${hint}</div>`)).join("")
-          + '<p class="muted anote">These run as root inside the machine while it\'s built, never on this computer. Leave Install empty if the image already has rsync and Python.</p>' : ""}
+          + `<p class="muted anote">${infoTip("These run as root inside the machine while it's built, never on this computer. Install may be left empty if the image already has rsync and Python.")}</p>` : ""}
       </div></details>`}
     ${f ? `${lastCards(5, defName, {}, auto ? cs.family : "", cs.name || "the image", "", auto ? (noDesk ? "no desktop" : cs.desktop) : "")}
     <div class="afoot"><div class="afootinfo"><span class="muted">${esc(cs.name ? `the blueprint ${cs.name}, then the machine` : "the image as a blueprint, then the machine")} · ${isIso ? "starts shortly, then its screen opens" : byHand ? "installed manually on its screen (Add and build opens it)" : plain ? "ready in about a minute" : `builds in ${noDesk ? "a few minutes" : "20–60 min"}`}</span>
@@ -591,6 +594,7 @@ function customRender() {
     if (name && !st.named) name.value = fitName(ev.target.value.trim() || "custom", cs.desktop);
   });
   $main.querySelector("details.abase")?.addEventListener("toggle", (ev) => { st.baseOpen = ev.target.open; });
+  addSteps($main.querySelector(".addpage"), "machine");
 }
 async function customClick(b) {
   const cs = customRead();
@@ -660,7 +664,7 @@ async function addSave(ask = true) {
   let name = `${st.name}-custom`;
   if (ask) {
     const f = await dialog("Save as blueprint", `${field("Name", `<input name="n" class="text" value="${esc(name)}" pattern="[a-z0-9][a-z0-9.\\-]{0,47}" autocomplete="off">`)}
-      <p class="muted" style="margin:0">A layer on ${esc(st.name)}: only the changes; everything else follows ${esc(st.name)}. In <code>~/.config/wjtest/blueprints/</code>.</p>`, { submit: "Save" });
+      <p class="muted" style="margin:0">A layer on ${esc(st.name)}. ${infoTip(`Only the changes; everything else follows ${esc(st.name)}. Saved in <code>~/.config/wjtest/blueprints/</code>.`)}</p>`, { submit: "Save" });
     if (!f) return null;
     name = f.n.trim();
   }

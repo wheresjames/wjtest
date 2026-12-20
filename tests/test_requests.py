@@ -1,7 +1,8 @@
-"""Pairing requests: a computer asks a node to pair, both sides show the same
-verification code, the node allows it (here, or remotely through the relay, from a computer with
-control) or denies it, and the computer adds the node when it hears the answer. Over real TLS on
-127.0.0.1. And the store: its rules."""
+"""Pairing requests: a node made visible takes them; a computer asks it to pair, both sides show
+the same verification code, the node allows it (here, or remotely through the relay, from a
+computer with control) or denies it, and the computer adds the node when it hears the answer. A
+computer paired there already is added again at once. Over real TLS on 127.0.0.1. And the
+store: its rules."""
 
 import re
 
@@ -19,8 +20,11 @@ async def ask(net, who, name="lab1"):
 
 def test_request_allow_and_deny(tmp_path):
     async def body(net):
-        # Remote access on: the pairing port is open, no window to open first.
-        assert net.node.enrol_runner is not None
+        # Remote access on, not visible: no pairing port. Visible: open, and asks are taken.
+        assert net.node.enrol_runner is None
+        r = await net.n.post(f"{API}/sharing/visible", json={"seconds": 600})
+        assert r.status == 200 and (await r.json())["visible_until"] > 0
+        assert net.node.enrol_runner is not None and net.node.visible()
         r = await ask(net, net.alice)
         assert r.status == 200, await r.text()
         mine = await r.json()
@@ -35,6 +39,8 @@ def test_request_allow_and_deny(tmp_path):
         assert by["alice"]["code"] == mine["code"] and "secret" not in by["alice"] and "pem" not in by["alice"]
         r = await net.n.post(f"{API}/paired/requests/{by['alice']['id']}/allow", json={"control": True})
         assert r.status == 200 and (await r.json())["control"]
+        # Paired: hidden again, as Bluetooth; the port stays open for the answers to be collected.
+        assert not net.node.visible() and net.node.enrol_runner is not None
         assert (await net.n.delete(f"{API}/paired/requests/{by['bob']['id']}")).status == 200
 
         # The computers hear the answer on their next tick.
@@ -54,8 +60,16 @@ def test_request_allow_and_deny(tmp_path):
         assert (await (await net.alice.get(f"{API}/nodes")).json())[0]["color"] == "orange"
         assert "lab1" not in [n["name"] for n in await (await net.bob.get(f"{API}/nodes")).json()]
 
-        # alice has control there now: bob's next request, allowed through the relay.
+        # Not visible now: bob's next request is refused, whatever it says.
         r = await ask(net, net.bob)
+        assert r.status == 400 and "isn't visible" in await r.text()
+        # alice has control there now: she makes it visible through the relay, and allows bob's
+        # next request there too.
+        r = await net.alice.post(f"{API}/nodes/lab1/sharing/visible", json={})
+        assert r.status == 200, await r.text()
+        assert net.node.visible() and 590 < net.node.visible_until - __import__("time").time() <= 600
+        r = await ask(net, net.bob)
+        assert r.status == 200, await r.text()
         rid = (await (await net.alice.get(f"{API}/nodes/lab1/paired")).json())["requests"][0]["id"]
         r = await net.alice.post(f"{API}/nodes/lab1/paired/requests/{rid}/allow", json={})
         assert r.status == 200 and (await r.json())["by"] == "alice"
@@ -202,7 +216,7 @@ def test_settings_parse_and_write(tmp_path, monkeypatch):
 
 
 def test_sharing_off_and_on_from_the_ui(tmp_path):
-    """Settings › Access: off stops the listener and the pairing port at once (a paired computer's
+    """Lab: off stops the listener and the pairing port at once (a paired computer's
     connection fails, config.toml loses `listen`), on brings them back with the same computers;
     never from the network."""
     from wjtest import config
@@ -221,7 +235,7 @@ def test_sharing_off_and_on_from_the_ui(tmp_path):
         assert (await net.alice.get(f"{API}/nodes/lab1/info")).status != 200
 
         r = await net.n.post(f"{API}/sharing", json={"on": True})
-        assert r.status == 200 and (await r.json())["on"] and net.node.enrol_runner is not None
+        assert r.status == 200 and (await r.json())["on"] and net.node.enrol_runner is None     # until visible
         assert 'listen = "127.0.0.1:0"' in (config.config_dir() / "config.toml").read_text()
         # A new port (the test listens on :0): alice's record of the node follows it.
         import json
@@ -235,6 +249,27 @@ def test_sharing_off_and_on_from_the_ui(tmp_path):
         # Through the relay, an admin can't switch it: that could cut them off.
         r = await net.alice.post(f"{API}/nodes/lab1/sharing", json={"on": False})
         assert r.status in (403, 404)
+    run(tmp_path, body)
+
+
+def test_paired_there_already_is_added_again_at_once(tmp_path):
+    """A node removed here only: asking again adds it back without a new answer there (its
+    first connection, over mutual TLS, proves this computer still holds the certificate)."""
+    async def body(net):
+        await net.enrol_alice()
+        assert (await net.alice.delete(f"{API}/nodes/lab1")).status == 200
+        assert (await net.n.post(f"{API}/sharing/visible", json={})).status == 200
+        r = await ask(net, net.alice, name="again")
+        assert r.status == 200, await r.text()
+        out = await r.json()
+        assert out["state"] == "approved" and out["again"] and out["name"] == "again"
+        assert (await net.alice.get(f"{API}/nodes/again/info")).status == 200
+        # Nothing waits there, and it's still visible (nothing was paired).
+        assert (await (await net.n.get(f"{API}/paired")).json())["requests"] == []
+        assert net.node.visible()
+        # Visible ends by itself, or when asked; the pairing port closes once nothing needs it.
+        assert (await net.n.post(f"{API}/sharing/visible", json={"seconds": 0})).status == 200
+        assert not net.node.visible() and net.node.beacon is None and net.node.enrol_runner is None
     run(tmp_path, body)
 
 

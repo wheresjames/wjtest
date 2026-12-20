@@ -9,7 +9,7 @@ import { api, esc, html, raw, toast } from "./helpers.js";
 import { refreshSoon } from "./theme.js";
 import { ago, foldBtn, foldOpen, wireFolds } from "./views.js";
 import { pageTabs } from "./errors.js";
-import { btn, pageHead } from "./screentools.js";
+import { btn, infoTip, pageHead } from "./screentools.js";
 
 const short = (a) => String(a || "").split(":")[0];
 const enc = encodeURIComponent;
@@ -64,8 +64,7 @@ function allowancesHtml(rows, lab) {
     <div class="row aghead"><h3>What agents may do</h3>
       <span class="badge ${n ? "ok" : "ro"}">${n ? `${n} allowed` : "only their own things"}</span>
       <div class="spacer"></div>
-      <span class="muted asmall">One allowance covers every AI agent on this computer, here and on the nodes it has control of.
-        Without one, they ask.</span></div>
+      ${raw(infoTip("One allowance covers every AI agent on this computer, here and on the nodes it has control of. Without one, they ask."))}</div>
     <div class="aglist2">${rows.map((a) => html`<div class="agperm${a.always || a.until ? " is-on" : ""}">
       <div class="agpname"><strong>${PERM_NAMES[a.perm] || a.perm}</strong><code>${a.perm}</code>
         <div class="muted asmall">${cap(a.what)}</div></div>
@@ -75,7 +74,7 @@ function allowancesHtml(rows, lab) {
         ${a.always ? "" : raw(allowMenu(a.until ? "Change" : "Allow", { agperm: a.perm }, a.until ? "" : "primary"))}
         ${a.always || a.until ? raw(btn("Take back", { agtake: a.perm, title: "Agents ask again before they do this" }, "danger")) : ""}
       </div></div>`)}</div>
-    <div class="agfoot"><label class="eswitch" title="On: when a computer with control of this one (Settings › Access) sends its AI agents here, they may do what that computer allows, and their requests are asked there. Off: what this computer allows, asked here.">
+    <div class="agfoot"><label class="eswitch" title="On: when a computer with control of this one (Lab) sends its AI agents here, they may do what that computer allows, and their requests are asked there. Off: what this computer allows, asked here.">
       <input type="checkbox" role="switch" data-aglab="1"${lab === "own" ? "" : " checked"}><span class="track"></span>Agents from computers with control of this one follow those computers' allowances</label>
       <span class="muted asmall">${lab === "own" ? "Off: they go by what's allowed here, and ask here." : "Their requests are asked on their own computer."}</span></div>
   </section>`);
@@ -142,7 +141,8 @@ function whereHtml(a) {
 // What it has running, each a link where the UI has a page for it.
 function runningItem(x) {
   const href = x.what === "job" ? link(`job/${enc(x.name)}`) : x.what === "kept run" ? link(`run/${enc(x.name)}`)
-    : x.what === "VM" ? link(`running/vm/${x.name.split("/").map(enc).join("/")}`) : "";
+    : x.what === "VM" ? link(`running/vm/${x.name.split("/").map(enc).join("/")}`)
+      : x.what === "Android device" && x.name.startsWith("host/") ? link(`running/device/${enc(x.name.slice(5))}`) : "";
   return html`<li><span class="badge run">${x.what}</span> ${href ? raw(`<a href="${href}">${esc(x.name)}</a>`) : x.name}</li>`;
 }
 
@@ -255,12 +255,12 @@ export async function viewAgents(sub = "") {
   const allowedN = (d.allowances || []).filter((a) => a.always || a.until).length;
   if (d.warn_s) warnS = d.warn_s;
   $main.innerHTML = pageHead("AI agents", { info: "<p>What AI agents (Claude Code, Codex, Copilot …) do with wjtest on this computer: what "
-      + "they ask to be allowed, what they have running, and what they did on screens.</p><p>Their limits: <code>wjtest agent status</code>.</p>",
+      + "they ask to be allowed, what they have running, and what they did on screens.</p>",
     acts: busy ? btn("Stop all AI work", { agstop: "", title: "End every AI agent's VMs, containers, jobs and kept runs" }, "danger") : "" }) + String(html`
     ${raw(requestsHtml(d.requests))}
     ${raw(pageTabs(TABS.map(([k, l]) => [k, `${l}<span class="ptabn">${k ? allowedN || "" : activeN || ""}</span>`]), sub, "agents"))}
     ${sub === "permissions" ? raw(allowancesHtml(d.allowances, d.lab))
-      : d.agents.length ? raw(`<p class="muted asmall agsect">${activeN ? `${activeN} active now · ` : ""}the agents seen in the last two weeks: those at work first, the others by day</p>`
+      : d.agents.length ? raw(`<p class="muted asmall agsect">${activeN ? `${activeN} active now` : "None active now"}</p>`
         + d.agents.filter(live).map(agentHtml).join("") + earlierHtml(d.agents.filter((a) => !live(a))))
         : raw('<div class="panel empty">No AI agent has used wjtest here lately.</div>')}`);
   wire(() => viewAgents(sub));
@@ -306,7 +306,7 @@ async function viewAgent(agent, more = null, done = false) {
   const counts = ["command", "refused", "input", "shot"].map((k) => [k, rows.filter((r) => r.kind === k).length]).filter(([, n]) => n);
   const maybeMore = !done && rows.length >= PAGE;
   $main.innerHTML = `<p><a href="${link("agents")}">← AI agents</a></p>` + pageHead(esc(short(agent)), { small: esc(agent.split(":")[1] || ""),
-    sub: `What it did, newest first: ${counts.map(([k, n]) => `${n} ${{ command: "commands", refused: "refused", input: "input", shot: "screens" }[k]}`).join(", ") || "nothing yet"}.`,
+    sub: `${counts.map(([k, n]) => `${n} ${{ command: "commands", refused: "refused", input: "input", shot: "screens" }[k]}`).join(", ") || "nothing yet"}.`,
     acts: btn("Forget", { agforget: agent, title: "Delete this record" }) }) + String(html`
     ${days.map(([day, es]) => html`<section class="panel agday"><h3>${day}</h3>
       <div class="agtimeline">${es.map((e) => entryHtml(e, agent, true, true))}</div></section>`)}

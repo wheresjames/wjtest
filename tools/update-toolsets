@@ -290,6 +290,7 @@ FIND = {
     ("cmake", "*"): tag_release("Kitware/CMake"), ("ninja", "*"): tag_release("ninja-build/ninja"),
     ("git", "windows"): git_windows, ("python", "*"): python_standalone, ("node", "*"): node, ("go", "*"): go,
     ("rust", "*"): rust, ("java", "*"): java, ("uv", "*"): tag_release("astral-sh/uv", ""),
+    ("micromamba", "*"): tag_release("mamba-org/micromamba-releases", ""),
     ("homebrew", "macos"): tag_release("Homebrew/brew", ""), ("powershell", "windows"): tag_release("PowerShell/PowerShell"),
     ("msys2", "windows"): msys2, ("qt6", "*"): qt, ("vcpkg", "*"): vcpkg, ("msvc2022", "windows"): msvc, ("msvc2026", "windows"): msvc,
     ("poco", "*"): poco, ("winfsp", "windows"): winfsp, ("sshfs", "windows"): sshfs_win, ("inno", "windows"): inno, ("nsis", "windows"): nsis,
@@ -312,7 +313,7 @@ def write_table(text: str, head: str, new: dict) -> str:
 
 
 def systems(ids: list[str], which: list[str], text: str) -> tuple[str, bool]:
-    cat = toolsets.catalog()
+    cat = toolsets.builtin_catalog()
     newer = False
     for tid in ids:
         for system in which:
@@ -369,7 +370,7 @@ def main() -> int:
     ap.add_argument("--system", default="linux,windows,macos", help="linux, windows, macos (comma-separated)")
     global args
     a = args = ap.parse_args()
-    cat = toolsets.catalog()
+    cat = toolsets.builtin_catalog()
     which = [x for x in a.system.split(",") if x]
     text = CATALOG.read_text()
     newer = False

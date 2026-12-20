@@ -17,6 +17,9 @@ and check the app on all of them, with a report at the end.
   unattended. Each test gets a fresh copy in a moment, thanks to layered disks.
 - **Real computers too.** This one, a lab PC or a Raspberry Pi, for real GPUs and real
   hardware.
+- **Android apps.** Emulator devices at any Android version, and real phones and tablets over
+  USB or the network: install the app, start it, see and drive its screen and hear its sound in
+  the browser, or check it from a project's targets.
 - **Flexible checks.** Run an existing test command and get a report from its
   results. Or write a small Python check runner that finds windows, clicks, takes screenshots
   and compares them, on X11, Wayland, Windows and macOS alike.
@@ -177,6 +180,7 @@ The [documentation](docs/README.md) covers everything in depth. Good places to s
 | [Writing checks](docs/checks.md) | Check runners, window drivers, screenshots, results |
 | [Runs](docs/runs.md) | Any command on any target, recipes and examples |
 | [Machines](docs/machines.md) and [VMs](docs/vms.md) | Adding machines, leases, screens, layers |
+| [Android workflows](docs/android.md) | Testing an Android app on emulators and phones |
 | [Sharing and nodes](docs/sharing.md) | Using other computers' machines |
 | [AI agents](docs/agents.md) | The MCP server, rules and requests |
 | [Command reference](docs/commands.md) | Every command |

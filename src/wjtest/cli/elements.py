@@ -16,7 +16,6 @@ computer, at the picture itself (OCR).
 
 from __future__ import annotations
 
-import argparse
 import json
 import shutil
 import subprocess
@@ -25,6 +24,7 @@ from pathlib import Path
 
 from .. import config, ui
 from . import winlist
+from .. import util
 
 MARK = "wjtest-elements:"
 MAX = 400                 # elements at most (--max)
@@ -240,6 +240,12 @@ def elements(ref: str, layout: config.Layout, window: str = "", limit: int = MAX
     """{"desktop", "elements": [{role, name, app, window, depth, states, x, y, width, height, cx, cy, text?}],
     "note", "truncated"}"""
     args = {"window": window, "max": limit}
+    from . import devicecmds
+    if devicecmds.at(ref, layout):
+        d = devicecmds.elements(ref, layout)
+        d["truncated"] = len(d["elements"]) > limit
+        d["elements"] = d["elements"][:limit]
+        return d
     if ref.startswith("container:"):
         r = winlist.in_container(ref.removeprefix("container:"), winlist.script("", GUEST, MARK, args), timeout=120)
         return winlist.answer(r.stdout, r.stderr, ref, MARK, "read {ref}'s elements")
@@ -326,7 +332,7 @@ def find(ref: str, text: str, layout: config.Layout, role: str = "", window: str
 # ---- the commands ------------------------------------------------------------------------------------
 
 def command(argv: list[str], layout: config.Layout) -> int:
-    p = argparse.ArgumentParser(prog="wjtest elements", description="What's on a VM's or container's screen, as its "
+    p = util.Parser(prog="wjtest elements", description="What's on a VM's or container's screen, as its "
                                 "accessibility tree sees it: each element's role, name and place (pixels of `wjtest shot`'s picture).")
     p.add_argument("ref", help="a VM (<machine>/<name>), or container:<name>")
     p.add_argument("--window", metavar="TITLE", help="only the window with this in its title")
@@ -344,7 +350,7 @@ def command(argv: list[str], layout: config.Layout) -> int:
 
 
 def find_command(argv: list[str], layout: config.Layout) -> int:
-    p = argparse.ArgumentParser(prog="wjtest find", description="Where some text is on a VM's or container's screen: "
+    p = util.Parser(prog="wjtest find", description="Where some text is on a VM's or container's screen: "
                                 "an element with it in its name first, else (with tesseract here) read off the picture.")
     p.add_argument("ref", help="a VM (<machine>/<name>), or container:<name>")
     p.add_argument("text")

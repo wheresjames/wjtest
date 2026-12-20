@@ -1,7 +1,7 @@
 // wjtest's web UI: Installing by hand. (ui/app.js loads the modules.)
-import { $main, API, wsUrl, link, state, vncColours } from "./core.js";
+import { $main, wsUrl, link, state, vncColours } from "./core.js";
 import { api, esc, toast } from "./helpers.js";
-import { badge, btn, holdBtn, onNode, pageHead, screenTools } from "./screentools.js";
+import { badge, btn, holdBtn, infoTip, onNode, pageHead, screenTools } from "./screentools.js";
 import { hubBack } from "./machines.js";
 import { runDur } from "./start.js";
 import { copyText, dlProgress } from "./errors.js";
@@ -52,12 +52,11 @@ export async function viewInstall(guest) {
           <p class="muted asmall">At its desktop: Terminal (Finder › Applications › Utilities), then this line. It asks for
             <code>${esc(x.account?.[0] || "tester")}</code>'s password.</p>
           ${line("Terminal", x.lines.macos || "")}
-          <p class="muted asmall">It gives wjtest its way in (SSH over the VM's own socket) and its key. wjtest then carries on by
-            itself: its setup, System Integrity Protection off in recoveryOS, its permissions, and the disk becomes the machine's base.</p></div>`
+          <p class="muted asmall">wjtest carries on by itself after it. ${infoTip("It gives wjtest its way in (SSH over the VM's own socket) and its key. wjtest then does its setup, System Integrity Protection off in recoveryOS, its permissions, and the disk becomes the machine's base.")}</p></div>`
           : `<h3 class="dfile">2. Install wjtest tools</h3>
           <p class="muted asmall">Once it's installed and running, as root in it (a terminal, or its text console):</p>
           ${x.windows ? line("Windows: an elevated PowerShell", x.lines.windows) : `${line("Linux", x.lines.linux)}${line("without curl or sudo", x.lines.linux_wget)}`}
-          <p class="muted asmall">It creates the <code>tester</code> user with wjtest's key, makes sure SSH runs, tells wjtest what the system is, and powers off. wjtest then takes the disk as the machine's base${x.windows ? "" : ", and adds its setup when it knows the package manager"}.</p></div>`}
+          <p class="muted asmall">The machine powers off when done. ${infoTip(`It creates the <code>tester</code> user with wjtest's key, makes sure SSH runs, tells wjtest what the system is, and powers off. wjtest then takes the disk as the machine's base${x.windows ? "" : ", and adds its setup when it knows the package manager"}.`)}</p></div>`}
       </div>
     </div>`;
   $main.onclick = async (ev) => {

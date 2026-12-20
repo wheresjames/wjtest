@@ -20,7 +20,8 @@ from .. import config
 from . import source
 
 TIMEOUT_S = 60
-READ = ("CMakeLists.txt", "package.json", "Makefile", "makefile", "wjtest.toml")    # what detect() and suggest() read
+READ = ("CMakeLists.txt", "package.json", "Makefile", "makefile", "wjtest.toml",       # what detect() and suggest() read
+        "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")
 WORKFLOWS = ".github/workflows"         # read too: Suggest from CI
 MAX_WORKFLOWS = 8
 

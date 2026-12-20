@@ -6,6 +6,7 @@ import { acardHtml, afld, arow } from "./addmachine.js";
 import { routeLeft, routeNow } from "./routing.js";
 import { bpLink } from "./blueprints.js";
 import { acStartCard, bpDesktop } from "./addimage.js";
+import { addSteps } from "./addsteps.js";
 
 // ---- A new Docker blueprint: an image, and a desktop if wanted ----------------------------------
 // nbState.image: a known image ("+": own, as typed); desk: the blueprint its desktop is from.
@@ -59,16 +60,16 @@ async function nbRender() {
   const back = st.back ? ["machines/docker", "Docker"] : ["blueprints", "Blueprints"], k = st.back ? 1 : 0;
   const det = sh.det;
   $main.innerHTML = `<a class="back" href="${link(back[0])}">← ${back[1]}</a>${pageHead(st.back ? "Add an image" : "New Docker blueprint", { small: onNode() })}<div class="addpage">${st.back ? acStartCard("own") : ""}
-    ${acardHtml(1 + k, "Image", "The Docker image it starts from: Debian, Ubuntu, Fedora and EL, openSUSE, Arch or Alpine", `
+    ${acardHtml(1 + k, "Image", "", `
       <div class="abig"><select id="nb-img"><option value="+"${sh.own ? " selected" : ""}>Any image…</option><optgroup label="Images wjtest's own blueprints use">${images.map((x) => `<option value="${esc(x)}"${x === st.image ? " selected" : ""}>${esc(x)}</option>`).join("")}</optgroup></select></div>
       ${!sh.own ? "" : `<div class="cimg" style="margin-top:12px">${afld("Image", `<input id="nb-own" class="text" value="${esc(st.own)}" list="nb-tags" placeholder="e.g. ubuntu:22.04, fedora:41, registry.example.com/team/base:1" autocomplete="off" spellcheck="false">
           <datalist id="nb-tags">${(st.tags?.tags || []).map((t) => `<option value="${esc(`${st.tags.typed}:${t}`)}">`).join("")}</datalist>`, st.tags?.error ? `its tags: ${esc(st.tags.error)}` : "Check downloads it and reads which Linux it is")}${btn(st.checking ? "Checking…" : "Check", { nbcheck: "1" }, det ? "" : "primary")}</div>
         <div class="ainset">${arow("Found", det ? `<strong>${esc(det.name || det.image)}</strong> <span class="muted">· ${esc(det.family || "an unknown family")}</span>` : '<span class="muted">nothing yet</span>')}</div>
         ${det && !det.supported ? `<p class="anote">${badge("unsupported", "bad")} wjtest can't install on this one (it needs apt, dnf, zypper, pacman or apk)</p>` : ""}`}`)}
-    ${acardHtml(2 + k, "Desktop", "What runs on its screen, if anything", `<div class="abig"><select id="nb-desk"><option value="">None</option>${desks.map((b) => `<option value="${esc(b.name)}"${b.name === st.desk ? " selected" : ""}>${esc(what(b))}</option>`).join("")}</select></div>
+    ${acardHtml(2 + k, "Desktop", "", `<div class="abig"><select id="nb-desk"><option value="">None</option>${desks.map((b) => `<option value="${esc(b.name)}"${b.name === st.desk ? " selected" : ""}>${esc(what(b))}</option>`).join("")}</select></div>
       ${deskBad ? `<p class="anote">${badge("note", "warn")} That desktop is for ${esc(st.list.find((b) => b.name === st.desk)?.system?.family)}; this image uses ${esc(sh.family)}. Some of its packages may not exist there.</p>` : ""}`)}
     ${sh.same ? `<section class="acard"><p class="acsays">That's <strong>${esc(sh.same)}</strong>, an existing blueprint.</p></section>`
-      : acardHtml(3 + k, "Name", st.back ? "Saved as a blueprint, for reuse" : "What it's called", `<div class="afields acfields">${afld("Name", `<input id="nb-name" class="text" autocomplete="off" spellcheck="false" value="${esc(st.name)}">`, "lowercase letters, digits, - and .")}</div>
+      : acardHtml(3 + k, "Name", "", `<div class="afields acfields">${afld("Name", `<input id="nb-name" class="text" autocomplete="off" spellcheck="false" value="${esc(st.name)}">`, "lowercase letters, digits, - and .")}</div>
       <details class="abase"${st.dfOpen ? " open" : ""}><summary>Dockerfile</summary><pre class="log" id="nb-df" data-lang="dockerfile"># …</pre></details>`)}
     <div class="afoot"><div class="afootinfo"><span class="muted">${sh.same ? "" : st.back ? "Nothing is built yet: next come its environment and alias." : "Saved under Custom. Nothing is built yet."}</span></div><div class="afootbtns">${sh.same ? btn(st.back ? `Use ${sh.same}` : `Open ${sh.same}`, { nbuse: sh.same }, "primary") : `<button type="button" class="primary" data-nbsave="1"${sh.ready ? "" : " disabled"}>${st.back ? "Save and continue" : "Save blueprint"}</button>`}</div></div></div>`;
   document.getElementById("nb-img").addEventListener("change", (ev) => {
@@ -86,6 +87,7 @@ async function nbRender() {
   document.getElementById("nb-name")?.addEventListener("input", (ev) => { st.name = ev.target.value.trim(); st.named = !!st.name; });
   $main.querySelector("details.abase")?.addEventListener("toggle", (ev) => { st.dfOpen = ev.target.open; if (st.dfOpen) nbPreview(); });
   if (st.dfOpen) nbPreview();
+  addSteps($main.querySelector(".addpage"), st.back ? "image" : "newbp");
 }
 async function nbPreview() {
   const pre = document.getElementById("nb-df"), sh = nbShape();

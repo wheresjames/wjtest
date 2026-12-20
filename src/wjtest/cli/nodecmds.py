@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shlex
 import shutil
 import socket
@@ -18,6 +19,7 @@ from ..host import hostos
 from ..sharing import identity, nodes
 from .. import ui
 from ..client import Client, DaemonError
+from .. import util
 
 NODE_HOME = Path("/var/lib/wjtest")
 NODE_USER = "wjtest"
@@ -60,6 +62,8 @@ def run(argv: list[str], layout: config.Layout) -> int:
         return where_cmd(rest, layout)
     if cmd == "pair":
         return pair(rest, layout)
+    if cmd == "scan":
+        return scan_cmd(rest, layout)
     if cmd == "screen":
         return screen(rest, layout)
     ui.die(f"unknown command {cmd}")
@@ -71,7 +75,7 @@ def pair_node(rest: list[str], layout: config.Layout) -> int:
     """wjtest pair <address | pairing code> [--name N]: pairs this computer with a node. By
     address: asks it, and it's allowed there after comparing the 6-digit code shown here; by a
     code made there (wjtest paired code): paired at once."""
-    p = argparse.ArgumentParser(prog="wjtest pair", description=pair_node.__doc__)
+    p = util.Parser(prog="wjtest pair", description=pair_node.__doc__)
     p.add_argument("what", help="the node's address (host or host:port), or a pairing code (wjtest-pair:...)")
     p.add_argument("--name", help="what to call the node here (default: its own name)")
     p.add_argument("--pair-port", type=int, default=7312, help="the node's pairing port (7312)")
@@ -81,9 +85,14 @@ def pair_node(rest: list[str], layout: config.Layout) -> int:
     if identity.is_code(a.what):
         return _added(call(c, "POST", "/nodes", {"name": a.name, "code": a.what}, timeout=90))
     r = call(c, "POST", "/nodes/requests", {"address": a.what, "name": a.name, "enrol_port": a.pair_port})
+    if r["state"] == "approved":
+        ui.log(f"{r['name']} at {r['address']} has this computer paired already: added again here")
+        if r.get("warning"):
+            ui.warn(r["warning"])
+        return 0
     ui.log(f"asked {r['address']} to pair; it will be {r['name']} here")
     print(f"\n    verification code:  {r['code']}\n")
-    ui.log("it's allowed on the node after checking it shows the same code (its Settings › Access, or "
+    ui.log("it's allowed on the node after checking it shows the same code (its Lab, or "
            "wjtest paired there)")
     if a.no_wait:
         return 0
@@ -129,7 +138,7 @@ def settings_cmd(rest: list[str], layout: config.Layout) -> int:
     """wjtest settings [<key> [<value> | --reset]] [--node N]: this computer's limits and
     policies (the UI's Settings › System › Limits and Access › Policies)."""
     node_name, rest = _node_opt(rest)
-    p = argparse.ArgumentParser(prog="wjtest settings", description=settings_cmd.__doc__)
+    p = util.Parser(prog="wjtest settings", description=settings_cmd.__doc__)
     p.add_argument("key", nargs="?", help="a setting (table.key, or its key alone): idle_s, per_user, ...")
     p.add_argument("value", nargs="?", help="its new value, in the unit shown")
     p.add_argument("--reset", action="store_true", help="back to its default")
@@ -169,7 +178,7 @@ def paired_cmd(rest: list[str], layout: config.Layout) -> int:
     node_name, rest = _node_opt(rest)
     sub = rest[0] if rest and not rest[0].startswith("-") else "list"
     args = rest[1:] if rest and rest[0] == sub else rest
-    p = argparse.ArgumentParser(prog=f"wjtest paired {sub}")
+    p = util.Parser(prog=f"wjtest paired {sub}")
     if sub in ("allow", "deny"):
         p.add_argument("id", help="the request's id (wjtest paired)")
         if sub == "allow":
@@ -230,12 +239,14 @@ def paired_cmd(rest: list[str], layout: config.Layout) -> int:
     x = call(c, "GET", base)
     if not x["on"]:
         print("remote access is off: nothing can pair or connect (wjtest share on)")
+    elif not x.get("visible"):
+        print("not visible: requests to pair are refused (wjtest share visible)")
     for r in x["requests"]:
         print(f"request {r['id']}  code {r['code']}  {r['name']:<16} {r['device'] or '?':<20} from {r['ip']}")
     if x["requests"]:
         print("compare the code with the one the computer shows, then: wjtest paired allow <id> [--control]\n")
     if not x["computers"]:
-        print("no paired computers (on the other computer: wjtest pair "
+        print("no paired computers (wjtest share visible here; then on the other computer: wjtest pair "
               f"{(x.get('listen') or '<this address>').split(':')[0]})")
     for r in x["computers"]:
         when = time.strftime("%Y-%m-%d", time.localtime(r.get("added") or 0))
@@ -250,7 +261,7 @@ def screen(rest: list[str], layout: config.Layout) -> int:
     """wjtest screen [status] | password [<pw>|-] [--clear] [--node <n>] | policy admins|users|off:
     the host's VNC server, which wjtestd relays to the UI's Screen page, and who on other
     computers may use it."""
-    p = argparse.ArgumentParser(prog="wjtest screen", description=screen.__doc__)
+    p = util.Parser(prog="wjtest screen", description=screen.__doc__)
     p.add_argument("what", nargs="?", default="status", choices=["status", "password", "policy"])
     p.add_argument("password", nargs="?", help="the VNC server's password; - reads it from stdin; "
                                                "left out: asked for. With policy: admins, users or off")
@@ -309,7 +320,7 @@ def lan_cmd(rest: list[str], layout: config.Layout) -> int:
     if not x["running"]:
         print("the web UI on the local network is off (wjtest lan on)")
     else:
-        print(f"the web UI on the local network: port {x['port']}, paired devices only")
+        print(f"the web UI on the local network: port {x['port']}, paired browsers only")
         for u in x["urls"]:
             print(f"  {u}")
         print(f"  its certificate: {identity.show_fp(x['fingerprint'])}" if x.get("fingerprint") else "", end="")
@@ -320,19 +331,73 @@ def lan_cmd(rest: list[str], layout: config.Layout) -> int:
 
 
 def share_cmd(rest: list[str], layout: config.Layout) -> int:
-    """wjtest share [on|off|status]: whether other computers may use this one's machines (the UI's
-    Settings › Access). Off keeps the paired computers, for when it's on again."""
+    """wjtest share [on|off|status] | visible [<time>|off] [--node N]: whether other computers may
+    use this one's machines (the UI's Lab); off keeps the paired computers, for when it's on
+    again. Visible (10 minutes unless a time is given: 90s, 10m, 1h): remote access on, and other
+    computers find this one (wjtest scan) and ask to pair; it ends by itself, or once one is
+    paired."""
     c = Client(layout).ensure()
-    sub = rest[0] if rest else "status"
-    if sub not in ("on", "off", "status"):
-        ui.die("wjtest share [on|off|status]")
-    x = call(c, "GET", "/sharing") if sub == "status" else call(c, "POST", "/sharing", {"on": sub == "on"})
+    words = [w for w in rest if not w.startswith("--node") and w not in _node_value(rest)]
+    base = at(_node_value(rest)[0] if _node_value(rest) else None, layout)
+    sub = words[0] if words else "status"
+    if sub == "visible":
+        how = words[1] if len(words) > 1 else "10m"
+        seconds = 0 if how == "off" else duration(how)
+        x = call(c, "POST", f"{base}/sharing/visible", {"seconds": seconds})
+    elif sub not in ("on", "off", "status"):
+        ui.die("wjtest share [on|off|status] | visible [<time>|off] [--node N]")
+    elif base and sub != "status":
+        ui.die("remote access is switched on the computer itself (only visible works with --node)")
+    else:
+        x = call(c, "GET", "/sharing") if sub == "status" else call(c, "POST", "/sharing", {"on": sub == "on"})
     people = f"{x['paired']} paired computer{'' if x['paired'] == 1 else 's'}"
     if x["on"]:
-        print(f"remote access: on, listening on {x['address']} ({people}); to pair: wjtest pair "
-              f"{x['address'].split(':')[0]} on the other computer")
+        print(f"remote access: on, listening on {x['address']} ({people})")
     else:
         print(f"remote access: off, no connections accepted ({people}, retained; turn on: wjtest share on)")
+    if x.get("visible_until"):
+        left = max(0, int(x["visible_until"] - time.time()))
+        print(f"visible as {x.get('name', '?')} for {left // 60}:{left % 60:02d}: on the other computer, wjtest scan, "
+              f"then wjtest pair {x['address'].split(':')[0]}")
+    elif x["on"]:
+        print("not visible: requests to pair are refused (wjtest share visible makes it visible for 10 minutes)")
+    return 0
+
+
+def _node_value(rest: list[str]) -> list[str]:
+    """--node N or --node=N among the words: [N], or []."""
+    for i, w in enumerate(rest):
+        if w.startswith("--node="):
+            return [w.split("=", 1)[1]]
+        if w == "--node" and i + 1 < len(rest):
+            return [rest[i + 1]]
+    return []
+
+
+def duration(text: str) -> float:
+    """90, 90s, 10m, 1h: seconds."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([smh]?)", text.strip().lower())
+    if not m:
+        ui.die(f"a time like 90s, 10m or 1h, not {text!r}")
+    return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[m.group(2)]
+
+
+def scan_cmd(rest: list[str], layout: config.Layout) -> int:
+    """wjtest scan: the computers visible on the local network now (wjtest share visible there),
+    to pair with by their address."""
+    c = Client(layout).ensure()
+    found = call(c, "GET", "/nodes/scan")
+    ui.emit(found)
+    if not found:
+        print("no visible computers found on this network: make one visible (its Lab, or wjtest share visible "
+              "there), or pair by its address (wjtest pair <host>)")
+        return 0
+    print(f"{'COMPUTER':<20} {'ADDRESS':<24} {'SYSTEM':<8} {'VERSION':<9} HERE")
+    for x in found:
+        here = f"node {x['node_here']}" if x.get("node_here") else x.get("asked") or ""
+        print(f"{x.get('node', '?'):<20} {x['ip'] + ':' + str(x.get('port', 7311)):<24} {x.get('os', ''):<8} "
+              f"{x.get('version', ''):<9} {here}")
+    print("pair: wjtest pair <address>; compare the 6-digit code shown here with the one shown there")
     return 0
 
 
@@ -420,7 +485,7 @@ def pair(rest: list[str], layout: config.Layout) -> int:
     if shutil.which("qrencode"):
         subprocess.run(["qrencode", "-t", "ANSIUTF8", "-m", "2", first])
     else:
-        print("(install qrencode to see a QR code here; or open Sharing › Paired devices in the UI)")
+        print("(install qrencode to see a QR code here; or open Lab › Browsers in the UI)")
     print(f"open on the device (within {x['expires_in'] // 60} minutes, once):")
     for u in x["urls"]:
         print(f"  {u}")
@@ -472,14 +537,14 @@ def node(rest: list[str], layout: config.Layout) -> int:
         if sys.platform != "darwin":
             ui.die("node uninstall: on Linux, systemctl disable --now wjtestd, then remove "
                    f"{UNIT} (and the user {NODE_USER} with {NODE_HOME} when no longer needed)")
-        pu = argparse.ArgumentParser(prog="wjtest node uninstall")
+        pu = util.Parser(prog="wjtest node uninstall")
         pu.add_argument("--purge", action="store_true", help="also delete the wjtest user and its data")
         from ..sharing import nodemac
         return nodemac.uninstall(pu.parse_args(args))
     c = Client(layout).ensure()
     if sub == "add":
         # wjtest pair <code> by another name (pair_node); by address: wjtest pair <address>.
-        p = argparse.ArgumentParser(prog="wjtest node add")
+        p = util.Parser(prog="wjtest node add")
         p.add_argument("name", nargs="?", help="what to call the node here (default: its own name)")
         p.add_argument("code", nargs="?", help="a pairing code from the node (wjtest paired code there)")
         a = p.parse_args(args)
@@ -520,7 +585,7 @@ def node_update(c: Client, args: list[str], layout: config.Layout) -> int:
     """This computer's wjtest sent to a node, which checks it and switches to it when nothing
     runs there (nodeupdate.py); then waits until it's back on it (or put the old code back)."""
     import time
-    p = argparse.ArgumentParser(prog="wjtest node update",
+    p = util.Parser(prog="wjtest node update",
                                 description="Send this computer's wjtest to a node: it updates itself (this computer has control of it).")
     p.add_argument("name", help="the node")
     p.add_argument("--now", action="store_true", help="switch at once, stopping what runs there (else: when it's idle)")
@@ -580,6 +645,9 @@ Environment=XDG_CONFIG_HOME={home}/.config
 WorkingDirectory={home}
 ExecStart={python} -m wjtest daemon run
 Restart=on-failure
+# Stopping or restarting it stops wjtestd alone: the VMs and Android devices it started are in
+# its control group too, and systemd's default (control-group) would end them all.
+KillMode=process
 UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes
@@ -605,7 +673,7 @@ enrol_port = {enrol_port}
 def install(args: list[str], layout: config.Layout) -> int:
     """Runs this machine as a shared node: a system service as an
     unprivileged wjtest user (groups kvm and docker), WJTEST_HOME at /var/lib/wjtest (0700)."""
-    p = argparse.ArgumentParser(prog="wjtest node install")
+    p = util.Parser(prog="wjtest node install")
     p.add_argument("--listen", default=f"0.0.0.0:{7311}", help="network address (default 0.0.0.0:7311)")
     p.add_argument("--name", default=socket.gethostname().split(".")[0], help="the node's name in invites")
     p.add_argument("--enrol-port", type=int, default=7312, help="the enrolment port (default 7312)")
@@ -697,12 +765,14 @@ def install(args: list[str], layout: config.Layout) -> int:
         if not wslwin.setup(ports):
             wsl_firewall_hint(ports)
     admin = f"sudo -u {NODE_USER} env WJTEST_HOME={NODE_HOME} XDG_CONFIG_HOME={NODE_HOME}/.config {shlex.quote(python)} -m wjtest"
-    ui.log("on this machine (other computers pair with it: wjtest pair <this machine>):")
+    ui.log("on this machine (to pair another computer with it: make it visible, then on that computer Lab › "
+           "Add a computer, or wjtest scan and wjtest pair <this machine>):")
+    print(f"  {admin} share visible         # found by scans, requests to pair taken, for 10 minutes")
     print(f"  {admin} paired                # requests to pair (allow <id> [--control]), paired computers")
     print(f"  {admin} doctor                # includes the network exposure check")
     print(f"  {admin} vm create ubuntu-gnome")
     ui.log("also: disk encryption (LUKS with TPM2 unlock), a default-deny firewall allowing the listen port "
-           "(and 7312 while inviting), key-only admin SSH")
+           "(and TCP and UDP 7312 while pairing: visible), key-only admin SSH")
     return 0
 
 

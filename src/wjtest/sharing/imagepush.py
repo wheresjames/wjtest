@@ -42,7 +42,7 @@ TRANSIENT = {502, 503, 504}
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="wjtest image push",
+    p = util.Parser(prog="wjtest image push",
                                 description="Copy a machine's built image to a node (resumable: run it again "
                                             "after a break and it carries on).")
     p.add_argument("node", help="the node (wjtest node list)")
@@ -80,7 +80,7 @@ def command(argv: list[str], layout: config.Layout, client=None) -> int:
     info = call(c, "GET", f"{at}/info")
     if not info.get("admin"):
         ui.die(f"this computer ({info.get('you', '?')} there) doesn't have control of {a.node}: only computers with "
-               "control add images (its Settings › Access)")
+               "control add images (its Lab)")
     arches = info.get("arches") or []
     if arches and g.arch not in arches:
         ui.warn(f"{a.node} runs {g.arch} guests only emulated (it runs {', '.join(arches)} at full speed)")

@@ -30,6 +30,7 @@ from .. import ui
 from ..client import Client, DaemonError
 from . import imagepush
 from .imagepush import human
+from .. import util
 
 CHUNK = 32 * 1024 * 1024
 RETRIES = 5
@@ -127,7 +128,7 @@ class Side:
         info = self.call("GET", "/info")
         if not info.get("admin"):
             ui.die(f"this computer ({info.get('you', '?')} there) doesn't have control of {self.node}: only computers "
-                   "with control copy to and from it (its Settings › Access)")
+                   "with control copy to and from it (its Lab)")
         return info
 
     # -- where it comes from --
@@ -294,7 +295,7 @@ USAGE = """wjtest copy image <machine>[@<version>] | layer <machine>/<layer> | v
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="wjtest copy", usage=USAGE,
+    p = util.Parser(prog="wjtest copy", usage=USAGE,
                                 description="Copy a machine's image, a layer, a kept VM or a Docker tools layer or saved "
                                             "container between this computer and its nodes (resumable: run it again after "
                                             "a break and it carries on).")
@@ -410,7 +411,7 @@ def command(argv: list[str], layout: config.Layout, client=None) -> int:
 
 def pull(argv: list[str], layout: config.Layout, client=None) -> int:
     """wjtest image pull <node> <machine> [--version V] [...]: copy image --from <node>."""
-    p = argparse.ArgumentParser(prog="wjtest image pull", description="Copy a node's built image here.")
+    p = util.Parser(prog="wjtest image pull", description="Copy a node's built image here.")
     p.add_argument("node")
     p.add_argument("machine")
     p.add_argument("--version", default="")

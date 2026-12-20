@@ -1,6 +1,6 @@
 """The remote nodes this daemon is a client of.
 
-    nodes/<name>/node.json      address, the node's fingerprint, the user we are there, when added,
+    nodes/<name>/node.json      address, the node's fingerprint, this computer's user there, when added,
                                 its color in the UI (a PALETTE key)
     nodes/<name>/cert.pem       the node's certificate, pinned (its fingerprint is checked on use)
     nodes/<name>/guest_ed25519  the node's guest SSH key, fetched for the CLI's SSH through the relay

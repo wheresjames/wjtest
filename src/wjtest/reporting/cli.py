@@ -18,6 +18,7 @@ from pathlib import Path
 from .. import project as projmod
 from .. import ui
 from . import HTML, JSON, PDF, model, write
+from .. import util
 
 
 def _runs_dir(proj) -> Path:
@@ -65,7 +66,7 @@ def open_file(path: Path) -> bool:
 
 
 def command(argv: list[str]) -> int:
-    p = argparse.ArgumentParser(prog="wjtest report", description=__doc__,
+    p = util.Parser(prog="wjtest report", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("run", nargs="?", help="a run's folder or id (default: the latest)")
     p.add_argument("--pdf", action="store_true", help="the PDF (made if missing; an error without an engine)")

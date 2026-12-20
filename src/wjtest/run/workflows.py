@@ -396,12 +396,17 @@ def to_recipe(doc, name: str = "", job_id: str | None = None) -> dict:
 FILES_TO_TOOLSETS = [("go.mod", ["go"]), ("Cargo.toml", ["rust", "c"]), ("pnpm-lock.yaml", ["node"]),
                      ("yarn.lock", ["node"]), ("package.json", ["node"]), ("meson.build", ["meson", "ninja", "c"]),
                      ("CMakeLists.txt", ["cmake", "ninja", "c"]), ("pyproject.toml", ["python"]),
-                     ("setup.py", ["python"]), ("build.gradle", ["java"]), ("pom.xml", ["java"])]
+                     ("setup.py", ["python"]), ("build.gradle", ["java"]), ("build.gradle.kts", ["java"]),
+                     ("settings.gradle", ["java"]), ("settings.gradle.kts", ["java"]), ("pom.xml", ["java"])]
 
 
-def toolsets_for(names: set[str]) -> list[str]:
+def toolsets_for(names: set[str], android: bool = False) -> list[str]:
+    """The toolsets a project's top-level files ask for; android: an Android Gradle project's
+    (recipes.gradle_kind), the SDK with its JDK."""
     out: list[str] = []
     for f, ts in FILES_TO_TOOLSETS:
         if f in names:
             out += ts
+    if android:
+        out = [t for t in out if t != "java"] + ["android-sdk"]       # the SDK's toolset brings its JDK
     return list(dict.fromkeys([*out, "git"])) if out else []

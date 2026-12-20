@@ -237,6 +237,7 @@ def test_windows_node_launcher_and_setup():
     assert '"C:\\Python313\\python.exe" -m wjtest daemon run >>' in t and t.endswith("\r\n")
     s = nodewin.setup_script("wjtest", home, home / "wjtestd.cmd", [7311, 7312])
     assert "$env:WJTEST_NODE_PW" in s and "-LocalPort 7311,7312" in s and "-AtStartup" in s
+    assert "-Protocol UDP -LocalPort 7312" in s           # found by scans while visible
     assert "*S-1-5-32-544:(OI)(CI)F" in s and "SpecialAccounts\\UserList" in s
 
 

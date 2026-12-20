@@ -66,7 +66,8 @@ class Net:
         return await r.json()
 
     async def enrol_bob(self, control=False):
-        """bob asks to pair; the node allows it."""
+        """bob asks to pair (the node made visible); the node allows it."""
+        await self.node.set_visible(600)
         r = await self.bob.post(f"{API}/nodes/requests", json={"address": self.node.advertised(), "name": "lab1",
                                                                "enrol_port": self.node.enrol_bound})
         assert r.status == 200, await r.text()
@@ -306,10 +307,11 @@ def test_paused_and_control(tmp_path):
         assert r.status == 409 and "own control" in await r.text()
         r = await net.bob.patch(f"{API}/nodes/lab1/paired/bob", json={"name": "bobs-mac"})
         assert (await r.json())["name"] == "bobs-mac"
-        # Asking again once paired: refused; a stranger's request is denied.
+        # Asking again under another name, a node here already: refused; a stranger's request is denied.
+        await net.node.set_visible(600)
         r = await net.bob.post(f"{API}/nodes/requests", json={"address": net.node.advertised(), "name": "lab9",
                                                               "enrol_port": net.node.enrol_bound})
-        assert r.status == 400 and "paired already" in await r.text()
+        assert r.status == 400 and "a node here already, as lab1" in await r.text()
         r = await net.alice.post(f"{API}/nodes/requests", json={"address": net.node.advertised(),
                                                                 "enrol_port": net.node.enrol_bound})
         rid = (await (await net.n.get(f"{API}/paired")).json())["requests"][0]["id"]
@@ -389,6 +391,32 @@ def test_limits_per_computer_and_settings(tmp_path):
     run(tmp_path, body)
 
 
+def test_a_licence_is_accepted_by_this_computers_own_user_only(tmp_path):
+    """Settings › Licences: this computer's own user accepts and withdraws one; another
+    computer (even with control) and an AI agent are refused, and see why."""
+    async def body(net):
+        await net.enrol_bob()
+        await net.n.patch(f"{API}/paired/bob", json={"control": True})
+        x = await (await net.n.get(f"{API}/licenses")).json()
+        sdk = next(r for r in x["licenses"] if r["id"] == "android-sdk")
+        assert x["can_accept"] and sdk["state"] == "" and sdk["url"].startswith("https://")
+        r = await net.n.post(f"{API}/licenses/android-sdk", json={"accept": True})
+        assert r.status == 200
+        assert next(r for r in (await r.json())["licenses"] if r["id"] == "android-sdk")["state"] == "accepted"
+        assert config.settings("licenses")["android-sdk"]["version"] == "1"
+        agent = {"X-Wjtest-Agent": "claude-code:11111111"}
+        r = await net.n.post(f"{API}/licenses/android-sdk", json={"accept": False}, headers=agent)
+        assert r.status == 403 and "AI agent" in await r.text()
+        assert not (await (await net.n.get(f"{API}/licenses", headers=agent)).json())["can_accept"]
+        r = await net.bob.post(f"{API}/nodes/lab1/licenses/android-sdk", json={"accept": False})
+        assert r.status == 403 and "own user" in await r.text()
+        assert (await net.n.post(f"{API}/licenses/nope", json={"accept": True})).status == 404
+        assert (await net.n.post(f"{API}/licenses/android-sdk", json={"accept": "yes"})).status == 400
+        assert (await net.n.post(f"{API}/licenses/android-sdk", json={"accept": False})).status == 200
+        assert "android-sdk" not in config.settings("licenses")
+    run(tmp_path, body)
+
+
 def test_unenrolled_device_never_reaches_http(tmp_path):
     async def body(net):
         stranger = daemon(tmp_path, "stranger")
@@ -427,6 +455,23 @@ def test_wrong_fingerprint_is_refused(tmp_path):
         assert r.status == 400 and "another certificate" in await r.text()
         assert net.node.paired.computers == {}
         assert len(net.node.paired.pending_codes()) == 1
+    run(tmp_path, body)
+
+
+def test_a_code_for_a_bare_address_keeps_the_main_port(tmp_path):
+    """--address 192.0.2.5: the code names the node's listening port with it; a code without a
+    port (an older node's) is stored with the default one, never as a bare host (port 443)."""
+    async def body(net):
+        r = await net.n.post(f"{API}/paired/code", json={"address": "lab1.example"})
+        port = net.node.listen_port
+        assert identity.read_invite((await r.json())["code"])["a"] == f"lab1.example:{port}"
+        r = await net.n.post(f"{API}/paired/code", json={})
+        inv = identity.read_invite((await r.json())["code"])
+        host, _ = identity.split_address(inv["a"])
+        bare = identity.make_invite(node="lab1", address=host, enrol_port=inv["e"], fingerprint=inv["f"],
+                                    secret=inv["s"])
+        r = await net.alice.post(f"{API}/nodes", json={"name": "lab1", "code": bare})
+        assert r.status == 200 and (await r.json())["address"] == f"{host}:7311"
     run(tmp_path, body)
 
 
@@ -653,3 +698,142 @@ def test_an_export_being_written_is_never_pruned(tmp_path, monkeypatch):
     (out / "w.qcow2.part").write_bytes(b"half")
     monkeypatch.setattr(d, "exporting", lambda user=None: [{"argv": ["disk", "export", "src", str(out / "w.qcow2")]}])
     assert d.prune_exports(__import__("time").time()) == []
+
+
+def _source_tar(files: dict[str, str]) -> bytes:
+    import io
+    import tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        d = tarfile.TarInfo("src")
+        d.type = tarfile.DIRTYPE
+        t.addfile(d)
+        for name, text in files.items():
+            data = text.encode()
+            x = tarfile.TarInfo(f"src/{name}")
+            x.size = len(data)
+            t.addfile(x, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def test_a_run_on_the_nodes_own_computer(tmp_path):
+    """--on <node>/host (run/nodehost.py, api/hostwork.py): the source as an upload, unpacked
+    in a work folder there; a command registered, then run on a terminal as the node's user,
+    its output and exit code back; its files fetched. For computers with control, while
+    Physical is shared there; each work folder its owner's."""
+    async def body(net):
+        await net.enrol_alice(admin=True)
+        await net.enrol_bob()
+
+        async def upload(who):
+            r = await who.post(f"{API}/nodes/lab1/uploads?name=source.tar", data=_source_tar({"hello.txt": "hello there\n"}))
+            assert r.status == 200, await r.text()
+            return (await r.json())["id"]
+        # Physical: off, then the node's own user's only, then shared.
+        await net.n.patch(f"{API}/settings", json={"engines.physical": "off"})
+        r = await net.alice.post(f"{API}/nodes/lab1/hostwork", json={"upload": await upload(net.alice)})
+        assert r.status >= 400 and "turned off" in await r.text()
+        await net.n.patch(f"{API}/settings", json={"engines.physical": "local"})
+        r = await net.alice.post(f"{API}/nodes/lab1/hostwork", json={"upload": await upload(net.alice)})
+        assert r.status >= 400 and "own user only" in await r.text()
+        await net.n.patch(f"{API}/settings", json={"engines.physical": "on"})
+        r = await net.bob.post(f"{API}/nodes/lab1/hostwork", json={"upload": await upload(net.bob)})
+        assert r.status == 403 and "control" in await r.text()                  # bob has no control
+        r = await net.alice.post(f"{API}/nodes/lab1/hostwork", json={"upload": await upload(net.alice), "spec": "host",
+                                                                     "name": "hello", "rid": "r-abc123"})
+        assert r.status == 200, await r.text()
+        made = await r.json()
+        # The node's own record of it: a run for alice, on its dashboards (its status's tests).
+        rec = net.node.runs.get(made["run"])
+        assert rec["state"] == "running" and rec["target"] == {"kind": "host", "name": "host", "for": "alice", "work": made["id"],
+                                                               "for_run": "r-abc123"}
+        st = await (await net.n.get(f"{API}/status")).json()
+        assert [(t["ref"], t["for"], t["run"]) for t in st["tests"]] == [("host", "alice", made["run"])]
+        assert st["sections"]["physical"]["run"] == 1
+        # Its dashboard seen from alice's computer: that run in the list, and none of the node's own.
+        own = net.node.runs.create({"name": "the node's own", "target": {"kind": "host", "name": "host"}}, net.node.user)
+        net.node.runs.update(own["id"], {"state": "done", "ended": own["created"]})
+        listed = await (await net.alice.get(f"{API}/nodes/lab1/runs?limit=300")).json()
+        assert [x["id"] for x in listed] == [made["run"]]
+        assert await (await net.bob.get(f"{API}/nodes/lab1/runs")).json() == []
+        wid = made["id"]
+        assert made["path"].endswith(f"host-work/{wid}/src") and made["os"] in ("linux", "macos", "windows")
+        assert not list(net.node.uploads_dir().iterdir())                       # the upload, gone
+        # A command: registered (its variables in the body), then run once.
+        r = await net.alice.post(f"{API}/nodes/lab1/hostwork/{wid}/command", json={
+            "spec": "host", "command": "cat hello.txt; echo x=$X t=$TOKEN; echo made > \"$WJTEST_OUT/a.txt\"; exit 3",
+            "vars": {"X": "7", "TOKEN": "s3cret-value"}, "secrets": ["TOKEN"]})
+        assert r.status == 200, await r.text()
+        token = (await r.json())["token"]
+        ws = await net.alice.ws_connect(f"{API}/nodes/lab1/hostwork/{wid}/exec?token={token}")
+        out, code = b"", None
+        async for msg in ws:
+            if msg.type == aiohttp.WSMsgType.BINARY:
+                out += msg.data
+            elif msg.type == aiohttp.WSMsgType.TEXT:
+                code = json.loads(msg.data).get("exit", code)
+        assert code == 3 and b"hello there" in out and b"x=7 t=s3cret-value" in out, out    # the run there masks its own
+        log = net.node.runs.log_path(made["run"]).read_bytes()
+        assert b"x=7 t=***" in log and b"s3cret" not in log and b"$ cat hello.txt" in log, log
+        r = await net.alice.get(f"{API}/nodes/lab1/hostwork/{wid}/exec?token={token}")
+        assert r.status == 404                                                   # each runs once
+        # Its files, and fetching them.
+        listed = await (await net.alice.get(f"{API}/nodes/lab1/hostwork/{wid}/files")).json()
+        assert [f for f, _ in listed["out"]] == ["a.txt"] and "hello.txt" in [f for f, _ in listed["src"]]
+        r = await net.alice.post(f"{API}/nodes/lab1/hostwork/{wid}/fetch", json={"files": ["out/a.txt", "src/../../x", "/etc/passwd"]})
+        import io
+        import tarfile
+        with tarfile.open(fileobj=io.BytesIO(await r.read())) as t:
+            assert t.getnames() == ["out/a.txt"]                                 # nothing outside it
+        # Licences: what alice's computer accepted, stamped with where it's from; nothing from the
+        # node's own user (its own settings apply), nothing once [node] licences_from_others is off.
+        brought = {"android-sdk": {"version": "1", "accepted": "2026-12-17", "from": "bob"}}
+
+        async def sent(who):
+            r = await who.post(f"{API}/nodes/lab1/hostwork/{wid}/command" if who is not net.n else f"{API}/hostwork/{wid}/command",
+                               json={"command": "true", "licenses": brought})
+            if r.status != 200:
+                return r.status
+            f = net.node.layout.root / "host-work" / wid / f"cmd-{(await r.json())['token']}.json"
+            return json.loads(f.read_text())["licenses"]
+        assert await sent(net.alice) == {"android-sdk": {"version": "1", "accepted": "2026-12-17", "from": "alice"}}
+        await net.n.patch(f"{API}/settings", json={"node.licences_from_others": False})
+        assert await sent(net.alice) == {}
+        await net.n.patch(f"{API}/settings", json={"node.licences_from_others": True})
+        # Another computer's: not bob's to use, even with control.
+        await net.n.patch(f"{API}/paired/bob", json={"control": True})
+        assert (await net.bob.get(f"{API}/nodes/lab1/hostwork/{wid}/files")).status == 403
+        assert (await net.bob.post(f"{API}/nodes/lab1/hostwork/{wid}/command", json={"command": "true"})).status == 403
+        r = await net.alice.post(f"{API}/nodes/lab1/hostwork/{wid}/command", json={"spec": "x", "command": "true"})
+        assert r.status >= 400 and "host or <env>@host" in await r.text()
+        # The record: alice's computer reads it (the lab dashboard's link), bob's doesn't.
+        assert (await net.alice.get(f"{API}/nodes/lab1/runs/{made['run']}")).status == 200
+        assert (await net.bob.get(f"{API}/nodes/lab1/runs/{made['run']}")).status == 403
+        assert (await net.alice.delete(f"{API}/nodes/lab1/hostwork/{wid}")).status == 200
+        assert (await net.alice.get(f"{API}/nodes/lab1/hostwork/{wid}/files")).status == 404
+        rec = net.node.runs.get(made["run"])
+        assert rec["state"] == "failed" and rec["rc"] == 3                     # as its last command
+        assert not (await (await net.n.get(f"{API}/status")).json())["tests"]
+
+        # Stopped by the node's own user: the command ended, the next refused, the record cancelled.
+        r = await net.alice.post(f"{API}/nodes/lab1/hostwork", json={"upload": await upload(net.alice), "spec": "host"})
+        made = await r.json()
+        wid = made["id"]
+        token = (await (await net.alice.post(f"{API}/nodes/lab1/hostwork/{wid}/command",
+                                             json={"command": "echo started; sleep 30"})).json())["token"]
+        ws = await net.alice.ws_connect(f"{API}/nodes/lab1/hostwork/{wid}/exec?token={token}")
+        out, code = b"", None
+        async for msg in ws:
+            if msg.type == aiohttp.WSMsgType.BINARY:
+                out += msg.data
+                if b"started" in out and b"stopped" not in out and code is None and not net.node.runs.stop:
+                    assert (await net.n.delete(f"{API}/runs/{made['run']}")).status == 200
+            elif msg.type == aiohttp.WSMsgType.TEXT:
+                code = json.loads(msg.data).get("exit", code)
+        assert f"[stopped on {net.node.node_name} by its user]".encode() in out and code == 143, (out, code)
+        r = await net.alice.post(f"{API}/nodes/lab1/hostwork/{wid}/command", json={"command": "true"})
+        assert r.status >= 400 and f"stopped on {net.node.node_name} by its user" in await r.text()
+        assert (await net.alice.post(f"{API}/nodes/lab1/hostwork/{wid}/end", json={"kept": False})).status == 200
+        assert net.node.runs.get(made["run"])["state"] == "cancelled"
+        assert (await net.alice.delete(f"{API}/nodes/lab1/hostwork/{wid}")).status == 200
+    run(tmp_path, body)

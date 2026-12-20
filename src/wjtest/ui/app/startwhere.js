@@ -2,7 +2,6 @@
 import { state } from "./core.js";
 import { api, esc, toast } from "./helpers.js";
 import { badge, help } from "./screentools.js";
-import { act } from "./runningtabs.js";
 import { startState } from "./startinput.js";
 import { CONTAINER_OK, startFits, startTarget } from "./start.js";
 import { dialog, field } from "./workbench.js";
@@ -15,7 +14,7 @@ import { dialog, field } from "./workbench.js";
 export const pickSpec = (p) => (p.kind === "vm" ? `${p.env ? `${p.env}@` : ""}vm:${p.where ? `${p.where}/` : ""}${p.machine}`
   : `docker:${p.env ? `${p.env}@` : ""}${p.where ? `${p.where}/` : ""}${p.machine}`);
 export const pickKey = (p) => (p.make ? `make:${p.where}|${p.make.blueprint}|${p.make.desktop}|${p.make.arch}|${p.env || ""}` : pickSpec(p));
-export const compName = (w) => w || state.info?.node || "this computer";
+export const compName = (w) => w || state.info?.name || "this computer";
 // A saved spelling back to a pick: a run's (vm:, docker:, env@...), a manual start's (a bare
 // machine, container:<target>), with the lab to tell a bare name's kind.
 export function pickOf(spec, lab = []) {
@@ -29,7 +28,7 @@ export function pickOf(spec, lab = []) {
   if (sl > 0 && (lab.some((x) => x.w === s.slice(0, sl)) || (state.nodes || []).some((n) => n.name === s.slice(0, sl)))) {
     where = s.slice(0, sl); s = s.slice(sl + 1);
   }
-  if (s.includes("/")) return null;               // a VM of a machine (machine/instance): not a pick
+  if (s.includes("/") || s === "host") return null; // a VM of a machine (machine/instance), a node's host: not picks
   if (!kind) {
     const L = lab.find((x) => x.w === where);
     const vm = (L?.vms || []).some((v) => v.guest === s), dk = (L?.conts || []).some((c) => c.target === s);
@@ -141,8 +140,7 @@ export async function combineDialog(target) {
       box.innerHTML = `<div class="cbtop"><button type="button" class="cbup"${canAdd ? "" : " disabled"}>+ Add a layer on top</button>${help(
         "<p>Each layer is built on the one below it, and kept: put a slow one that many stacks share (MSVC) at the bottom, so each stack builds only what it adds.</p><p>Several environments in one layer are merged into it.</p>")}</div>
         ${rows.join("")}
-        <div class="cblayer base"><span class="cbnum">0</span><div class="cbbody"><strong>${esc(machine || "the machine")}</strong>
-          <span class="muted asmall">its setup: what every stack is built on</span></div></div>`;
+        <div class="cblayer base"><span class="cbnum">0</span><div class="cbbody"><strong>${esc(machine || "the machine")}</strong></div></div>`;
       if (recheck) check(); else drawTag();
     };
     dlg.addEventListener("change", (ev) => {

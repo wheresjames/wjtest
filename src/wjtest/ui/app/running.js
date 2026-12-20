@@ -7,12 +7,13 @@ import { progHtml, progSlot } from "./views.js";
 import { lifeBadge } from "./hardware.js";
 import { bpOsIco, machIco, sico } from "./machines.js";
 import { idleLine, labHead, labLinks } from "./dashboard.js";
-import { actHm, runHead, terminalAt, viewInstance } from "./activity.js";
+import { actHm, terminalAt, viewInstance } from "./activity.js";
 import { viewContainer } from "./containers.js";
 import { nodeDot } from "./settings.js";
 import { labNote, labSeen } from "./labactivity.js";
 import { routeLeft, routeNow } from "./routing.js";
 import { viewScreen } from "./hostscreen.js";
+import { viewDevice } from "./device.js";
 
 // ---- Running: what runs in the lab, and a tab for each machine opened ------------------------
 // The Overview: the lab, a section for each computer (this one, the nodes it uses, the physical
@@ -53,7 +54,7 @@ const runHref = (key) => {
   return `#/${w ? `@${encodeURIComponent(w)}/` : ""}running/${p.split("/").map(encodeURIComponent).join("/")}`;
 };
 const runTitle = (key) => {
-  const [w, p] = runSplit(key);
+  const [, p] = runSplit(key);
   return p === "screen" ? "Screen" : p === "terminal" ? "Terminal" : p.split("/").slice(1).join("/");      // a computer's: its name beside it
 };
 export const apiBase = (where) => (where ? `/nodes/${encodeURIComponent(where)}` : "");
@@ -62,7 +63,8 @@ export const apiBase = (where) => (where ? `/nodes/${encodeURIComponent(where)}`
 // /targets and /containers. ok: whether the computer answered (an unreachable node's tabs: "?").
 const runSeen = { states: {}, ok: {}, guests: {} };   // guests: "<where>|<guest>" -> its /targets entry (its icon)
 async function runStatesOf(where) {
-  const [t, c] = await Promise.all([api("/targets", { where }).catch(() => null), api("/containers", { where }).catch(() => null)]);
+  const [t, c, dv] = await Promise.all([api("/targets", { where }).catch(() => null), api("/containers", { where }).catch(() => null),
+    api("/host-devices", { where }).catch(() => null)]);
   const st = {};
   for (const g of t?.vms || []) {
     runSeen.guests[runKey(where, g.guest)] = g;
@@ -72,10 +74,11 @@ async function runStatesOf(where) {
     const up = r.up ?? String(r.state).toLowerCase() === "running";
     st[runKey(where, `container/${r.name}`)] = up ? "on" : "off";
   }
+  for (const x of dv?.devices || []) st[runKey(where, `device/${x.serial}`)] = "on";
   for (const k of Object.keys(runSeen.states)) if (k.startsWith(`${where}|`)) delete runSeen.states[k];
   Object.assign(runSeen.states, st);
   runSeen.ok[where] = !!t;
-  return { where, t, c };
+  return { where, t, c, devs: dv?.devices || [] };
 }
 // A tab's icon: its machine's system (machIco), a container's box, a computer's screen or terminal.
 function runTabIco(w, p) {
@@ -83,6 +86,7 @@ function runTabIco(w, p) {
   if (p === "screen") return sico("ui", "Its own desktop");
   if (p === "terminal") return sico("cli", "A shell on it");
   if (kind === "container") return sico("docker");
+  if (kind === "device") return sico("mobile", "An Android device");
   if (kind === "vm") { const g = runSeen.guests[runKey(w, guest)]; return g ? machIco(g) : bpOsIco({ name: guest, system: {} }); }
   return "";
 }
@@ -108,7 +112,7 @@ export async function runBarRefresh() {
   runBarDraw(state.ctx?.key || "");
 }
 export async function viewRunning(kind, a, b, { again = false, shownTab = "" } = {}) {
-  const path = kind === "vm" && a && b ? `vm/${a}/${b}` : kind === "container" && a ? `container/${a}` : kind === "screen" ? "screen"
+  const path = kind === "vm" && a && b ? `vm/${a}/${b}` : kind === "container" && a ? `container/${a}` : kind === "device" && a ? `device/${a}` : kind === "screen" ? "screen"
     : kind === "terminal" ? "terminal" : "";
   if (kind && !path) { location.replace(runHref("")); return; }
   const key = path ? runKey(state.where, path) : "";
@@ -137,7 +141,7 @@ export async function viewRunning(kind, a, b, { again = false, shownTab = "" } =
   if (!key) { await runOverview(host); return; }
   let c = tabCtx.get(key);
   if (!c) {
-    c = ctxMake(key, kind === "vm" ? () => viewInstance(a, b) : kind === "container" ? () => viewContainer(a)
+    c = ctxMake(key, kind === "vm" ? () => viewInstance(a, b) : kind === "container" ? () => viewContainer(a) : kind === "device" ? () => viewDevice(a)
       : kind === "terminal" ? () => viewHostTerminal() : () => viewScreen());
     tabCtx.set(key, c);
   }
@@ -155,7 +159,7 @@ export function takeTyped(key) {
 async function viewHostTerminal() {
   const root = pageRoot();
   const info = await api("/host/terminal/info").catch((e) => ({ allowed: false, why: e.message }));
-  const where = state.where || state.info?.node || "this computer";
+  const where = state.where || state.info?.name || "this computer";
   if (!info.allowed) {
     root.innerHTML = `<div class="hostterm"><div class="panel empty">No terminal on ${esc(where)}: ${esc(info.why)}</div></div>`;
     return;
@@ -184,7 +188,6 @@ async function viewHostTerminal() {
 // screendump a GL screen); another computer's as a screenshot every 12 s (relayed screens cost
 // its network), live while the pointer is on the tile; a VM with a window of its own, a
 // screenshot. The tiles are made again only when what runs changes; on other events their lines.
-const fmtGB = (b) => (b ? `${(b / 1073741824).toFixed(b < 10737418240 ? 1 : 0)} GB` : "");
 async function runOverview(host) {
   const me = routeNow();
   let all = false, sig = null;
@@ -205,6 +208,14 @@ async function runOverview(host) {
   // An image build (the Running count has them): its job, or a machine set up by hand waiting
   // for its person, its install screen.
   const handWait = (b) => b.by_hand || (b.state === "running" && /set it up by hand|Setup Assistant: an account named/.test(b.status || ""));
+  // An Android device on a computer: its holder, how long it has run; its tab shows its screen.
+  // An Android device on the computer itself: a tile as a VM's, its screen's picture (taken by
+  // its computer every few seconds at most) for a preview.
+  const devMeta = (x) => `${sico("mobile")}<strong>${esc(`${x.kept || x.device || "android"} ${x.serial}`)}</strong>${badge("device", "live")}<span class="muted">${[x.holder ? (x.mine ? "this user's" : esc(x.holder)) : "",
+      x.started ? `up ${dur(Date.now() / 1000 - x.started)}` : "", x.window ? "in a window" : "headless"].filter(Boolean).join(" · ")}</span>`;
+  const devTile = (c, x) => `<a class="rtile rdev" href="${runHref(runKey(c.where, `device/${x.serial}`))}" title="Open its tab">
+      <div class="rshot" data-shot="${esc(`${API}${apiBase(c.where)}/host-devices/${encodeURIComponent(x.serial)}/screenshot?preview=1`)}"><span class="muted">no preview yet</span></div>
+      <div class="rmeta" data-rmeta="${esc(runKey(c.where, `device/${x.serial}`))}">${devMeta(x)}</div></a>`;
   const buildLine = (c, b0) => { const b = { ...b0, by_hand: handWait(b0) }; return `<div class="rtest">${sico(b.by_hand ? "install" : "build")}${b.by_hand ? badge("input needed", "warn") : badge(b.state === "queued" ? "queued" : "building", "run")}
       <a href="${whereLink(c.where, b.by_hand ? `install/${encodeURIComponent(b.ref)}` : `job/${b.id}`)}"><strong>${esc(b.title)}</strong></a>
       <span class="muted">${b.by_hand ? "set it up by hand on its install screen" : esc(b.status || "")}${b.user && b.user !== user ? ` · ${esc(b.user)}` : ""}${b.since ? ` · since ${actHm(b.since)}` : ""}</span>
@@ -233,7 +244,7 @@ async function runOverview(host) {
   };
   const paint = async (lab, nodeRows, phys, of) => {
     let others = 0;
-    const comps = [{ where: "", name: state.info?.node || "this computer", ok: true, row: { ...(lab?.resources || {}), tests: lab?.tests || [], items: { builds: lab?.builds || [] } } },
+    const comps = [{ where: "", name: state.info?.name || "this computer", ok: true, row: { ...(lab?.resources || {}), tests: lab?.tests || [], items: { builds: lab?.builds || [] } } },
       ...nodeRows.map((n) => ({ where: n.name, name: n.name, ok: n.ok, error: n.error, row: n }))].map((c) => {
       const r = of[c.where];
       const vms = (r?.t?.vms || []).flatMap((g) => (g.instances || []).filter((i) => i.running).map((i) => ({ ...i, ico: machIco(g) })));
@@ -245,9 +256,11 @@ async function runOverview(host) {
       const tests = (c.row?.tests || []).filter((t) => !onTiles.has(t.ref));
       // Image builds: every user's (the count in Running's tab has them all).
       const builds = c.row?.items?.builds || [];
-      return { ...c, vms: shown, ctrs, tests, builds, t: r?.t, hidden: vms.length - shown.length, waiting: c.ok && !r };
+      // Android devices on the computer itself (hosts' emulators): every user's, the caller's marked.
+      const devs = r?.devs || [];
+      return { ...c, vms: shown, ctrs, tests, builds, devs, t: r?.t, hidden: vms.length - shown.length, waiting: c.ok && !r };
     });
-    const now = JSON.stringify([all, comps.map((c) => [c.where, c.ok, c.waiting, c.vms.map((i) => [i.ref, i.vnc]), c.ctrs.map((x) => x.name), c.tests.map((t) => t.ref), c.builds.map((b) => [b.id, b.state, handWait(b)])]),
+    const now = JSON.stringify([all, comps.map((c) => [c.where, c.ok, c.waiting, c.vms.map((i) => [i.ref, i.vnc]), c.ctrs.map((x) => x.name), c.tests.map((t) => t.ref), c.builds.map((b) => [b.id, b.state, handWait(b)]), c.devs.map((x) => x.serial)]),
       phys.map((p) => [p.name, (p.tests || []).length, p.leased_by]), others]);
     if (now === sig) {
       // The same machines: their lines only (time left, uptime, progress, load).
@@ -258,6 +271,7 @@ async function runOverview(host) {
         if (l) l.outerHTML = runHead(c);
         const ts = host.querySelector(`[data-rtests="${CSS.escape(c.where)}"]`);
         if (ts) ts.innerHTML = c.tests.map(testLine).join("") + c.builds.map((b) => buildLine(c, b)).join("");
+        c.devs.forEach((x) => { const m = host.querySelector(`[data-rmeta="${CSS.escape(runKey(c.where, `device/${x.serial}`))}"]`); if (m) m.innerHTML = devMeta(x); });
       }
       shots();
       return;
@@ -277,8 +291,8 @@ async function runOverview(host) {
         <div class="rmeta" data-rmeta="${esc(runKey(c.where, x.name))}">${ctrMeta(x)}</div></a>`;
     const section = (c) => {
       if (c.waiting) return `<section class="rcomp idle"><div class="rchead"><strong>${esc(c.name)}</strong><span class="muted asmall"> asking…</span></div></section>`;
-      const tiles = c.vms.map((i) => vmTile(c, i)).join("") + c.ctrs.map((x) => ctrTile(c, x)).join("");
-      const idle = c.ok && !tiles && !c.tests.length && !c.builds.length;
+      const tiles = c.vms.map((i) => vmTile(c, i)).join("") + c.devs.map((x) => devTile(c, x)).join("") + c.ctrs.map((x) => ctrTile(c, x)).join("");
+      const idle = c.ok && !tiles && !c.tests.length && !c.builds.length && !c.devs.length;
       const head = runHead(c);
       // Nothing shown: a line saying so (others' VMs hidden: how many).
       const empty = !idle ? "" : idleLine(c.hidden ? `None running for this user: ${c.hidden} for other users (<em>All users</em> shows them)` : undefined);
@@ -289,7 +303,7 @@ async function runOverview(host) {
     const physSection = phys.length ? `<section class="rcomp"><div class="rchead"><strong>Physical machines</strong></div>
         ${phys.map((p) => (p.tests || []).length ? (p.tests || []).map(testLine).join("")
           : `<div class="rtest">${sico("physical")}<strong>${esc(p.name)}</strong> <span class="muted">${p.leased_by ? `leased by ${esc(p.leased_by)}` : "idle"}</span></div>`).join("")}</section>` : "";
-    const anything = comps.some((c) => c.vms.length || c.ctrs.length || c.tests.length || c.builds.length) || phys.some((p) => (p.tests || []).length);
+    const anything = comps.some((c) => c.vms.length || c.ctrs.length || c.tests.length || c.builds.length || c.devs.length) || phys.some((p) => (p.tests || []).length);
     const toggle = `<div class="seg rall" id="rall" role="radiogroup" aria-label="VMs by owner">
       <label title="VMs leased or owned by ${esc(user)}"><input type="radio" name="rall" value=""${all ? "" : " checked"}>${esc(user || "this user")}</label>
       <label title="VMs of every user (other users': view only)"><input type="radio" name="rall" value="1"${all ? " checked" : ""}>All users</label></div>`;

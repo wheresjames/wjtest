@@ -33,6 +33,7 @@ const SIDE_ICO = {
   physical: '<rect x="4" y="1.5" width="8" height="13" rx="1.2"/><path d="M6.5 4.5h3M6.5 7h3"/><circle cx="8" cy="11.5" r=".6"/>',
   remote: '<circle cx="8" cy="8" r="6.2"/><path d="M1.8 8h12.4M8 1.8c-2.2 2.4-2.2 10 0 12.4M8 1.8c2.2 2.4 2.2 10 0 12.4"/>',
   appearance: '<circle cx="8" cy="8" r="6.2"/><path d="M8 1.8v12.4" /><path d="M8 3.5a4.5 4.5 0 0 1 0 9" />',
+  licences: '<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3M5.5 8h5M5.5 10.5h3"/>',
   system: '<rect x="4" y="4" width="8" height="8" rx="1"/><rect x="6.3" y="6.3" width="3.4" height="3.4"/><path d="M6 1.5V4M10 1.5V4M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5"/>',
   storage: '<ellipse cx="8" cy="3.8" rx="5.5" ry="2"/><path d="M2.5 3.8v8.4c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2V3.8M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/>',
   access: '<circle cx="5.5" cy="8" r="3"/><path d="M8.5 8h6M12.5 8v2.5M14.5 8v2"/>',
@@ -51,6 +52,7 @@ const SIDE_ICO = {
   // Where a group of Activity came from.
   cli: '<path d="M2.5 4.5L6 8l-3.5 3.5M7.5 12h6"/>',
   ui: '<rect x="1.5" y="2.5" width="13" height="11" rx="1.2"/><path d="M1.5 5.5h13"/>',
+  mobile: '<rect x="4.5" y="1.5" width="7" height="13" rx="1.5"/><path d="M7 3.5h2"/><circle cx="8" cy="12.2" r=".6"/>',
   tray: '<path d="M1.5 9.5l2-6.5h9l2 6.5v3.5h-13z"/><path d="M1.5 9.5h4l1 1.5h3l1-1.5h4"/>',
   daemon: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>',
   earlier: '<circle cx="8" cy="8" r="6.2"/><path d="M8 4.5V8l2.5 1.5"/>',
@@ -173,7 +175,7 @@ function hubSideHtml(section, sub, engs, n) {
       return `<a class="hubitem${cur && k === section ? " on" : ""}${mark ? " dim" : ""}" href="${whereLink(w, k !== "dashboard" ? `machines/${k}` : w ? "" : "machines/dashboard")}">${sico(k)}${esc(label)}<span class="spacer"></span>${mark || tag}</a>`;
     };
     const folded = !cur && (folds[w] ?? comps.length > 3);
-    const name = w || state.info?.node || "this computer";
+    const name = w || state.info?.name || "this computer";
     return `<div class="hubgrp${cur ? " cur" : ""}${folded ? " folded" : ""}" data-hubgrp="${esc(w)}">
       <div class="hubghead"><button type="button" class="hubfold" data-hubfold="${esc(w)}" aria-label="${folded ? "unfold" : "fold"}" aria-expanded="${!folded}"${cur ? " disabled" : ""}>▾</button>
         <a href="${whereLink(w, w ? "" : "machines/dashboard")}" title="${esc(w ? `${w}'s dashboard` : "This computer's dashboard")}">${compIco(w)}<span class="hubgname">${esc(name)}</span></a>
@@ -364,9 +366,9 @@ export function hubUnavailable(e) {
     return `<div class="panel eunavail"><div class="eblock"><h3>Not shared</h3>
       <p class="muted">${esc(state.where)} keeps ${esc(e.label)} to its own user: its machines aren't offered to other computers. Its Remote access switch, there, shares them.</p></div></div>`;
   }
-  // Usable: nothing to say (a warning step, QEMU emulated on a Mac without the Hypervisor
-  // framework, shows on its machines as "emulated").
-  if (!e || (e.enabled && e.state === "ok")) return "";
+  // Usable, or only turned off (its Enabled switch is marked): nothing to say (a warning step,
+  // QEMU emulated on a Mac without the Hypervisor framework, shows on its machines as "emulated").
+  if (!e || e.state === "ok") return "";
   const local = !state.where;
   const title = { missing: "Not installed", "no-access": "Not usable by this account", "not-running": "Not running",
     unsupported: "Can't run on this computer" }[e.state];
@@ -388,13 +390,10 @@ export function hubUnavailable(e) {
   })() : "";
   const cmds = steps || cmdsOf(e.commands);
   const install = steps ? "" : installOf(e.install);
-  const off = !e.enabled && e.state !== "unsupported" ? `<div class="eblock"><h3>Turned off</h3>
-      <p class="muted">Nothing starts on ${esc(e.label)} ${local ? "here" : `on ${esc(state.where)}`}: not from ${local ? "this computer" : "it"}, nor from any computer paired with it.
-      ${local ? "The Enabled switch above turns it on." : "Only it can turn it on."}</p></div>` : "";
   const state_ = e.state !== "ok" ? `<div class="eblock"><h3>${title}</h3><p>${esc(e.summary)}</p>${cmds}
       ${steps ? "" : `<div class="row" style="gap:10px">${install}${linkOf(e.link)}</div>`}</div>` : "";
   const notes = e.notes?.length ? `<ul class="enotes muted">${e.notes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
-  return `<div class="panel eunavail">${off}${state_}${notes}</div>`;
+  return `<div class="panel eunavail">${state_}${notes}</div>`;
 }
 // Beside an engine page's title: Enabled (whether this computer uses the engine
 // at all) and Remote access (whether the computers paired with it may). Only the computer itself
@@ -406,11 +405,13 @@ export function engineSwitches(e) {
   const sw = (k, checked, label, tip, dis) => `<label class="eswitch${dis ? " dim" : ""}" title="${esc(where ? `${tip} Only ${where} itself changes this.` : tip)}">
       <input type="checkbox" role="switch" data-eswitch="${k}"${checked ? " checked" : ""}${dis || where ? " disabled" : ""}><span class="track"></span>${label}</label>`;
   const self = where ? esc(where) : "this computer";
-  return `<div class="eswitches" data-eid="${esc(e.id)}">
-    ${sw("on", on, "Enabled", on ? `On: ${e.label} runs machines on ${self}. Off: nothing starts on it, from here or from other computers.`
+  // Turned off: the switches outlined in warning yellow (the page below shows its machines as
+  // they are; nothing starts on them).
+  return `<div class="eswitches${on ? "" : " off"}" data-eid="${esc(e.id)}"${on ? "" : ` title="${esc(`${e.label} is turned off on ${self}: nothing starts on it, from ${where ? "it" : "this computer"} or from computers paired with it.`)}"`}>
+    ${sw("on", on, "Enabled", on ? `On: ${e.label} runs ${e.what || "machines"} on ${self}. Off: nothing starts on it, from here or from other computers.`
       : `Off: nothing starts on ${e.label} on ${self}.`)}
-    ${sw("remote", on && shared, "Remote access", on && shared ? `On: computers paired with ${self} may use its ${e.label} machines, as their access allows (Settings › Access).`
-      : `Off: ${e.label} on ${self} is for its own user only; paired computers don't see its machines.`, !on)}</div>`;
+    ${sw("remote", on && shared, "Remote access", on && shared ? `On: computers paired with ${self} may use its ${e.what || `${e.label} machines`}, as their access allows (Lab).`
+      : `Off: ${e.label} on ${self} is for its own user only; paired computers don't see its ${e.what || "machines"}.`, !on)}</div>`;
 }
 async function engineSwitched(el) {
   const box = el.closest("[data-eid]");
@@ -422,7 +423,7 @@ async function engineSwitched(el) {
   box.querySelectorAll("input").forEach((i) => { i.disabled = true; });
   try {
     await api("/settings", { method: "PATCH", body: { [`engines.${eid}`]: mode } });
-    const label = { qemu: "QEMU", applevirt: "Apple Virt", docker: "Docker", physical: "Physical" }[eid] || eid;
+    const label = { qemu: "QEMU", applevirt: "Apple Virt", docker: "Docker", physical: "Physical", devices: "Devices" }[eid] || eid;
     toast({ off: `${label} turned off`, local: `${label}: this computer only`, on: `${label}: shared with paired computers` }[mode]);
   } catch (e) { toast(e.message, true); }
   await api("/engines?fresh=1").catch(() => null);

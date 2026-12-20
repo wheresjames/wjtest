@@ -778,3 +778,14 @@ def test_local_copy_does_what_scp_did(tmp_path):
     assert local_copy([str(src / "*"), str(dest)], True)
     assert sorted(x.name for x in dest.iterdir()) == ["a.txt", "sub"]
     assert not local_copy([str(src / "nothing*"), str(dest)], True)        # nothing matched
+
+
+def test_a_machine_wjtest_cannot_reach_says_why(cfg, monkeypatch):
+    """The health probe gives SSH's own last error line (not its warnings) for the UI."""
+    from types import SimpleNamespace
+    add()
+    vm = physical.PhysicalVM(guests.load("box", cfg), cfg)
+    err = "Warning: Permanently added 'box' to the list of known hosts.\nuser@box: Permission denied (publickey).\n"
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=255, stdout="", stderr=err))
+    out = physical.probe(vm)
+    assert not out["reachable"] and out["why"].endswith("Permission denied (publickey).")

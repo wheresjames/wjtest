@@ -15,7 +15,6 @@ wjtestd (a node's too, with <node>/ in front of the machine), which owns the ins
 
 from __future__ import annotations
 
-import argparse
 import datetime as dt
 
 from .. import config
@@ -23,6 +22,7 @@ from ..catalog import guests
 from ..sharing import nodes
 from .. import ui
 from ..client import Client, DaemonError
+from .. import util
 
 
 def _where(ref: str, layout: config.Layout) -> tuple[str, str, str]:
@@ -35,7 +35,7 @@ def _where(ref: str, layout: config.Layout) -> tuple[str, str, str]:
 def vm(argv: list[str], c: Client, layout: config.Layout) -> int:
     """wjtest vm save-layer | checkpoint | keep."""
     sub = argv[1]
-    p = argparse.ArgumentParser(prog=f"wjtest vm {sub}")
+    p = util.Parser(prog=f"wjtest vm {sub}")
     p.add_argument("ref")
     if sub == "keep":
         p.add_argument("on", choices=["on", "off"])
@@ -170,7 +170,7 @@ def disk(argv: list[str], layout: config.Layout, local: bool) -> int:
         except diskinfo.DiskError as e:
             ui.die(str(e))
         ui.die(f"wjtest disk {sub}: run by wjtestd")
-    p = argparse.ArgumentParser(prog=f"wjtest disk {sub}", usage=DISK_USAGE)
+    p = util.Parser(prog=f"wjtest disk {sub}", usage=DISK_USAGE)
     p.add_argument("machine")
     p.add_argument("disk")
     if sub == "ls":

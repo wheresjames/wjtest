@@ -5,7 +5,7 @@ virtual display, a window manager, a sound sink and wjtest's tools. `wjtest test
 the project in each, starts it in the desktop session, runs its checks, and collects a
 report, for several desktops in parallel and in a minute or two.
 
-Use them for quick, repeatable checks across desktops. Use [VMs](vms.md) when the test needs a
+Use them for fast, repeatable checks across desktops. Use [VMs](vms.md) when the test needs a
 real installed system, a real login session, GPU acceleration or Windows and macOS.
 
 ```
@@ -13,7 +13,7 @@ real installed system, a real login session, GPU acceleration or Windows and mac
   start       seconds                                  a moment (from a layer), minutes (cold)
   desktops    Linux, X11 and nested Wayland            Linux, Windows, macOS; real sessions
   many        side by side                             as memory allows
-  good for    quick checks on every push               the real thing, a screen to watch
+  good for    fast checks on every push                full desktop sessions, a visible screen
 ```
 
 ## Requirements
@@ -124,6 +124,8 @@ last one leaves.
 | `--keep` | The container stays after exit; the next `wjtest term` here goes back into it. |
 | `--desktop` | A target's desktop runs in it too, as the Docker page's **Start** does. Its screen is on the Docker page, and the shell's display (or Wayland socket) and bus are that desktop's. |
 | `--copy` | Work on a copy of the folder at `/work/<name>`: nothing done there reaches the original. |
+| `--no-map` | No folder: the shell starts in its home (`/tmp/home`). A container of its own, never the one with the folder. |
+| `--map` | The folder mapped in: the default, said outright. An AI agent's terminal brings the folder only with `--map` or `--copy`, so a command of its can't reach the user's files by accident. |
 | `--root` | As root, not as the current user. |
 | `--shell PATH` | Another shell. |
 
@@ -232,7 +234,7 @@ hash of wjtest's recipe), so the Machines page can say when a base or setup is o
 
 ```sh
 wjtest container list                       # the targets, built or not
-wjtest container build [target...]          # build what's missing (quick when cached)
+wjtest container build [target...]          # build what's missing (fast when cached)
 wjtest container setup <target>             # wjtest's setup again, on the base there is
 wjtest container update <target>            # both again, with the distribution's image pulled afresh
 wjtest container rm <target>                # remove the target's images, with its project images
@@ -278,7 +280,7 @@ session_hooks = ["wjtest/session/player.sh"]   # optional, run in each session b
 - **`toolsets`** in `[prepare.container]` (or `[prepare.linux]`) go in a shared tools layer on
   what the project runs on, not in the project's own image: `toolsets = ["c", "cmake", "qt6"]`
   instead of package names per family.
-- A project image goes on whatever the name resolves to (a tools layer, a saved layer), and its
+- A project image goes on the layer the name resolves to (a tools layer, a saved layer), and its
   key is its contents and that image: a name that moves gets a fresh project image.
 
 ## Layers and environments
@@ -301,7 +303,7 @@ wjtest's session check (its desktop starts; without a desktop, its Python runs).
 breaks wjtest's session isn't kept. wjtest's session and checks run their own Python
 (`/wjtest/python`), never one a layer put first on PATH.
 
-What a layer actually got (its packages and versions) is recorded beside its key, as a
+What a layer contains (its packages and versions) is recorded beside its key, as a
 contents fingerprint, and reports show it: the same key built a month later can have newer
 packages, and two runs on it can be told apart.
 
@@ -320,7 +322,7 @@ A name (an alias) means an image, and optionally an environment for tools:
 ```toml
 [aliases]                                  # config.toml
 xfce = "debian-13-xfce"                    # an image
-mybuild = "env:qt-dev@debian-13-xfce"      # an environment on it: runs whatever its tools are now
+mybuild = "env:qt-dev@debian-13-xfce"      # an environment on it: runs its tools as they are now
 tweaked = "image:sha256:9b1c..."           # a container saved by hand: never moves
 ```
 
@@ -333,7 +335,7 @@ and elsewhere says it's an alias of another computer. A project stays portable w
 
 ### This computer's environments
 
-The **Environments** page (top menu) has two tabs. **Built in** lists wjtest's own
+The **Environments** page (**Library** › **Environments**) has two tabs. **Built in** lists wjtest's own
 environments (`recipes/envs.toml`): `git-python`, `node`, `go`, `rust`, `java`, `c-cmake`,
 `c-clang`, `c-autotools`, `c-debug`, `msvc-cmake`, `msys2-cmake`, `qt6`, `qt6-msvc`, `poco`, `poco-msvc`, `gtk`,
 `packaging-linux` and `installer-windows`. Each is one list of tools for every system, and the
@@ -373,6 +375,7 @@ They work the same on Docker images and on VMs.
 | `msvc-cmake+installer-windows@vm:windows-11` | **merged**: both environments' tools in one layer |
 | `installer-windows@msvc-cmake@vm:windows-11` | **stacked**: `installer-windows` in a layer of its own, on `msvc-cmake`'s |
 | `a+b@c@vm:m` | `a` and `b` merged, on `c` (`+` goes first) |
+| `c-cmake+cmake=3.31.*@vm:m` | `c-cmake` with CMake 3.31 in place of its own |
 
 - **Merged** (`a+b`): the order doesn't matter, and it's the same layer as one environment with
   those tools. For tools that belong together and are quick to build. On a VM, when one of them
@@ -381,6 +384,11 @@ They work the same on Docker images and on VMs.
 - **Stacked** (`a@b`, read "a on b"): `b`'s layer is the one `b` alone has, and `a`'s goes on it,
   so only `a`'s tools are built. For a base that's slow to build and shared by several, such as
   MSVC's Build Tools. The order counts: `a@b` and `b@a` are two layers.
+- **A tool's version** (`a+cmake=3.31.*`): a toolset with its version beside an environment
+  replaces that toolset's version in it, wherever the stack has it (the level that has it takes
+  it), or adds the toolset when the environment hasn't it. Alone, without an environment, it's
+  refused. `android-emulator+android-emulator=34` is the Android emulator's environment with
+  Android 14.
 - **Built on** (`base`): an environment can name what it's built on, so one short name is the
   stack. `wjtest env set msvc-installers inno nsis --base msvc-cmake`, or **Built on** when
   editing one on the Environments page. It can be an environment, a merge or a stack.
@@ -450,10 +458,68 @@ The environments' own files stay the user's: micromamba's and pixi's environment
 the home directory, conda's in `~/.conda`, as `/opt` isn't theirs to write. Spack installs into
 its own tree, which is writable by every user in the image.
 
+`wjtest toolset list` lists them all, `wjtest toolset show <id>` one's definition.
+
+#### A computer's own toolsets
+
+A toolset wjtest doesn't have is defined in config.toml, `[toolsets.<id>]`, with the keys of
+`recipes/toolsets.toml` (its header says each), its scripts in the config folder's `toolsets/`.
+It joins wjtest's own under its id (a built-in id can't be defined again) and is used by name,
+as they are, in an environment, a run's `--toolsets` and a project's `[tools]`.
+
+```toml
+[toolsets.mytool]
+label = "My tool"
+
+[toolsets.mytool.conda-linux]              # on a Linux computer: an installer of its own
+script = "host-mytool.sh"                   # <config folder>/toolsets/host-mytool.sh
+version = "1.2"
+url = "https://example.com/mytool-{version}.tar.gz"
+sha256 = "..."
+path = ["opt/mytool/bin"]
+check = "mytool --version"
+```
+
+```sh
+wjtest toolset add mytool --from mytool.toml --script host-mytool.sh
+wjtest toolset review mytool       # its definition and script shown, and accepted
+```
+
+The [Toolsets page](web-ui.md#library) does the same: its **Files** tab edits the definition and
+its scripts (from **New…**, or **Copy…** on any toolset); **Review…** shows them and accepts them.
+
+- **Reviewed first.** Its script runs on the computer itself, as the user, when an environment
+  there uses it (in a container or a VM it runs there instead). It's built on this computer only
+  after `wjtest toolset review` has shown it and it was accepted, and again after it changes.
+  Adding, reviewing and removing are the user's: an AI agent is refused.
+- **On another computer.** A run there (`--on lab1/host --toolsets mytool`) or Add an
+  environment on a node's page brings the definitions it needs with the request, as it brings
+  licences. The node takes them only from a computer with control of it, while its
+  [`toolsets_from_others`](configuration.md#node) is on, keeps them with the environments built
+  from them, and doesn't add them to its own list.
+- **Changed: built again.** An environment's key has each such definition's digest, so a changed
+  definition builds another environment beside the old one.
+
+#### Devices
+
+A toolset that runs devices has a device definition, `[<id>.device]`: the driver that controls
+them (`driver = "android@1"`, built into wjtest, with the version of its contract), its make
+script, its start command, the emulator's own memory, and its presets with their limits.
+`android-emulator`'s presets are the Android profiles ([Android versions and device
+profiles](mobile.md#android-versions-and-device-profiles)). A definition written for another
+version of a driver's contract is refused, saying so.
+
+- **One make script.** It makes every preset's device: the default one when the environment is
+  built (the toolset's install script runs it, `$MAKE`, with the default preset's hardware), and
+  another the first time it starts.
+- **Checked when built.** The driver checks the environment (`android`: `adb` and `emulator`
+  there, `adb version`), on a computer and in a VM (kept in the VM's layer). One that fails is
+  built but can't run devices, and a device's start says why.
+
 ### Versions
 
 A tool or package can ask for a version, with `=` (`qt6=6.12.*`). Without
-one it's whatever its source has when the layer is built, and the layer keeps that.
+one it's the version its source has when the layer is built, and the layer keeps that.
 
 ```toml
 [envs.old-qt]
@@ -474,6 +540,9 @@ packages = { apt = ["libsdl2-dev=2.30.*"], dnf = ["SDL2-devel=2.30.*"] }
 - **A tool wjtest installs itself** (`uv`, and on Windows and macOS most of them) is fetched at that
   version, its checksum taken from its publisher's own list; one without a checksum is refused.
   Qt and Rust take any version (their installers check what they fetch).
+- **A tool that declares its versions** (`versions` in its catalog entry: `android-emulator`'s
+  Android API levels) takes only those, and the UI offers them as a menu: `android-emulator=34`
+  is Android 14; another is refused with the ones there are.
 - **A wildcard is looked up once**, and the layer keeps what it found. `--force` or **Get newer
   packages** looks again.
 - **In a terminal, quote a `*`:** `--packages 'jq=1.*'`.
@@ -482,6 +551,85 @@ packages = { apt = ["libsdl2-dev=2.30.*"], dnf = ["SDL2-devel=2.30.*"] }
   baseline) or `vcpkg = { baseline = "<vcpkg commit>", packages = ["angle", "gtest=1.17.*"] }`.
   The project's build reuses them only when it asks for the same versions with the same compiler,
   so the manifest form is the one to use for a project's own libraries.
+
+### On this computer: wjtest hostenv
+
+An environment's toolsets can also be installed on this computer itself, for wjtest only: from
+conda-forge (by a pinned micromamba, its sha256 checked), into a folder of wjtest's, apart from
+the tools the computer already has and from other environments.
+
+```sh
+wjtest hostenv build c-cmake                          # a named environment
+wjtest hostenv build --toolsets "cmake=3.31.*" ninja  # or toolsets by name, with versions
+wjtest hostenv build c-cmake "cmake=3.31.*"           # a named environment with another version of its tool
+wjtest hostenv build c-cmake --keep                   # and kept (never removed by Clean up)
+wjtest hostenv run c-cmake -- cmake -S . -B build     # a command in it
+wjtest run --on c-cmake@host -- 'cmake -S . -B b && cmake --build b'   # a run in it
+wjtest term --on c-cmake@host                         # a shell in it, in this folder
+wjtest hostenv list                                   # each one: size, last use, toolsets
+wjtest hostenv rm <name> | rm --all                   # removed; built again when next asked for
+wjtest hostenv clean                                  # micromamba's package cache, what no environment uses
+wjtest hostenv keep <name> [--off]                    # kept for good (never cleaned up), or a cache again
+wjtest hostenv gc [--dry-run]                         # unused ones and unfinished builds removed
+```
+
+- **One folder per request**, `host-envs/<toolsets>-<key>/` under wjtest's home, keyed like a
+  layer (the toolsets' packages and versions, the system, the architecture). The same request is
+  built once and reused; another version (`cmake=3.31.*` beside `cmake`) is another folder, so
+  projects asking for different versions never meet. A build runs under a lock, and its record
+  (`env.json`) is written last: a folder without one is an unfinished build, removed and built
+  again.
+- **What a command in it gets:** on `PATH`, the environment's programs, then a few basic
+  utilities (`sh`, `basename`, `uname`, ...); none of the computer's own tools. The user's
+  variables that would point a build elsewhere (`JAVA_HOME`, `PKG_CONFIG_PATH`,
+  `CMAKE_PREFIX_PATH`, `LD_LIBRARY_PATH`, `CC`, conda's own, ...) are left out. On macOS,
+  `SDKROOT` is Apple's SDK (the Command Line Tools' or Xcode's): every program links the system's
+  libraries from it, and conda-forge's compilers use it rather than bringing one. Each package's
+  activation script runs first (openjdk's sets `JAVA_HOME` to its own JDK).
+- **micromamba's own files** (its package cache, its record of the environments it made) stay
+  under wjtest's data folder too: nothing is written to `~/.conda`, `~/.mamba` or `~/.cache`.
+- **The tools' caches** (pip, npm, Cargo, Go, Gradle, Maven, uv, ccache, and `XDG_CACHE_HOME`)
+  go in the project's build cache, `cache/host/<key>/` under wjtest's data folder (the key is
+  the source's name unless `--cache` says otherwise), not the home folder; a terminal or
+  `hostenv run` in the same folder shares it. With `--no-cache`, they're the run's own and
+  removed at its end. Go's module cache is kept writable (`GOFLAGS=-modcacherw`), so the folder
+  can be removed like any other. User settings kept in those folders (`~/.gradle/gradle.properties`,
+  `~/.m2/settings.xml`, `~/.cargo/config.toml`) aren't read there.
+- **Each toolset's check** runs when the environment is built, with only that environment on
+  `PATH`, and `HOME` and the tools' caches in a folder of its own, removed after; a failing one
+  fails the build and leaves nothing behind.
+- **Cleaning up:** an environment not used for `[host] unused_tools_days` (30 by default; 0:
+  never) and not kept (`hostenv keep`, or Keep on the Physical page), and a build left unfinished, are removed with unused layers (`wjtest image gc`, Clean up
+  on the Disk page, `wjtest hostenv gc`), then micromamba's packages no other environment links.
+  One being built or that an Android device runs from stays. Each environment's page
+  (Environments) lists its builds on this computer, and removes one.
+- **Downloads go in the environment too.** A toolset conda-forge doesn't have, but which has
+  its own table for this system in the catalog (`[android-sdk.conda-macos]`), is installed by its
+  script, as the user, into the environment's folder: Google's pinned command-line tools (sha256
+  checked), then sdkmanager's platform-tools, platform and build-tools, with the environment's
+  own JDK. Its variables (`ANDROID_HOME`, `ANDROID_USER_HOME` under wjtest's data folder,
+  `ANDROID_ADB_SERVER_PORT` wjtest's own) point there, never at an SDK the computer already has
+  or at the user's adb server. A host table's variables can name the environment (`{prefix}`),
+  wjtest's data folder (`{data}`) and that adb port (`{adb_port}`). The Android SDK is there
+  for macOS on Apple silicon and for Linux on x86-64.
+- **What a host can't have is refused**, naming a container or VM instead: toolsets conda-forge
+  doesn't package or that install system-wide (`deb`, `flatpak`, `sshfs`, `msvc`, ...), a
+  distribution's `packages` (conda-forge's can be given: `packages = { conda = ["zlib"] }`) and
+  vcpkg libraries. On Windows nothing is available yet (micromamba isn't pinned there).
+- **A terminal in it** (`wjtest term --on c-cmake@host`) is bash without its startup files
+  (`~/.bashrc` and the profile would put the computer's tools back on `PATH`), its prompt naming
+  the environment, its history kept in the environment's folder. `--shell zsh` runs that shell as
+  it is, startup files included. `-- command` runs one command and exits with its code.
+  `--keep`, `--copy`, `--root` and `--desktop` are for containers and VMs.
+- **Not a sandbox:** a command in an environment runs as the user, with the user's files. What it
+  isolates is the tools.
+- **Builds use conda-forge's libraries.** A program built there links conda-forge's (its C++
+  library, for one) from the environment, and conda-forge builds for an older system baseline;
+  a container or VM target gives what a distribution would build.
+
+Licences are asked for when an environment is built, as with layers; one already built is used
+as it is. Each toolset's conda-forge names are in the catalog
+(`conda = [...]`; see [Tests and checks](tests.md#the-toolset-catalog) for how they're checked).
 
 ## Network access
 

@@ -25,13 +25,15 @@ from .server import Daemon, bound_port, make_app, socket_path, ui_info_path
 
 
 async def start_network(d: Daemon, runner: web.AppRunner) -> None:
-    """The network listener: mutual TLS, paired computers only; and the
-    pairing port beside it, for pairing requests."""
+    """The network listener: mutual TLS, paired computers only; and the pairing port beside
+    it when something needs it (enrolment_needed: visible, a pairing code, a request)."""
     host, port = identity.split_address(d.listen, LISTEN_PORT)
     site = web.TCPSite(runner, host or None, port, ssl_context=d.tls.front)
     await site.start()
     d.network_site = site
     d.listen_port = bound_port(site) or port
+    if not d.enrolment_needed():
+        return
     try:
         await d.open_enrolment()
     except Refused as e:             # its port taken: pairing waits, the rest works
@@ -166,7 +168,7 @@ async def serve(layout: config.Layout, *, ui: bool = True) -> None:
         except NotImplementedError:      # Windows' event loop has none: Python's own handler
             signal.signal(sig, lambda *_: loop.call_soon_threadsafe(d.stopping.set))
     print(f"wjtestd {__version__}: {where_local(layout)}" + (f", UI on http://127.0.0.1:{d.ui_port}/" if ui else "") + listening
-          + (f", local network UI on https://*:{d.lan_port}/ (paired devices)" if d.lan_port else ""), flush=True)
+          + (f", local network UI on https://*:{d.lan_port}/ (paired browsers)" if d.lan_port else ""), flush=True)
     print(f"  this daemon's certificate: {identity.show_fp(d.identity.fingerprint)}", flush=True)
     sched = asyncio.ensure_future(d.scheduler())
     cevents = asyncio.ensure_future(d.container_events())
@@ -175,6 +177,7 @@ async def serve(layout: config.Layout, *, ui: bool = True) -> None:
     warm.add_done_callback(lambda f: f.exception() if not f.cancelled() else None)
     asyncio.get_running_loop().run_in_executor(None, containerfs.leftovers)
     beats = asyncio.ensure_future(d.remote.heartbeats())
+    watching = asyncio.ensure_future(d.remote.watching())
     sampling = asyncio.ensure_future(d.status.sampling())
 
     def tray_default():
@@ -202,6 +205,7 @@ async def serve(layout: config.Layout, *, ui: bool = True) -> None:
     marking.cancel()
     cevents.cancel()
     beats.cancel()
+    watching.cancel()
     d.looks.close_all()
     d.cfs.close_all()
     await d.close_enrolment()

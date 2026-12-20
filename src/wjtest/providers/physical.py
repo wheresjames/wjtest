@@ -634,18 +634,22 @@ if (Get-Process explorer -ErrorAction SilentlyContinue) { Write-Output 'session:
 
 
 def probe(vm: PhysicalVM) -> dict:
-    """{reachable, session, missing: [...], checked}: whether wjtest gets in, the desktop session
-    checks would run in ("" when none is recorded), and the tools they'd lack. Read-only."""
+    """{reachable, why, session, missing: [...], checked}: whether wjtest gets in (why: SSH's
+    error when it doesn't), the desktop session checks would run in ("" when none is
+    recorded), and the tools they'd lack. Read-only."""
     g = vm.g
-    out = {"reachable": False, "session": "", "missing": [], "checked": time.time()}
+    out = {"reachable": False, "why": "", "session": "", "missing": [], "checked": time.time()}
     script = WINDOWS_PROBE if g.windows else MAC_PROBE if g.macos else LINUX_PROBE
     shell = "powershell -NoProfile -Command -" if g.windows else "sh -s"
     try:
         r = subprocess.run(vm.argv(shell), input=script, capture_output=True,
                            text=True, timeout=30, env=qemu.ssh_env())
     except subprocess.TimeoutExpired:
+        out["why"] = f"{vm.where()}: no answer in 30 s"
         return out
     if r.returncode == 255:
+        err = [x.strip() for x in r.stderr.splitlines() if x.strip() and not x.startswith("Warning:")]
+        out["why"] = f"{vm.where()}: {err[-1] if err else 'SSH failed'}"
         return out
     out["reachable"] = True
     for ln in (x.strip() for x in r.stdout.splitlines()):

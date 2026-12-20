@@ -12,6 +12,8 @@ Its parts:
     [deploy.linux]     dest, command, relogin_on_change, files (copied in when missing or empty)
     [deploy.windows]   dest, scripts (copied to C:/wjtest/), commands, files
     [check.container]  app (started in the session), args (the checks'), host_env, env
+    [deploy.android]   command (the build, in `environment`, where `build` says: the device's computer or here), apk, environment, build
+    [check.android]    app, wait, command (against the device), reports, env (mobile/projectapp.py)
     [check.linux]      app, require, require_message, args, host_env, env
     [check.windows]    app, require, require_message, args, host_env
     [prepare.<os>]     packages, script, files, toolsets, session_hooks, restarts
@@ -54,9 +56,11 @@ SCHEMA: dict = {
                "linux": {"dest", "command", "relogin_on_change", "files"},
                "windows": {"dest", "scripts", "commands", "files"},
                "macos": {"dest", "command", "files"},
-               "container": {"command", "files"}},
+               "container": {"command", "files"},
+               "android": {"command", "apk", "environment", "build"}},
     "check": {"linux": _CHECK, "windows": _CHECK, "macos": _CHECK,
-              "container": {"app", "args", "host_env", "env"}},
+              "container": {"app", "args", "host_env", "env"},
+              "android": {"app", "wait", "command", "reports", "env"}},
     "tasks": {"*": {"command", "host", "push_source", "guest_os", "lease", "deploy"}},
     "runs": "*",
 }

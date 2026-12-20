@@ -1,7 +1,7 @@
 // wjtest's web UI: Activity: jobs and runs in an IDE's layout. (ui/app.js loads the modules.)
 import { $main, API, authHeaders, ticketed, wsUrl, link, state, vncColours } from "./core.js";
 import { api, esc, instTabs, layoutCtl, menuOpen, pageTasks, toast } from "./helpers.js";
-import { badge, btn, drawTask, dur, holdBtn, left, onNode, pageHead, restoreTab, screenTools, stopBtn, whereLink } from "./screentools.js";
+import { badge, btn, copyCmd, drawTask, dur, holdBtn, left, onNode, pageHead, restoreTab, screenTools, stopBtn, whereLink } from "./screentools.js";
 import { pageRedraw, pageRoot, streamLog, streamText } from "./runningtabs.js";
 import { instanceActionParts, menuSep, progSlot } from "./views.js";
 import { chainLine, lifeBadge, menu } from "./hardware.js";
@@ -9,6 +9,7 @@ import { hubBack, hubComputers, hubSide, originIco, sico } from "./machines.js";
 import { ARCHIVE_RE, INSTALLER_OS, INSTALLER_RE, iwhere, machinePage } from "./startinput.js";
 import { handoffKey, jobDots, startGo, startNow, jobGroups, jobsTable, originLabel, runDur, sequenceLine, stateCell, testsText } from "./start.js";
 import { nodeDot } from "./settings.js";
+import { licenceNoteHtml } from "./licences.js";
 import { labNote, labSeen } from "./labactivity.js";
 import { route, routeLeft, routeNow } from "./routing.js";
 import { hwPane, netPane, pageRfb, setPageRfb, toolsPane } from "./workbench.js";
@@ -180,7 +181,7 @@ function actSideHtml() {
       <a class="actlive${actv.sel === "live" ? " on" : ""}" href="${link("jobs/live")}"><span class="actpulse${live.active.length ? " on" : ""}"></span>Live
         <span class="spacer"></span>${live.active.length ? `<span class="badge run jcount" title="running or queued">${live.active.length}</span>` : ""}${live.failed.length ? `<span class="badge bad jcount" title="failed in the last hour">${live.failed.length}</span>` : ""}</a></div>
     <div class="actgroups">${days || '<div class="muted actnone">Nothing yet.</div>'}</div>
-    <div class="actfoot">${all ? '<span class="muted">Each computer\'s recent activity: pick one above for its whole history</span>' : more ? `<button data-actolder="1" title="Load the history before ${esc(new Date(h * 1000).toLocaleString())}">Load older</button>`
+    <div class="actfoot">${all ? "" : more ? `<button data-actolder="1" title="Load the history before ${esc(new Date(h * 1000).toLocaleString())}">Load older</button>`
       : actv.groups.length ? '<span class="muted">The start of the history</span>' : ""}</div></div>`;
 }
 // The sidebar drawn (again), its place in the list kept; a fresh one shows what's picked.
@@ -342,6 +343,18 @@ function fitLog(pre) {
   fit();
 }
 
+// An Android device a run tried its app on, left running: its page, and the edit-and-try loop
+// (Rebuild & reinstall: the build again from the source as it is, installed over it). On every
+// run page of its set: the build's too, where Rebuild & reinstall lands.
+function keptDevice(r, active) {
+  const ref = String(r.kept.ref || ""), i = ref.indexOf("host/"), node = i > 0 ? ref.slice(0, i - 1) : "", serial = ref.slice(i + 5);
+  const page = `#/${node ? `@${encodeURIComponent(node)}/` : ""}running/device/${encodeURIComponent(serial)}`;
+  return `<div class="panel" style="margin-top:12px"><div class="row"><strong>Kept open</strong>
+      <span>${esc(r.kept.device)} <code>${esc(ref)}</code> · <a href="${page}">its screen</a></span><div class="spacer"></div>
+      ${active ? "" : btn("Rebuild & reinstall", { runrebuild: r.id, title: "Build it again from the source as it is now, install it over the app on this device, start it" }, "primary")}
+      ${holdBtn("Stop the device", { rundiscard: r.id, title: "Stops the device; what's on it goes." })}</div></div>`;
+}
+
 // A run: what ran where, from which source, its tests and artifacts,
 // what it kept, and its log (live while it runs).
 export async function viewRun(id) {
@@ -349,7 +362,9 @@ export async function viewRun(id) {
   const setRows = async () => {
     if (!r.set || r.set === r.id) return "";
     const set = await api(`/runs?set=${encodeURIComponent(r.set)}`).catch(() => []);
-    return set.length > 1 ? runSet(set, r.id) : "";
+    const dev = r.kept ? null : set.find((x) => x.id !== r.id && x.kept?.device);
+    const busy = set.some((x) => ["running", "queued"].includes(x.state));
+    return (dev ? keptDevice(dev, busy) : "") + (set.length > 1 ? runSet(set, r.id) : "");
   };
   $main.innerHTML = `<div id="runhead">${runHead(r)}</div><div id="runtry"></div><div id="runset">${await setRows()}</div>
     <div class="logwrap"><div class="loghead">Log</div><div id="firsterr"></div><pre class="log" id="log"></pre></div>`;
@@ -463,10 +478,10 @@ function firstError(pre, run) {
   const i = lines.findIndex((l) => ERROR_LINE.test(l) && !l.startsWith("-- "));
   const exit = run.rc != null ? `exit ${run.rc}` : "failed";
   box.dataset.found = "1";
-  box.innerHTML = i < 0
+  box.innerHTML = licenceNoteHtml(pre.textContent) + (i < 0
     ? `<button class="firsterr" title="scroll to the end of the log">Failed (${esc(exit)}): no error line recognised; see the end of the log</button>`
-    : `<button class="firsterr" title="scroll the log to it">Failed (${esc(exit)}), first error at line ${i + 1}: <code>${esc(lines[i].trim().slice(0, 200))}</code></button>`;
-  box.querySelector("button").addEventListener("click", () => {
+    : `<button class="firsterr" title="scroll the log to it">Failed (${esc(exit)}), first error at line ${i + 1}: <code>${esc(lines[i].trim().slice(0, 200))}</code></button>`);
+  box.querySelector("button.firsterr").addEventListener("click", () => {
     pre.scrollTop = i < 0 ? pre.scrollHeight : Math.max(0, (i / Math.max(1, lines.length)) * pre.scrollHeight - 60);
   });
 }
@@ -480,8 +495,10 @@ function artifactActs(r, a) {
     : INSTALLER_RE.test(a.path) ? start("Try it on a machine…", "Start with it: install it in a fresh VM and try it, or install and check it")
     : ARCHIVE_RE.test(a.path) ? start("Open in a VM…", "Start with it: unpacked in a fresh VM (or a container), a terminal or its file browser in the folder")
     : "";
+  // An APK: on an Android device, picked on Start (startapk.js): any computer's, or a VM's.
+  const apk = here && /\.apk$/i.test(a.path) ? start("Try it on a device…", "Start with it: installed on an Android device (this computer's, a node's, or in a fresh VM) and opened, or checked") : "";
   const url = `${API}${state.base}/runs/${encodeURIComponent(r.id)}/artifacts/${a.path.split("/").map(encodeURIComponent).join("/")}`;
-  return `${open}<a class="btn" href="${esc(url)}" download="${esc(a.path.split("/").pop())}" title="Download ${esc(a.path)} (${sizeTxt(a.bytes)})">Download</a>`;
+  return `${apk}${open}<a class="btn" href="${esc(url)}" download="${esc(a.path.split("/").pop())}" title="Download ${esc(a.path)} (${sizeTxt(a.bytes)})">Download</a>`;
 }
 
 export function runHead(r) {
@@ -493,11 +510,11 @@ export function runHead(r) {
   const commit = src.commit ? ` · <code>${esc(src.commit)}</code>${src.branch ? ` (${esc(src.branch)})` : ""}${src.dirty ? ' <span class="badge warn" title="uncommitted changes went in">+ changes</span>' : ""}` : "";
   const on = `${esc(t.kind || "")} <strong>${esc(t.name || "")}</strong>${t.image ? ` · <code>${esc(t.image)}</code>` : ""}${t.layer ? ` · layer <code>${esc(t.layer)}</code>` : ""}${t.ref && t.ref !== t.name ? ` · ${esc(t.ref)}` : ""}`;
   const phases = Object.entries(r.phases || {}).map(([k, v]) => `${esc(k)} ${runDur(v)}`).join(", ");
-  const kept = r.kept ? `<div class="panel" style="margin-top:12px"><div class="row"><strong>Kept for a look</strong>
-      <span>${r.kept.kind === "container" ? `container <code>${esc(r.kept.name)}</code>${r.kept.expires ? ` <span class="muted">until ${new Date(r.kept.expires * 1000).toLocaleString()}</span>` : ""} · <code>wjtest shell ${esc(r.id)}</code>`
-      : `VM <code>${esc(r.kept.ref)}</code> · <code>wjtest ssh ${esc(r.kept.ref)}</code>`}</span><div class="spacer"></div>
-      ${r.kept.kind === "container" ? `<span class="muted" title="Save the kept container as an image" style="font-size:12.5px"><code>wjtest runs commit ${esc(r.id)}</code></span>` : ""}
-      ${holdBtn("Discard", { rundiscard: r.id, title: "Deletes it and what's in it." })}</div></div>` : "";
+  const kdev = r.kept?.device ? keptDevice(r, active) : "";
+  const kept = kdev || (r.kept ? `<div class="panel" style="margin-top:12px"><div class="row"><strong>Kept for a look</strong>
+      <span>${r.kept.kind === "container" ? `container <code>${esc(r.kept.name)}</code>${r.kept.expires ? ` <span class="muted">until ${new Date(r.kept.expires * 1000).toLocaleString()}</span>` : ""}`
+      : `VM <code>${esc(r.kept.ref)}</code>`}</span><div class="spacer"></div>
+      ${holdBtn("Discard", { rundiscard: r.id, title: "Deletes it and what's in it." })}</div></div>` : "");
   const fails = (r.failures || []).length ? `<div class="panel" style="margin-top:12px"><strong>${r.failures.length} failed test${r.failures.length === 1 ? "" : "s"}</strong>
       <ul class="runfails">${r.failures.map((f) => `<li><code>${esc(f)}</code></li>`).join("")}</ul></div>` : "";
   // What the run kept: open from the start (a run's result), each file with what it can do.
@@ -514,14 +531,18 @@ export function runHead(r) {
       <div class="artwhere muted">in <code>${esc(r.dir || "")}/artifacts</code></div></details>` : "";
   const again = !active && r.source?.kind === "git"
     ? btn("Run again", { runagain: r.id, title: "Same source, same commit" }, "primary") + (r.source?.ref ? btn(`Run latest ${r.source.ref}`, { runagain: r.id, latest: "1" }) : "")
-    : !active && r.source?.kind === "dir" ? `<span class="muted" style="font-size:12.5px" title="Its source is a directory: it starts from a terminal"><code>wjtest runs again ${esc(r.id)}</code></span>` : "";
+    : "";
+  const copies = [!active && r.source?.kind === "dir" ? copyCmd("Copy run-again command", `wjtest runs again ${r.id}`) : "",
+    ...(r.kept && !kdev ? r.kept.kind === "container"
+      ? [copyCmd("Copy shell command", `wjtest shell ${r.id}`), copyCmd("Copy commit command", `wjtest runs commit ${r.id}`)]
+      : [copyCmd("Copy SSH command", `wjtest ssh ${r.kept.ref}`)] : [])].filter(Boolean);
   // Its report (wjtest-report.html, and the PDF when one was made), in a tab of its own.
   const files = `${API}${state.base}/runs/${encodeURIComponent(r.id)}/files`;
   const report = !active && r.report ? btn("Report", { openurl: `${files}/wjtest-report.html`, title: "wjtest's report of this run" }, again ? "" : "primary")
     + (r.report.pdf ? btn("PDF", { openurl: `${files}/wjtest-report.pdf`, title: "The report as one PDF file" }) : "") : "";
   const acts = active ? stopBtn(r, { runstop: r.id })
     : report + again + menu([r.options ? btn("Edit and run again", { href: link(`start/edit/${r.id}`) }) : "",
-      menuSep, holdBtn("Delete run", { act: `DELETE /runs/${r.id}`, label: `delete ${r.id}`, after: link("jobs"), confirm: `Delete the record and log of ${r.id}? Its directory (${r.dir || "-"}) stays.` })]);
+      ...(copies.length ? [menuSep, ...copies] : []), menuSep, holdBtn("Delete run", { act: `DELETE /runs/${r.id}`, label: `delete ${r.id}`, after: link("jobs"), confirm: `Delete the record and log of ${r.id}? Its directory (${r.dir || "-"}) stays.` })]);
   const fact = (k, v) => (v ? `<dt>${k}</dt><dd>${v}</dd>` : "");
   return `${actBack(r.id)}
     ${pageHead(`${esc(r.name || r.id)}`, { small: `on ${esc(t.name || "")}`, acts,
@@ -556,10 +577,12 @@ export async function viewJob(jid) {
       ${btn("Open its install screen", { href: link(`install/${encodeURIComponent(installOf)}`) }, "primary")}</div>` : ""}
     ${pageHead(esc(j.title), { acts: stopBtn(j, { cancel: j.id }),
       sub: `<span class="row" style="gap:8px">${stateCell(j)}<span>${esc(j.user)} · ${new Date(j.created * 1000).toLocaleString()} · ${esc(j.id)}</span></span>` })}`;
-  $main.innerHTML = `<div id="jobhead">${head(j)}</div>
+  $main.innerHTML = `<div id="jobhead">${head(j)}</div><div id="licnote"></div>
     <div class="logwrap"><div class="loghead">Log</div><pre class="log" id="log"></pre></div>`;
   fitLog(document.getElementById("log"));
-  streamLog(jid, document.getElementById("log"));
+  const pre = document.getElementById("log");
+  // One that stopped for a licence: Review licence… above its log.
+  streamLog(jid, pre).then(() => { const n = document.getElementById("licnote"); if (n) n.innerHTML = licenceNoteHtml(pre.textContent); });
   // A run wjtestd started (New run, Run again, a recipe): its run's page once the run is
   // recorded (the first target's; it lists the others).
   const toRun = () => {
@@ -786,10 +809,10 @@ function instHead(i) {
 // On its own page: the actions without Watch (this is it).
 const instPanel = (i) => {
   const { main, danger, more } = instanceActionParts(i);
-  return [...main.filter((b) => !b.includes(">Watch<")), ...more].join("") + menu(danger);
+  const ref = `${state.where ? `${state.where}/` : ""}${i.ref}`;
+  return [...main.filter((b) => !b.includes(">Watch<")), ...more].join("")
+    + menu([copyCmd("Copy SSH command", `wjtest ssh ${ref}`), copyCmd("Copy check command", `wjtest check ${ref}`), ...(danger.length ? [menuSep, ...danger] : [])]);
 };
-const sshHint = (i) => `ssh: <code>wjtest ssh ${state.where ? esc(state.where) + "/" : ""}${esc(i.ref)}</code>${i.port && !state.where ? ` (port ${i.port})` : ""}
-  · tests: <code>wjtest check ${state.where ? esc(state.where) + "/" : ""}${esc(i.ref)}</code> in the project`;
 
 export async function viewInstance(guest, inst) {
   const redraw = pageRedraw(), root = pageRoot();
@@ -831,11 +854,11 @@ export async function viewInstance(guest, inst) {
       <div class="tabpanes" id="tabpanes">
         <div class="pane" data-pane="console"><pre class="log console" id="console"><span class="muted">${i.disk ? "…" : "not started yet"}</span></pre></div>
         <div class="pane opane" data-pane="output" hidden><div class="otask" id="otask" data-ref="${esc(i.ref)}" hidden></div>
-          <pre class="log" id="log"><span class="muted">Output of actions started here (stop, save, checkpoint…) appears here.</span></pre></div>
+          <pre class="log" id="log"></pre></div>
         <div class="pane info" data-pane="hardware" hidden><div id="ihw"><span class="muted">…</span></div></div>
         <div class="pane info" data-pane="tools" hidden><div id="itools"><span class="muted">…</span></div></div>
         ${i.netwatch ? '<div class="pane info" data-pane="network" hidden><div id="inet"><span class="muted">…</span></div></div>' : ""}
-        <div class="pane info" data-pane="info" hidden><p>${sshHint(i)}</p><p class="muted" id="viewlong"></p></div>
+        <div class="pane info" data-pane="info" hidden><p class="muted" id="viewlong"></p></div>
       </div>
     </div>`;
   // The page fills the window: the screen takes what the bar and the tabs leave.

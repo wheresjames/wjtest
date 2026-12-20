@@ -472,7 +472,16 @@ def ssh(name: str | None, args: list[str], layout: config.Layout) -> int:
     cmd = vm.argv(remote_line(" ".join(args), vm.g.macos) if args else None, tty[0] if tty else "")
     if ui.JSON:                                    # its output is kept for the one object
         return subprocess.run(cmd).returncode
-    os.execvp(cmd[0], cmd)
+    # A child, not exec'd: this process stays, keeping the lease touched while it runs
+    # (clientcmds.touching). Ctrl+C is ssh's to act on (the terminal sends it to both): here
+    # it only waits on.
+    p = subprocess.Popen(cmd)
+    while True:
+        try:
+            rc = p.wait()
+            return 128 - rc if rc < 0 else rc          # ended by a signal: as a shell says it
+        except KeyboardInterrupt:
+            continue
 
 
 def cp(src: str, dest: str, layout: config.Layout, recursive: bool) -> int:

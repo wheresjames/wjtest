@@ -388,6 +388,32 @@ def empty(req: dict | None) -> bool:
 # its environments; `+` binds tighter than `@`, and an environment's `base` goes under it.
 
 ENV_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,47}")
+# A toolset's version in a name, merged with the environments beside it: android-emulator=34.
+PIN_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}=[^\s+@/=]+")
+
+
+def is_pin(item: str) -> bool:
+    return bool(PIN_RE.fullmatch(item))
+
+
+def with_versions(req: dict, pins: list[str] | tuple) -> dict:
+    """The request with these toolsets' versions (cmake=3.31.*) in place of its own: one it has
+    takes the version (pinned or not before), one it hasn't is added. ValueError for one that
+    isn't a toolset with a version."""
+    from .. import versions
+    if not pins:
+        return req
+    want = {}
+    for x in pins:
+        name, v = versions.check(x)
+        if not v:
+            raise ValueError(f"{x}: a toolset with its version (android-emulator=34)")
+        if name not in toolsets.catalog():
+            raise ValueError(f"{x}: no toolset {name}")
+        want[name] = x
+    ts = [want.get(versions.split(t)[0], t) for t in req.get("toolsets") or []]
+    have = {versions.split(t)[0] for t in ts}
+    return {**req, "toolsets": [*ts, *(x for n, x in want.items() if n not in have)]}
 MAX_LEVELS = 8
 OWN_PACKAGES = ("msys2", "macos", "windows")      # a system's own list: a plain list doesn't reach it
 
@@ -398,14 +424,19 @@ def is_combined(text: str) -> bool:
 
 def parse_levels(text: str) -> list[list[str]]:
     """'a+b@c' -> [['c'], ['a', 'b']]: an environment's name as its levels, bottom first, each the
-    environments merged there. ValueError for one that isn't a name."""
+    environments merged there, and the toolset versions given there (a+cmake=3.31.*: a with that
+    CMake). ValueError for one that isn't a name."""
     out = []
     for part in reversed(text.split("@")):
         names = list(dict.fromkeys(part.split("+")))
-        bad = [n for n in names if not ENV_NAME_RE.fullmatch(n)]
+        bad = [n for n in names if not ENV_NAME_RE.fullmatch(n) and not is_pin(n)]
+        if part and not bad and all(is_pin(n) for n in names):
+            raise ValueError(f"{text}: a toolset's version goes beside an environment that has it "
+                             f"(android-emulator+android-emulator=34), not alone")
         if bad or not part:
             raise ValueError(f"{text}: not an environment's name ({', '.join(repr(b) for b in bad if b) or 'an empty one'}): "
-                             "names joined by + (merged) or @ (each on the next)")
+                             "names joined by + (merged) or @ (each on the next), a toolset's version "
+                             "beside them (android-emulator+android-emulator=34)")
         out.append(names)
     return out
 
@@ -472,7 +503,8 @@ def levels_of(text: str, table: dict | None = None, project=None, _depth: int = 
         raise ValueError(f"{text}: environments are built on each other in a circle, or more than {MAX_LEVELS} deep")
     mine = project_envs(project)
     out: list[dict] = []
-    for names in parse_levels(text):
+    for level in parse_levels(text):
+        names, pins = [n for n in level if not is_pin(n)], [n for n in level if is_pin(n)]
         missing = [n for n in names if n not in table]
         if missing:
             where = "wjtest.toml's [envs] or config.toml's" if project else "config.toml's [envs]"
@@ -484,7 +516,14 @@ def levels_of(text: str, table: dict | None = None, project=None, _depth: int = 
         if bases:
             out += levels_of(next(iter(bases.values())), table, project, _depth + 1)
         reqs = [request_of(table[n], project.root if project and n in mine else None) for n in names]
-        out.append({"name": "+".join(names), "names": names, "request": merge_requests(reqs),
+        req = merge_requests(reqs)
+        # A version given here is the toolset's wherever the stack has it, else this level's.
+        def has(r: dict, pin: str) -> bool:
+            return any(t.split("=")[0] == pin.split("=")[0] for t in r.get("toolsets") or [])
+        for lv in out:
+            lv["request"] = with_versions(lv["request"], [x for x in pins if has(lv["request"], x)])
+        req = with_versions(req, [x for x in pins if has(req, x) or not any(has(lv["request"], x) for lv in out)])
+        out.append({"name": "+".join(level), "names": names, "request": req,
                     "project": project.name if project and all(n in mine for n in names) else ""})
     if sum(1 for lv in out if lv["request"].get("vcpkg")) > 1:
         raise ValueError(f"{text}: vcpkg libraries in two levels of it: put them in one")
@@ -702,7 +741,7 @@ def check_protocol(e: str, ref: str, name: str) -> None:
 
 
 def contents(e: str, ref: str, sp: dict) -> dict:
-    """What a layer actually got: its installed packages and versions, and its installers'."""
+    """What a layer contains: its installed packages and versions, and its installers'."""
     r = subprocess.run([e, "run", "--rm", "--network", "none", "--entrypoint", "sh", ref, "-c", LIST_PACKAGES],
                        capture_output=True, text=True, timeout=300)
     pk = "".join(sorted(r.stdout.splitlines(True)))
@@ -761,6 +800,10 @@ def ensure(e: str, parent: str, target: str, req: dict, *, log: Path | None = No
                                 "image": have, "built": time.time(), "images": [have], **stack})
                 return dict(rec)
         tp = toolsets.plan(with_pins(sp), fam, distro, arch, have=sp.get("have", ()))
+        try:
+            toolsets.need_licences(tp.ids, fam)
+        except ValueError as ex:
+            ui.die(f"{target}: {ex}")
         shown = with_pins(sp)
         say(f"{target}: building tools layer {k} ({', '.join(shown) or 'packages'}{', ' if sp['toolsets'] and sp['other'] else ''}"
             f"{' '.join(sp['other']) if sp['other'] else ''})")
@@ -1179,7 +1222,7 @@ def _known(name: str, have: dict) -> bool:
     """A name recorded for a layer that's this computer's still: an environment, or a combined one
     of them."""
     try:
-        return all(n in have for lv in parse_levels(name) for n in lv)
+        return all(n in have for lv in parse_levels(name) for n in lv if not is_pin(n))
     except ValueError:
         return False
 
@@ -1473,10 +1516,11 @@ def set_user_env(name: str, env: dict) -> None:
     vc = env["vcpkg"] if "vcpkg" in env else (user_envs().get(name) or {}).get("vcpkg")
     # What it's built on: as it was, when not given; "" takes it away.
     base = str(env["base"] if "base" in env else (user_envs().get(name) or {}).get("base") or "").strip()
+    desc = str(env["description"] if "description" in env else (user_envs().get(name) or {}).get("description") or "").strip()
     env = {"toolsets": env.get("toolsets") or [], "packages": env.get("packages") or []}
     normalize_request({**env, **({"vcpkg": vc} if vc else {})})
     if base:
-        if name in [n for lv in parse_levels(base) for n in lv]:
+        if name in [n for lv in parse_levels(base) for n in lv if not is_pin(n)]:
             raise ValueError(f"{name} can't be built on itself")
         levels_of(name, {**user_envs(), name: {**env, "base": base, **({"vcpkg": vc} if vc else {})}})
     pk = env["packages"]
@@ -1492,6 +1536,8 @@ def set_user_env(name: str, env: dict) -> None:
                 remove_env_table(name)
             if on:
                 config.set_setting(f"envs.{name}", "on", list(on))
+            if desc:
+                config.set_setting(f"envs.{name}", "description", desc)
             config.set_setting(f"envs.{name}", "packages", pk)
             config.set_setting(f"envs.{name}", "toolsets", list(env["toolsets"]))
             if base:
@@ -1502,6 +1548,49 @@ def set_user_env(name: str, env: dict) -> None:
             if before is not None:
                 f.write_bytes(before)
             raise
+
+
+# ---- as a file: the Environments page's view and editor ----------------------------------------
+
+# The keys of an environment's file, in this order; where it's put (on) is the page's Overview's.
+FILE_KEYS = ("description", "base", "toolsets", "packages", "vcpkg")
+
+
+def env_toml(name: str) -> str:
+    """An environment's keys as TOML (recipes/envs.toml's table for a built-in one, config.toml's
+    [envs.<name>] for this computer's own), without where it's put."""
+    from .. import usertoolsets
+    env = user_envs().get(name)
+    if env is None:
+        raise ValueError(f"no environment {name}")
+    return usertoolsets.toml_text({k: env[k] for k in FILE_KEYS if env.get(k) not in (None, "", [], {})})
+
+
+def from_toml(text: str) -> dict:
+    """An environment's file as set_user_env takes it (ValueError says what's wrong: not TOML, a
+    key it doesn't have, a value of the wrong kind). What it's checked against (its toolsets,
+    what it's built on) is set_user_env's."""
+    import tomllib
+    try:
+        d = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError(f"not TOML: {e}") from None
+    if "on" in d:
+        raise ValueError("on: where it's put is set on its Overview (or wjtest env put), not in its file")
+    if bad := sorted(set(d) - set(FILE_KEYS)):
+        raise ValueError(f"unknown key{'s' if len(bad) > 1 else ''} {', '.join(bad)}: an environment has {', '.join(FILE_KEYS)}")
+    for k in ("description", "base"):
+        if k in d and not isinstance(d[k], str):
+            raise ValueError(f"{k}: a string")
+    if not isinstance(d.get("toolsets", []), list) or not all(isinstance(x, str) for x in d.get("toolsets", [])):
+        raise ValueError('toolsets: a list of toolset ids, e.g. ["git", "cmake=3.31.*"]')
+    pk = d.get("packages", [])
+    if not (isinstance(pk, list) and all(isinstance(x, str) for x in pk)) and not (
+            isinstance(pk, dict) and all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in pk.values())):
+        raise ValueError("packages: a list of names, or a table of lists per package family (all = [...] for every one)")
+    out = {"toolsets": d.get("toolsets", []), "packages": pk, "base": d.get("base", ""), "description": d.get("description", "")}
+    out["vcpkg"] = d.get("vcpkg")             # left out: none (not "as it was")
+    return out
 
 
 def remove_env_table(name: str) -> None:
@@ -1687,12 +1776,14 @@ def refs_left(e: str, image: str) -> bool:
 
 def list_envs(e: str | None = None) -> list[dict]:
     """This computer's environments: {name, toolsets, packages, on: [{target, vm, alias, state, why,
-    problem}], problem}."""
+    problem}], built_at: [the same, where a run built it but it isn't put], problem}."""
     from ..catalog import vmenvs
     layout = config.Layout()
     e = e or util.engine()
-    docker = env_rows(listing(e) if e else {}, e) if any(not t.startswith("vm:") for _, t in placed()) else {}
+    rows = listing(e) if e else {}
+    docker = env_rows(rows, e) if any(not t.startswith("vm:") for _, t in placed()) else {}
     view = vmenvs.NodeView(layout)
+    built = built_unplaced(rows, layout)
     out = []
     for name, env in sorted(user_envs().items()):
         problem, ids = "", []
@@ -1712,11 +1803,46 @@ def list_envs(e: str | None = None) -> list[dict]:
                 row = next((r for r in docker.get(t, []) if r["env"] == name), {})
             on.append({"target": t, "vm": t.startswith("vm:"), "alias": alias_at(name, t), "state": row.get("state", "none"),
                        "why": row.get("why", ""), "problem": row.get("problem", "")})
-        out.append({"name": name, "builtin": bool(env.get("builtin")), "description": env.get("description", ""),
+        out.append({"name": name, "builtin": bool(env.get("builtin")), "description": env.get("description", ""), "toml": env_toml(name),
                     "toolsets": env.get("toolsets") or [], "packages": env.get("packages") or [], "base": str(env.get("base") or ""),
                     # The package families and systems its tools (with what it's built on) can go on.
                     "families": [] if problem else [f for f in (*toolsets.FAMILIES, *toolsets.SYSTEMS) if not toolsets.why_not_together(ids, f)],
-                    "on": on, "problem": problem})
+                    "on": on, "problem": problem,
+                    # Where a run built it, though it isn't put there (the Environments page's).
+                    "built_at": [b for b in built.get(name, []) if b["target"] not in {p["target"] for p in on}]})
+    return out
+
+
+def built_unplaced(rows: dict[str, list[dict]], layout: config.Layout) -> dict[str, list[dict]]:
+    """{environment: [place]}: the Docker images (rows: listing()'s) and this computer's VMs with a
+    layer of it, in list_envs' places' shape: built, or old when its tools changed since."""
+    from ..catalog import layers as vmlayers
+    out: dict[str, list[dict]] = {}
+    for t, rs in rows.items():
+        for r in rs:
+            if r.get("current"):
+                for env in r.get("envs") or []:
+                    out.setdefault(env, []).append({"target": t, "vm": False, "alias": "",
+                                                    "state": "old" if r.get("outdated") else "built", "why": "", "problem": ""})
+    images = layout.images
+    for m in sorted(p.name for p in images.iterdir() if p.is_dir()) if images.is_dir() else []:
+        newest: dict[str, object] = {}
+        try:
+            for x in vmlayers.project_layers(layout, m):
+                for env in x.meta.get("envs") or []:
+                    if env not in newest or x.last_used > newest[env].last_used:
+                        newest[env] = x
+        except (OSError, ValueError, ui.Fatal):
+            continue
+        for env, x in newest.items():
+            try:
+                now = levels_of(env)[-1]["request"]
+            except (ValueError, ui.Fatal, KeyError):
+                now = None
+            changed = now is not None and x.meta.get("tools") != now
+            out.setdefault(env, []).append({"target": f"vm:{m}", "vm": True, "alias": "",
+                                            "state": "old" if changed else "built", "why": "its tools changed" if changed else "",
+                                            "problem": ""})
     return out
 
 
@@ -1755,9 +1881,9 @@ def rename_env(old: str, new: str) -> None:
 
 
 def _names_in(text: str) -> list[str]:
-    """The environments a combined name (a+b@c) is made of."""
+    """The environments a combined name (a+b@c, a+cmake=3.31.*) is made of."""
     try:
-        return [n for lv in parse_levels(text) for n in lv] if text else []
+        return [n for lv in parse_levels(text) for n in lv if not is_pin(n)] if text else []
     except ValueError:
         return []
 

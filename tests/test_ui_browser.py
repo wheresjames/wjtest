@@ -1,0 +1,952 @@
+"""The web UI's device pieces in a real browser (headless Chrome or Chromium, driven over the
+DevTools protocol): the file browser of a device (a link to a folder in the tree, an image's
+preview, and its holder's new folder, upload, replace, rename and delete) and a phone's details
+dialog. The UI's own files are served as they are; the API is a stub that answers as wjtestd
+does. Skipped without a browser."""
+
+import asyncio
+import base64
+import contextlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import tempfile
+import re
+import time
+from pathlib import Path
+
+import pytest
+
+aiohttp = pytest.importorskip("aiohttp")
+from aiohttp import web  # noqa: E402
+
+UI = Path(__file__).resolve().parents[1] / "src" / "wjtest" / "ui"
+BROWSER = next((shutil.which(b) for b in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable") if shutil.which(b)), None)
+pytestmark = pytest.mark.skipif(not BROWSER, reason="no Chrome or Chromium")
+
+SERIAL = "R1ABC234XYZ"
+# A 2x2 PNG (red), for the image preview.
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8AARAwMIAoAN+wF+xDXQgMAAAAASUVORK5CYII=")
+
+PAGE = """<!DOCTYPE html><html><head><link rel="stylesheet" href="/ui/app.css"></head><body><main id="main"></main>
+<script type="module">
+window.__errs = [];
+addEventListener("error", (e) => window.__errs.push(String(e.message)));
+const [tools, device, details, errors, lab] = await Promise.all([import("/ui/app/screentools.js"), import("/ui/app/device.js"),
+  import("/ui/app/hostenvdetail.js"), import("/ui/app/errors.js"), import("/ui/app/lab.js")]);
+tools.start();
+window.ui = { device, details, errors, lab };
+window.ready = true;
+</script></body></html>"""
+
+
+class Device:
+    """The stub's device: its folders ({path: {name: entry}}) and what was asked of it."""
+
+    def __init__(self):
+        f = lambda n, size=10: {"name": n, "kind": "f", "size": size, "mtime": 1700000000, "mode": 0o660, "link": "", "dir": False}  # noqa: E731
+        d = lambda n: {"name": n, "kind": "d", "size": 0, "mtime": 1700000000, "mode": 0o770, "link": "", "dir": False}  # noqa: E731
+        self.tree = {
+            "/": {"sdcard": {**f("sdcard", 21), "kind": "l", "link": "/storage/self/primary", "dir": True}, "data": d("data")},
+            "/sdcard": {"Download": d("Download"), "photo.png": f("photo.png", len(PNG)), "notes.txt": f("notes.txt", 5)},
+            "/sdcard/Download": {},
+            "/data": {},
+        }
+        self.files = {"/sdcard/photo.png": PNG, "/sdcard/notes.txt": b"hello"}
+        self.asked: list[tuple[str, dict]] = []
+        self.installed, self.running = {"com.example.notes", "org.example.calc"}, set()
+        self.node_down = True
+        self.granted = {"android.permission.CAMERA": False, "android.permission.POST_NOTIFICATIONS": True}
+        self.sound_error = ""            # what the device's sound socket says instead of streaming
+        self.sound_open = 0              # its sockets open now
+        # The lab around this computer: who uses it (one of them its node pi, paired both ways),
+        # who asks to, and this computer's own request to another.
+        self.paired = []
+        self.asking = []
+        self.my_requests = []
+        self.many = 0                    # a lab of this many nodes (lab_nodes()) instead of pi alone
+        self.waiting = {}                # requests to pair waiting on its nodes (GET /nodes/waiting)
+        self.hits: list[str] = []        # every path asked, in order
+        self.visible_until = 0.0         # this computer visible (POST /sharing/visible) until then
+        self.scanned = []                # what GET /nodes/scan finds
+
+    def app(self) -> web.Application:
+        @web.middleware
+        async def seen(r, handler):
+            self.hits.append(r.path)
+            return await handler(r)
+        app = web.Application(client_max_size=64 * 1024 ** 2, middlewares=[seen])   # uploads as big as the daemon takes
+        async def page(_r):
+            return web.Response(text=PAGE, content_type="text/html")
+        app.router.add_get("/t.html", page)
+        base = f"/api/v1/host-devices/{SERIAL}"
+        app.router.add_get(base + "/files/ls", self.ls)
+        app.router.add_get(base + "/files/cat", self.cat)
+        app.router.add_post(base + "/files/{change}", self.change)
+        app.router.add_get(base + "/files/copying", self.copying)
+        app.router.add_post("/api/v1/uploads", self.upload)
+        app.router.add_get("/api/v1/phones", self.phones)
+        app.router.add_get(base + "/details", self.details)
+        app.router.add_get("/api/v1/host-devices", self.devices)
+        app.router.add_get("/api/v1/nodes", self.nodes)
+        app.router.add_get("/api/v1/nodes/requests", self.node_requests)
+        app.router.add_get("/api/v1/nodes/waiting", self.answer_with(lambda: self.waiting))
+        app.router.add_get("/api/v1/lan", self.answer_with(lambda: {"running": True, "urls": ["https://192.0.2.5:7312"],
+                                                                   "devices": [{"id": "d1", "name": "phone", "paired": "2026-12-01T10:00", "ip": "192.0.2.40"}]}))
+        app.router.add_get("/api/v1/paired", self.paired_list)
+        app.router.add_patch("/api/v1/paired/{name}", self.paired_change)
+        app.router.add_post("/api/v1/paired/requests/{id}/allow", self.paired_allow)
+        app.router.add_get("/api/v1/sharing", self.answer_with(self.sharing))
+        app.router.add_post("/api/v1/sharing/visible", self.set_visible)
+        app.router.add_get("/api/v1/nodes/scan", self.answer_with(lambda: self.scanned))
+        app.router.add_post("/api/v1/nodes/requests", self.ask_node)
+        app.router.add_delete("/api/v1/paired/requests/{id}", self.paired_deny)
+        app.router.add_get("/api/v1/events", self.events)
+        for path, data in (("/api/v1/identity", {"fingerprint": "ab:cd", "token": "t"}), ("/api/v1/nodes/requests", []),
+                           ("/api/v1/info", {"version": "1.3.0", "code": "c1"})):
+            app.router.add_get(path, self.answer(data))
+        app.router.add_get(base + "/apps", self.apps)
+        app.router.add_get(base + "/apps/{pkg}/permissions", self.perms)
+        app.router.add_post(base + "/apps/{pkg}/permissions", self.perms)
+        app.router.add_post(base + "/apps/{pkg}/{act}", self.app_act)
+        app.router.add_get(base + "/elements", self.elements)
+        app.router.add_get(base + "/crashes", self.crashes)
+        app.router.add_get(base + "/audio", self.audio)
+        app.router.add_static("/ui/", UI)
+        return app
+
+    async def events(self, r):
+        """The daemon's events: what the test puts in self.events_q, sent as it comes."""
+        ws = web.WebSocketResponse()
+        await ws.prepare(r)
+        self.events_q = asyncio.Queue()
+
+        async def pump():
+            while True:
+                await ws.send_json(await self.events_q.get())
+        sending = asyncio.ensure_future(pump())
+        async for _ in ws:                # until the page goes
+            pass
+        sending.cancel()
+        return ws
+
+    async def copying(self, r):
+        got = getattr(self, "putting", None)
+        if not got or r.query.get("upload") != "u-1":
+            raise web.HTTPNotFound(text="not being put on a device")
+        return web.json_response(got)
+
+    async def ls(self, r):
+        p = r.query["path"]
+        if p not in self.tree:
+            raise web.HTTPNotFound(text=f"{p}: no such file or folder")
+        return web.json_response({"path": p, "entries": sorted(self.tree[p].values(), key=lambda e: e["name"])})
+
+    async def cat(self, r):
+        p = r.query["path"]
+        if p in self.tree:
+            raise web.HTTPNotFound(text=f"{p}: is a directory")
+        data = self.files[p]
+        return web.Response(body=data[: int(r.query.get("limit", 1 << 20))], headers={"X-File-Size": str(len(data))})
+
+    async def upload(self, r):
+        data = await r.read()
+        if r.query["name"] == "slow.bin":
+            await asyncio.sleep(5)           # long enough to be cancelled
+        self.uploaded = (r.query["name"], data)
+        self.sent = getattr(self, "sent", 0) + 1
+        return web.json_response({"id": "u-1", "name": r.query["name"]})
+
+    async def audio(self, r):
+        """The device's sound: its session, or self.sound_error; open until the page closes it."""
+        ws = web.WebSocketResponse()
+        await ws.prepare(r)
+        self.asked.append(("audio", {}))
+        self.sound_open += 1
+        try:
+            if self.sound_error:
+                await ws.send_json({"type": "error", "error": self.sound_error})
+                await ws.close()
+                return ws
+            await ws.send_json({"type": "session", "codec": "opus", "name": "sdk_gphone64_x86_64"})
+            async for _ in ws:
+                pass
+        finally:
+            self.sound_open -= 1
+        return ws
+
+    async def change(self, r):
+        body = await r.json()
+        what = r.match_info["change"]
+        self.asked.append((what, body))
+        p = body["path"]
+        folder, name = p.rsplit("/", 1)
+        folder = folder or "/"
+        if what == "mkdir":
+            self.tree[folder][name] = {"name": name, "kind": "d", "size": 0, "mtime": 1, "mode": 0o770, "link": "", "dir": False}
+            self.tree[p] = {}
+        elif what == "upload":
+            fname, data = self.uploaded
+            if fname == "big.bin":            # half of it on the device, for a while
+                self.putting = {"done": len(data) // 2, "size": len(data)}
+                await asyncio.sleep(2.5)
+                self.putting = None
+            if fname in self.tree[p] and not body.get("replace"):
+                raise web.HTTPConflict(text=f"{p}/{fname} is there already")
+            self.tree[p][fname] = {"name": fname, "kind": "f", "size": len(data), "mtime": 1, "mode": 0o660, "link": "", "dir": False}
+            self.files[f"{p}/{fname}"] = data
+            return web.json_response({"path": f"{p}/{fname}"})
+        elif what == "rename":
+            e = self.tree[folder].pop(name)
+            self.tree[folder][body["to"]] = {**e, "name": body["to"]}
+            return web.json_response({"path": f"{folder}/{body['to']}".replace("//", "/")})
+        elif what == "move":
+            into = body["to"]
+            self.tree[into][name] = self.tree[folder].pop(name)
+            return web.json_response({"path": f"{into}/{name}"})
+        elif what == "delete":
+            self.tree[folder].pop(name)
+        return web.json_response({"path": p})
+
+    async def phones(self, r):
+        return web.json_response({"manage": True, "seen": [], "phones": [{
+            "name": "tab", "serial": SERIAL, "make": "samsung", "model": "SM-T220", "release": "14", "device": "android-34",
+            "health": {"state": "locked", "why": "its screen is locked", "battery": 95, "charging": True, "screen_on": False},
+            "held": "", "awake": True, "tidy": True, "added_by": "alice", "added": time.time() - 3600}]})
+
+    @staticmethod
+    def answer(data):
+        async def handler(_r):
+            return web.json_response(data)
+        return handler
+
+    async def node_requests(self, r):
+        return web.json_response(self.my_requests)
+
+    async def paired_list(self, r):
+        return web.json_response({"computers": self.paired, "requests": self.asking, "codes": [], "defaults": {}})
+
+    async def paired_change(self, r):
+        body = await r.json()
+        self.asked.append(("paired", {"name": r.match_info["name"], **body}))
+        x = next(x for x in self.paired if x["name"] == r.match_info["name"])
+        x.update(body)
+        return web.json_response(x)
+
+    async def paired_allow(self, r):
+        body = await r.json()
+        self.asked.append(("allow", {"id": r.match_info["id"], **body}))
+        req = next(x for x in self.asking if x["id"] == r.match_info["id"])
+        self.asking.remove(req)
+        self.paired.append({"name": req["name"], "fingerprint": "fp-" + req["name"], "test": True, "control": body["control"], "added": 1700000000})
+        return web.json_response(self.paired[-1])
+
+    def sharing(self):
+        return {"on": True, "address": "here.local:7311", "port": 7311, "enrol_port": 7312, "paired": 0, "name": "here",
+                "visible_until": self.visible_until if self.visible_until > time.time() else 0}
+
+    async def set_visible(self, r):
+        body = await r.json()
+        self.asked.append(("visible", body))
+        self.visible_until = time.time() + body["seconds"] if body["seconds"] > 0 else 0
+        return web.json_response(self.sharing())
+
+    async def ask_node(self, r):
+        body = await r.json()
+        self.asked.append(("ask", body))
+        q = {"id": "q9", "name": "lin2", "address": body["address"], "state": "pending", "code": "556 019"}
+        self.my_requests.append(q)
+        return web.json_response(q)
+
+    async def paired_deny(self, r):
+        self.asked.append(("deny", {"id": r.match_info["id"]}))
+        self.asking = [x for x in self.asking if x["id"] != r.match_info["id"]]
+        return web.json_response({})
+
+    def answer_with(self, f):
+        async def h(_r):
+            return web.json_response(f())
+        return h
+
+    def lab_nodes(self) -> list[dict]:
+        """self.many nodes: the first two can't be reached, the next three run other code, the
+        next one has paused this computer's access; the rest are well."""
+        out = []
+        for i in range(self.many):
+            row = {"name": f"n{i:02d}", "address": f"192.0.2.{i + 10}:7311", "color": "teal", "control": True, "test": True,
+                   "fingerprint": f"fp-n{i:02d}", "ok": True, "version": "1.3.0", "code": "c1", "capacity_mb": 8000}
+            if i < 2:
+                row.update(ok=False, error=f"n{i:02d}: can't connect (no answer within 5 s)")
+            elif i < 5:
+                row.update(code="c0")
+            elif i == 5:
+                row.update(control=False, test=False)
+            out.append(row)
+        return out
+
+    async def nodes(self, r):
+        if self.many:
+            return web.json_response(self.lab_nodes())
+        row = {"name": "pi", "address": "192.0.2.61:7311", "color": "teal", "control": True, "test": True, "fingerprint": "fp-pi"}
+        if self.node_down:
+            return web.json_response([{**row, "ok": False, "error": "pi: can't connect (no answer within 5 s)"}])
+        return web.json_response([{**row, "ok": True, "version": "1.3.0", "code": "c1", "capacity_mb": 8000}])
+
+    async def devices(self, r):
+        return web.json_response({"devices": [{"serial": SERIAL, "device": "android-35", "holder": "alice", "mine": True,
+                                               "window": False}], "phones": [], "kept": []})
+
+    async def apps(self, r):
+        return web.json_response([{"package": p, "version": "1.2", "running": p in self.running, "uid": "10123"}
+                                  for p in sorted(self.installed)])
+
+    async def perms(self, r):
+        pkg = r.match_info["pkg"]
+        if r.method == "POST":
+            body = await r.json()
+            self.asked.append(("perm", {"pkg": pkg, **body}))
+            self.granted[body["name"]] = body["granted"]
+        return web.json_response([{"name": n, "granted": g} for n, g in self.granted.items()])
+
+    async def app_act(self, r):
+        pkg, act = r.match_info["pkg"], r.match_info["act"]
+        self.asked.append((act, {"pkg": pkg}))
+        if act == "launch":
+            self.running.add(pkg)
+        elif act == "stop":
+            self.running.discard(pkg)
+        elif act == "uninstall":
+            self.installed.discard(pkg)
+        return web.json_response({"ok": True})
+
+    async def elements(self, r):
+        return web.json_response({"size": [1080, 2400], "elements": [
+            {"class": "Button", "name": "Save", "id": "save", "package": "a", "states": [], "rect": [10, 20, 100, 40], "center": [60, 40]},
+            {"class": "TextView", "name": "", "id": "title", "package": "a", "states": ["covered"], "rect": [0, 0, 1080, 80], "center": [540, 40]}]})
+
+    async def crashes(self, r):
+        return web.json_response([{"time": "12-19 10:00:01.000", "package": "com.example.notes", "native": False,
+                                   "title": "java.lang.IllegalStateException: boom", "exit_reason": "APP CRASH(EXCEPTION)",
+                                   "lines": ["FATAL EXCEPTION: main", "java.lang.IllegalStateException: boom"]}])
+
+    async def details(self, r):
+        return web.json_response({"emulator": False, "sections": [
+            {"title": "Device", "rows": [["Model", "SM-T220"], ["Connection", "USB"]]},
+            {"title": "Battery", "rows": [["Level", "95 %"]]}]})
+
+
+class Browser:
+    """Headless Chrome on a page of the stub, and JavaScript evaluated in it."""
+
+    def __init__(self, ws):
+        self.ws, self.n = ws, 0
+
+    async def send(self, method, **params):
+        self.n += 1
+        await self.ws.send_json({"id": self.n, "method": method, "params": params})
+        async for m in self.ws:
+            d = json.loads(m.data)
+            if d.get("id") == self.n:
+                if "error" in d:
+                    raise AssertionError(d["error"])
+                return d.get("result", {})
+
+    async def js(self, expr):
+        r = await self.send("Runtime.evaluate", expression=expr, returnByValue=True, awaitPromise=True)
+        if r.get("exceptionDetails"):
+            raise AssertionError(r["exceptionDetails"].get("exception", {}).get("description") or r["exceptionDetails"])
+        return r.get("result", {}).get("value")
+
+    async def until(self, expr, timeout=5.0):
+        t = time.time()
+        while time.time() - t < timeout:
+            if v := await self.js(expr):
+                return v
+            await asyncio.sleep(0.05)
+        raise AssertionError(f"not so after {timeout} s: {expr}\nthe page: {(await self.js('document.body.innerText'))[:1500]}")
+
+
+def _port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+async def _devtools_tabs(s, proc: subprocess.Popen, active: Path, wait_s: float = 60) -> list[dict]:
+    """The browser's tabs, once its DevTools port answers: up to wait_s (a cold start on a busy
+    machine takes a while); a browser that quits or never answers is an error that says so."""
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end:
+        if proc.poll() is not None:
+            raise RuntimeError(f"{BROWSER} quit at start (exit {proc.returncode})")
+        with contextlib.suppress(OSError, ValueError, IndexError, aiohttp.ClientError):
+            port = int(active.read_text().split()[0])
+            return await (await s.get(f"http://127.0.0.1:{port}/json")).json()
+        await asyncio.sleep(0.2)
+    raise RuntimeError(f"{BROWSER}'s DevTools didn't answer within {wait_s:g} s")
+
+
+def run_page(test):
+    """test(browser, device) on a fresh page of a fresh stub."""
+    async def main():
+        dev = Device()
+        runner = web.AppRunner(dev.app())
+        await runner.setup()
+        port = _port()
+        await web.TCPSite(runner, "127.0.0.1", port).start()
+        prof = tempfile.mkdtemp(prefix="wjtest-ui-")
+        # Port 0: the browser picks a free one and writes it in DevToolsActivePort.
+        proc = subprocess.Popen([BROWSER, "--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0",
+                                 f"--user-data-dir={prof}", "--window-size=1280,900", "about:blank"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            async with aiohttp.ClientSession() as s:
+                tabs = await _devtools_tabs(s, proc, Path(prof) / "DevToolsActivePort")
+                page = next(t for t in tabs if t["type"] == "page")
+                async with s.ws_connect(page["webSocketDebuggerUrl"], max_msg_size=0) as ws:
+                    b = Browser(ws)
+                    await b.send("Page.navigate", url=f"http://127.0.0.1:{port}/t.html")
+                    await b.until("window.ready === true")
+                    await test(b, dev)
+                    assert await b.js("window.__errs") == []
+        finally:
+            proc.terminate()
+            proc.wait(10)
+            shutil.rmtree(prof, ignore_errors=True)
+            await runner.cleanup()
+    asyncio.run(main())
+
+
+OPEN = f"window.ui.device.deviceFiles({SERIAL!r}, 'tab', true)()"
+ROW = "[...document.querySelectorAll('.fbdlg [data-rows] tr')].find((t) => t.dataset.path === {!r})"
+
+
+def test_the_file_browser_opens_at_a_link_to_a_folder_shown_in_the_tree():
+    async def t(b, dev):
+        await b.js(f"void {OPEN}")
+        await b.until(f"!!({ROW.format('/sdcard/Download')})")
+        assert await b.until("document.querySelector('.fbdlg [data-tree] .cur')?.dataset.tpath") == "/sdcard"
+        assert (await b.js("document.querySelector('.fbdlg .fb-note, .fbdlg p.muted')?.textContent")).startswith("Read as Android's shell user")
+        # The link at / is a folder there: a folder's icon and a → to where it leads.
+        assert await b.until("[...document.querySelectorAll('.fbdlg [data-tpath=\"/sdcard\"] .muted')].some((x) => x.title === '/storage/self/primary')")
+    run_page(t)
+
+
+def test_an_image_is_previewed():
+    async def t(b, dev):
+        await b.js(f"void {OPEN}")
+        await b.until(f"!!({ROW.format('/sdcard/photo.png')})")
+        await b.js(f"{ROW.format('/sdcard/photo.png')}.click()")
+        assert await b.until("document.querySelector('.fbdlg .fb-media img')?.naturalWidth") == 2
+    run_page(t)
+
+
+def wav(seconds: float, rate: int = 8000) -> bytes:
+    """A WAV file of silence: 16-bit mono."""
+    import io
+    import wave
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"\0\0" * int(seconds * rate))
+    return out.getvalue()
+
+
+def test_audio_plays_once_asked_and_a_video_that_cant_says_so():
+    async def t(b, dev):
+        sound = wav(20)                     # over the first read: the rest is read for it
+        assert len(sound) > 256 * 1024
+        for name, data in (("song.wav", sound), ("clip.mp4", b"not a video at all" * 100)):
+            dev.tree["/sdcard"][name] = {"name": name, "kind": "f", "size": len(data), "mtime": 1700000000, "mode": 0o660, "link": "", "dir": False}
+            dev.files[f"/sdcard/{name}"] = data
+        await b.js(f"void {OPEN}")
+        await b.until(f"!!({ROW.format('/sdcard/song.wav')})")
+        await b.js(f"{ROW.format('/sdcard/song.wav')}.click()")
+        await b.until("!!document.querySelector('.fbdlg [data-play]')")
+        assert await b.js("document.querySelector('.fbdlg audio')") is None          # nothing read whole before Play
+        await b.js("document.querySelector('.fbdlg [data-play]').click()")
+        duration = await b.until("(() => { const a = document.querySelector('.fbdlg .fb-media audio'); return a && a.readyState >= 1 && a.duration; })()")
+        assert abs(duration - 20) < 0.1
+        await b.js(f"{ROW.format('/sdcard/clip.mp4')}.click()")
+        await b.until("!!document.querySelector('.fbdlg [data-play]')")
+        await b.js("document.querySelector('.fbdlg [data-play]').click()")
+        await b.until("document.querySelector('.fbdlg .fb-vbody')?.textContent.includes(\"This browser can't play this video.\")")
+    run_page(t)
+
+
+def test_its_holder_makes_a_folder_sends_files_renames_and_deletes():
+    async def t(b, dev):
+        await b.js(f"void {OPEN}")
+        await b.until(f"!!({ROW.format('/sdcard/Download')})")
+        assert await b.js("document.querySelector('[data-wr=rename]').disabled") is True      # nothing selected
+
+        # New folder…: a name asked, the folder made and selected.
+        await b.js("document.querySelector('[data-wr=mkdir]').click()")
+        await b.until("document.querySelectorAll('dialog[open]').length === 2")
+        await b.js("{ const d = [...document.querySelectorAll('dialog[open]')].pop(); d.querySelector('input').value = 'shots'; d.querySelector('button[value=ok]').click() }")
+        await b.until(f"{ROW.format('/sdcard/shots')}?.classList.contains('sel')")
+        assert dev.asked[-1] == ("mkdir", {"path": "/sdcard/shots"})
+
+        # A file dropped on the list is sent into the folder shown; one there already only once confirmed.
+        drop = ("(() => { const dt = new DataTransfer(); dt.items.add(new File(['new text'], 'notes.txt', {type: 'text/plain'}));"
+                " document.querySelector('.fbdlg [data-list]').dispatchEvent(new DragEvent('drop', {dataTransfer: dt, bubbles: true, cancelable: true})); })()")
+        await b.js(drop)
+        await b.until("[...document.querySelectorAll('dialog[open]')].some((d) => d.textContent.includes('Replace notes.txt?'))")
+        await b.js("[...document.querySelectorAll('dialog[open]')].pop().querySelector('button[value=ok]').click()")
+        await b.until(f"{ROW.format('/sdcard/notes.txt')}?.classList.contains('sel')")
+        assert [a for a in dev.asked if a[0] == "upload"] == [("upload", {"path": "/sdcard", "upload": "u-1", "replace": False}),
+                                                            ("upload", {"path": "/sdcard", "upload": "u-1", "replace": True})]
+        assert dev.files["/sdcard/notes.txt"] == b"new text"
+        assert dev.sent == 1                                     # the replace takes the file sent first
+
+        # Rename… the selected one.
+        await b.js("document.querySelector('[data-wr=rename]').click()")
+        await b.until("document.querySelectorAll('dialog[open]').length === 2")
+        assert await b.js("[...document.querySelectorAll('dialog[open]')].pop().querySelector('input').value") == "notes.txt"
+        await b.js("{ const d = [...document.querySelectorAll('dialog[open]')].pop(); d.querySelector('input').value = 'old.txt'; d.querySelector('button[value=ok]').click() }")
+        await b.until(f"{ROW.format('/sdcard/old.txt')}?.classList.contains('sel')")
+        assert dev.asked[-1] == ("rename", {"path": "/sdcard/notes.txt", "to": "old.txt"})
+
+        # Delete: a click only says to hold it; held, it removes the selected one.
+        await b.js("document.querySelector('[data-wr=delete]').click()")
+        await asyncio.sleep(0.2)
+        assert dev.asked[-1][0] == "rename"
+        await b.js("document.querySelector('[data-wr=delete]').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, button: 0}))")
+        await b.until(f"!{ROW.format('/sdcard/old.txt')}", timeout=6)
+        await b.js("document.dispatchEvent(new PointerEvent('pointerup', {bubbles: true}))")
+        assert dev.asked[-1] == ("delete", {"path": "/sdcard/old.txt"})
+    run_page(t)
+
+
+def test_an_apps_own_folder_is_asked_with_its_package():
+    async def t(b, dev):
+        dev.tree["/"]["files"] = {"name": "files", "kind": "d", "size": 0, "mtime": 1, "mode": 0o700, "link": "", "dir": False}
+        dev.tree["/files"] = {}
+        await b.js(f"void window.ui.device.deviceFiles({SERIAL!r}, 'tab', true)('com.example.notes')")
+        await b.until(f"!!({ROW.format('/files')})")
+        assert await b.js("document.querySelector('.fbdlg h3').textContent") == "Files of com.example.notes on tab"
+        await b.js("document.querySelector('[data-wr=mkdir]').click()")
+        await b.until("document.querySelectorAll('dialog[open]').length === 2")
+        await b.js("{ const d = [...document.querySelectorAll('dialog[open]')].pop(); d.querySelector('input').value = 'db'; d.querySelector('button[value=ok]').click() }")
+        await b.until(f"!!({ROW.format('/db')})")
+        assert dev.asked[-1] == ("mkdir", {"path": "/db", "app": "com.example.notes"})
+    run_page(t)
+
+
+def test_a_phones_details_dialog():
+    async def t(b, dev):
+        await b.js("void window.ui.details.phoneDetails('tab')")
+        await b.until("!!document.querySelector('dialog[open] [data-dtab=device]')")
+        overview = await b.js("document.querySelector('dialog[open] [data-dpane=overview]').innerText")
+        assert "host/tab" in overview and SERIAL in overview and "its screen is locked" in overview and "95% · charging" in overview
+        await b.js("document.querySelector('dialog[open] [data-dtab=device]').click()")
+        device = await b.js("document.querySelector('dialog[open] [data-dpane=device]').innerText")
+        assert "SM-T220" in device and "95 %" in device and "Battery" in device
+    run_page(t)
+
+
+if os.environ.get("WJTEST_UI_SHOW"):          # a look at the page: WJTEST_UI_SHOW=1 pytest -s ...
+    print(f"browser: {BROWSER}")
+
+
+def test_several_items_are_picked_moved_dragged_and_deleted_and_an_upload_cancelled():
+    async def t(b, dev):
+        dev.tree["/sdcard"]["b.txt"] = {**dev.tree["/sdcard"]["notes.txt"], "name": "b.txt"}
+        await b.js(f"void {OPEN}")
+        await b.until(f"!!({ROW.format('/sdcard/b.txt')})")
+        click = "{}.dispatchEvent(new MouseEvent('click', {{bubbles: true, {}}}))"
+        await b.js(click.format(ROW.format("/sdcard/b.txt"), ""))
+        await b.js(click.format(ROW.format("/sdcard/notes.txt"), "ctrlKey: true"))
+        assert await b.js("document.querySelectorAll('.fbdlg [data-rows] tr.sel').length") == 2
+        assert await b.js("document.querySelector('[data-wr=rename]').disabled") is True           # one at a time
+        assert await b.js("document.querySelector('[data-wr=delete]').textContent") == "Delete 2"
+        # Both downloaded as one .zip.
+        some = "document.querySelector('.fbdlg [data-zipsome]')"
+        assert await b.js(f"{some}.hidden") is False and await b.js(f"{some}.textContent") == "Download 2"
+        href = await b.js(f"{some}.getAttribute('href')")
+        assert "/files/zip?path=%2Fsdcard&" in href and sorted(href.split("&")[1:]) == ["name=b.txt", "name=notes.txt"]
+
+        # Move…: both into Download.
+        await b.js("document.querySelector('[data-wr=move]').click()")
+        await b.until("document.querySelectorAll('dialog[open]').length === 2")
+        assert await b.js("[...document.querySelectorAll('dialog[open]')].pop().querySelector('input').value") == "/sdcard"
+        await b.js("{ const d = [...document.querySelectorAll('dialog[open]')].pop(); d.querySelector('input').value = 'Download'; d.querySelector('button[value=ok]').click() }")
+        await b.until(f"!{ROW.format('/sdcard/b.txt')} && !{ROW.format('/sdcard/notes.txt')}")
+        assert sorted((a[1]["path"], a[1]["to"]) for a in dev.asked if a[0] == "move") == [
+            ("/sdcard/b.txt", "/sdcard/Download"), ("/sdcard/notes.txt", "/sdcard/Download")]
+
+        # Dragged onto a folder of the tree: photo.png into Download.
+        drag = ("(() => {{ const dt = new DataTransfer(); const row = {row}; const to = document.querySelector('.fbdlg [data-tpath=\"/sdcard/Download\"]');"
+                " row.dispatchEvent(new DragEvent('dragstart', {{dataTransfer: dt, bubbles: true}}));"
+                " to.dispatchEvent(new DragEvent('dragover', {{dataTransfer: dt, bubbles: true, cancelable: true}}));"
+                " to.dispatchEvent(new DragEvent('drop', {{dataTransfer: dt, bubbles: true, cancelable: true}})); }})()")
+        await b.js(drag.format(row=ROW.format("/sdcard/photo.png")))
+        await b.until(f"!{ROW.format('/sdcard/photo.png')}")
+        assert dev.asked[-1] == ("move", {"path": "/sdcard/photo.png", "to": "/sdcard/Download"})
+
+        # In Download: all three picked (Ctrl+A) and deleted, held.
+        await b.js(f"{ROW.format('/sdcard/Download')}.dispatchEvent(new MouseEvent('dblclick', {{bubbles: true}}))")
+        await b.until(f"!!({ROW.format('/sdcard/Download/photo.png')})")
+        await b.js("document.querySelector('.fbdlg [data-list]').dispatchEvent(new KeyboardEvent('keydown', {key: 'a', ctrlKey: true, bubbles: true}))")
+        assert await b.until("document.querySelector('[data-wr=delete]').textContent") == "Delete 3"
+        await b.js("document.querySelector('[data-wr=delete]').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, button: 0}))")
+        await b.until("document.querySelector('.fbdlg [data-msg]').textContent === 'This folder is empty.'", timeout=6)
+        await b.js("document.dispatchEvent(new PointerEvent('pointerup', {bubbles: true}))")
+        assert sorted(a[1]["path"] for a in dev.asked if a[0] == "delete") == [
+            "/sdcard/Download/b.txt", "/sdcard/Download/notes.txt", "/sdcard/Download/photo.png"]
+
+        # An upload cancelled: nothing put on the device.
+        drop = ("(() => { const dt = new DataTransfer(); dt.items.add(new File(['x'.repeat(1000)], 'slow.bin'));"
+                " document.querySelector('.fbdlg [data-list]').dispatchEvent(new DragEvent('drop', {dataTransfer: dt, bubbles: true, cancelable: true})); })()")
+        await b.js(drop)
+        await b.until("!document.querySelector('[data-wrstop]').hidden")
+        await b.js("document.querySelector('[data-wrstop]').click()")
+        await b.until("document.querySelector('[data-wrstop]').hidden")
+        await asyncio.sleep(0.3)
+        assert not any(a[0] == "upload" for a in dev.asked)
+
+        # A big one: how much of it the device has, as it's put there.
+        await b.js(drop.replace("slow.bin", "big.bin").replace("'x'.repeat(1000)", "'x'.repeat(5 * 1024 * 1024)"))
+        assert await b.until("(document.querySelector('[data-wrsay]').textContent.match(/on the device: \\d+%/) || [''])[0]",
+                             timeout=5) == "on the device: 50%"
+        await b.until(f"!!({ROW.format('/sdcard/Download/big.bin')})", timeout=6)
+    run_page(t)
+
+
+def test_the_device_pages_apps_elements_and_crashes():
+    async def t(b, dev):
+        await b.js(f"void window.ui.device.viewDevice({SERIAL!r})")
+        await b.until("!!document.querySelector('[data-dvtab=apps]')")
+        assert await b.until("document.querySelector('[data-dvtab=crashes]').textContent.includes('1')")   # its count, at once
+        await b.js("document.querySelector('[data-dvtab=apps]').click()")
+        await b.until("document.querySelectorAll('[data-dvpane=apps] .devapp').length === 2")
+
+        # Permissions: shown, one granted.
+        await b.js("document.querySelector('[data-perms=\"com.example.notes\"]').click()")
+        await b.until("!!document.querySelector('[data-perm=\"android.permission.CAMERA\"]')")
+        assert "1 of 2 granted" in await b.js("document.querySelector('.devpermhead').textContent")
+        await b.js("document.querySelector('[data-perm=\"android.permission.CAMERA\"]').click()")
+        await b.until("document.querySelector('.devpermhead')?.textContent.includes('2 of 2 granted')")
+        assert dev.asked[-1] == ("perm", {"pkg": "com.example.notes", "name": "android.permission.CAMERA", "granted": True})
+
+        # ⋯ menu: Launch, then Uninstall held.
+        menu = "document.querySelector('[data-dvpane=apps] .devapp:nth-child(1) .lact')"
+        await b.js(f"{menu}.querySelector('[data-act=launch]').click()")
+        await b.until("document.querySelector('[data-dvpane=apps] .devapp .badge.live')?.textContent === 'running'")
+        assert dev.asked[-1] == ("launch", {"pkg": "com.example.notes"})
+        await b.js(f"{menu}.querySelector('[data-act=uninstall]').dispatchEvent(new PointerEvent('pointerdown', {{bubbles: true, button: 0}}))")
+        await b.until("document.querySelectorAll('[data-dvpane=apps] .devapp').length === 1", timeout=6)
+        await b.js("document.dispatchEvent(new PointerEvent('pointerup', {bubbles: true}))")
+        assert dev.asked[-1] == ("uninstall", {"pkg": "com.example.notes"})
+
+        # Elements: listed and filtered.
+        await b.js("document.querySelector('[data-dvtab=elements]').click()")
+        await b.until("document.querySelectorAll('[data-dvpane=elements] .devel').length === 2")
+        await b.js("{ const f = document.querySelector('[data-el=find]'); f.value = 'save'; f.dispatchEvent(new Event('input')) }")
+        assert await b.js("document.querySelector('[data-el=count]').textContent") == "1 of 2"
+
+        # Crashes: its exception and Android's reason.
+        await b.js("document.querySelector('[data-dvtab=crashes]').click()")
+        crash = await b.until("document.querySelector('[data-dvpane=crashes] .devcrash')?.textContent")
+        assert "IllegalStateException: boom" in crash and "APP CRASH(EXCEPTION)" in crash
+    run_page(t)
+
+
+def test_the_device_sound_plays_while_turned_on_and_says_why_it_cant():
+    async def t(b, dev):
+        await b.js(f"void window.ui.device.viewDevice({SERIAL!r})")
+        btn = "document.querySelector('[data-dvtool=sound]')"
+        await b.until(f"!!{btn}")
+        assert await b.js(f"{btn}.getAttribute('aria-pressed')") == "false"
+
+        # On: its socket open until it's turned off.
+        await b.js(f"{btn}.click()")
+        await b.until(f"{btn}.getAttribute('aria-pressed') === 'true'")
+        for _ in range(50):
+            if dev.sound_open:
+                break
+            await asyncio.sleep(0.1)
+        assert dev.sound_open == 1 and dev.asked[-1] == ("audio", {})
+        await b.js(f"{btn}.click()")
+        assert await b.js(f"{btn}.getAttribute('aria-pressed')") == "false"
+        for _ in range(50):
+            if not dev.sound_open:
+                break
+            await asyncio.sleep(0.1)
+        assert dev.sound_open == 0
+
+        # A device that can't give it: the reason, and the button off again.
+        dev.sound_error = "the device's sound: its sound can't be captured (Android 11 or later can)"
+        await b.js(f"{btn}.click()")
+        said = await b.until("[...document.querySelectorAll('.toast')].map((x) => x.textContent).find((x) => x.includes('sound'))")
+        assert "Android 11 or later" in said
+        await b.until(f"{btn}.getAttribute('aria-pressed') === 'false'")
+    run_page(t)
+
+
+PI = "document.querySelector('[data-labsel=\"node:pi\"]')"
+
+# The map's lines: every one straight (M then H or V), none through a card, one drop per card.
+LINES_CLEAR = """(() => {
+  const map = document.getElementById('labmap'), box = map.getBoundingClientRect();
+  const cards = [...map.querySelectorAll('.labcard')].map((c) => c.getBoundingClientRect())
+    .map((r) => [r.left - box.left + 1, r.top - box.top + 1, r.right - box.left - 1, r.bottom - box.top - 1]);
+  const bad = [];
+  for (const p of map.querySelectorAll('svg path')) {
+    const m = /^M([-\\d.]+),([-\\d.]+) ([HV])([-\\d.]+)$/.exec(p.getAttribute('d'));
+    if (!m) { bad.push('not straight: ' + p.getAttribute('d')); continue; }
+    const [x, y, k, v] = [+m[1], +m[2], m[3], +m[4]];
+    const [x1, y1, x2, y2] = k === 'H' ? [Math.min(x, v), y, Math.max(x, v), y] : [x, Math.min(y, v), x, Math.max(y, v)];
+    for (const [l, t, r, b] of cards) if (x1 < r && x2 > l && y1 < b && y2 > t) bad.push('through a card: ' + p.getAttribute('d'));
+  }
+  const drops = map.querySelectorAll('svg path.drop').length, edges = map.querySelectorAll('[data-edge]').length;
+  if (drops !== edges) bad.push(`${drops} drops for ${edges} cards`);
+  return bad;
+})()"""
+# The app's shell, as index.html has it (its header, for the router and the buttons' handlers).
+SHELL = ("fetch('/ui/index.html').then((r) => r.text()).then((t) => { const d = new DOMParser().parseFromString(t, 'text/html');"
+         " d.querySelectorAll('script, main').forEach((x) => x.remove()); document.body.prepend(...d.body.children); })"
+         ".then(() => import('/ui/app/core.js')).then((m) => { m.state.info = {user: 'alice', node: 'host-x', name: 'here', version: '1.3.0'}; })")
+
+
+def test_a_remote_computer_down_says_why_and_up_again_says_so():
+    async def t(b, dev):
+        await b.js("void window.ui.lab.viewLab('node', 'pi')")
+        card = await b.until(f"{PI}?.innerText")
+        assert "unreachable" in card
+        detail = await b.until("document.getElementById('labdetail')?.innerText")
+        assert "can't connect (no answer within 5 s)" in detail and "Update wjtest" not in await b.js("document.getElementById('labdetail').innerHTML")
+        dev.node_down = False
+        await b.js("void window.ui.lab.viewLab('node', 'pi')")
+        card = await b.until(f"(t => t && t.includes('online') && t)({PI}?.innerText)")
+        assert "unreachable" not in card
+        assert "wjtest 1.3.0" in await b.js("document.getElementById('labdetail').innerText")
+    run_page(t)
+
+
+def test_the_lab_shows_who_uses_this_computer_what_it_uses_and_the_requests_both_ways():
+    async def t(b, dev):
+        dev.node_down = False
+        dev.paired = [{"name": "dev2", "fingerprint": "fp-dev2", "test": True, "control": False, "added": 1700000000, "device": "dev2-box"},
+                      {"name": "pi-back", "fingerprint": "fp-pi", "test": True, "control": False, "added": 1700000000}]
+        dev.asking = [{"id": "r1", "name": "dev3", "device": "dev3-box", "ip": "192.0.2.33", "code": "481 207"}]
+        dev.my_requests = [{"id": "q1", "name": "mac2", "address": "192.0.2.80:7311", "state": "pending", "code": "112 908"}]
+        await b.js(SHELL)
+        await b.js("import('/ui/app/theme.js').then((m) => m.start())")              # the buttons' handlers
+        await b.js("void window.ui.lab.viewLab()")
+        up = await b.until("document.querySelector('[data-tier=up]')?.innerText")
+        down = await b.js("document.querySelector('[data-tier=down]').innerText")
+        # This computer by its name ([node] name), not its host name.
+        mid = await b.js("document.querySelector('[data-tier=me]').innerText")
+        assert "here" in mid and "host-x" not in mid
+        # Above: dev2 and dev3 asking; pi, paired both ways, once, below with its mark.
+        assert "dev2" in up and "dev3" in up and "asks to pair" in up and "pi-back" not in up
+        assert "pi" in down and "mac2" in down and "waiting there" in down
+        assert await b.js(f"!!{PI}.querySelector('.lcboth')")
+        # A line to each computer above and below (dev2, dev3, pi, mac2), clear of the cards.
+        assert await b.until("document.querySelectorAll('#labmap svg path.drop').length") == 4
+        assert await b.js(LINES_CLEAR) == []
+        attn = await b.js("document.getElementById('labattn').innerText")
+        assert "481 207" in attn and "112 908" in attn
+        # The header's Lab link: its count of requests to answer here. This computer's details: its
+        # switch, and a pairing code to make.
+        assert await b.js("document.getElementById('labcount')?.textContent") == "1"
+        assert "Create code" in await b.js("document.getElementById('labdetail').innerText")
+
+        # dev2 picked: its switches; control on.
+        await b.js("document.querySelector('[data-labsel=\"paired:dev2\"]').click()")
+        await b.until("!!document.querySelector('#labdetail input[data-pset=dev2][data-pk=control]')")
+        assert await b.js("location.hash") == "#/lab/paired/dev2"
+        await b.js("document.querySelector('#labdetail input[data-pset=dev2][data-pk=control]').click()")
+        for _ in range(50):
+            if dev.asked and dev.asked[-1][0] == "paired":
+                break
+            await asyncio.sleep(0.1)
+        assert dev.asked[-1] == ("paired", {"name": "dev2", "control": True})
+
+        # dev3 allowed (test only): it's paired, the request gone.
+        await b.js("document.querySelector('[data-pallow=r1]:not([data-pctl])').click()")
+        for _ in range(50):
+            if dev.asked and dev.asked[-1][0] == "allow":
+                break
+            await asyncio.sleep(0.1)
+        assert dev.asked[-1] == ("allow", {"id": "r1", "control": False})
+
+        # #/lab/access opens the Overview. Its List: every paired computer with its switches; the
+        # request answered gone, and the count with it.
+        await b.until("!document.getElementById('labattn')?.innerText.includes('481 207')")
+        await b.js("import('/ui/app/routing.js').then((m) => { location.hash = '#/lab/access'; return m.route(); })")
+        assert await b.until("location.hash === '#/lab' && location.hash")
+        await b.js("import('/ui/app/routing.js').then((m) => m.route())")
+        await b.until("!!document.querySelector('[data-labview=list]')")
+        await b.js("document.querySelector('[data-labview=list]').click()")
+        rows = await b.until("(t => t && t.includes('dev3') && t)(document.querySelector('.labtable tbody')?.innerText)")
+        assert "dev2" in rows and "pi-back" in rows
+        assert await b.js("document.querySelectorAll('.labtable input[data-pset][data-pk=control]').length") == 3
+        assert await b.js("document.getElementById('labcount').hidden")
+        # A switch in the list: asked of this computer, and the row not picked by the click.
+        dev.asked.clear()
+        await b.js("document.querySelector('.labtable input[data-pset=dev3][data-pk=control]').click()")
+        for _ in range(50):
+            if dev.asked:
+                break
+            await asyncio.sleep(0.1)
+        assert dev.asked[-1] == ("paired", {"name": "dev3", "control": True})
+        await b.js("document.querySelector('[data-labview=map]').click()")          # as it was, for the next test
+    run_page(t)
+
+
+def test_visible_then_found_by_a_scan_then_paired_with_the_code_compared():
+    async def t(b, dev):
+        await b.js(SHELL)
+        await b.js("import('/ui/app/theme.js').then((m) => m.start())")              # the buttons' handlers
+        # Not visible: Make visible, and a countdown from 10:00.
+        await b.js("import('/ui/app/routing.js').then((m) => { location.hash = '#/lab'; return m.route(); })")
+        await b.until("!!document.querySelector('[data-labvisible=\"600\"]')")
+        await b.js("document.querySelector('.labvis [data-labvisible]').click()")
+        left = await b.until("document.getElementById('labvisleft')?.textContent", timeout=8)
+        assert re.fullmatch(r"(10:00|9:5\d)", left), left
+        assert ("visible", {"seconds": 600}) in dev.asked
+        assert "visible" in await b.js("document.querySelector('[data-tier=me]').innerText")
+        await asyncio.sleep(2.2)
+        assert await b.js("document.getElementById('labvisleft').textContent") != left      # it counts down
+
+        # Add a computer: what the scan finds, a node here already not to be picked.
+        dev.scanned = [{"node": "lin2", "ip": "192.0.2.59", "port": 7311, "pair_port": 7312, "fingerprint": "fp-lin2", "os": "Linux",
+                        "version": "1.3.0", "until": time.time() + 500, "node_here": "", "asked": ""},
+                       {"node": "pi", "ip": "192.0.2.61", "port": 7311, "pair_port": 7312, "fingerprint": "fp-pi", "os": "Linux",
+                        "version": "1.3.0", "until": time.time() + 300, "node_here": "pi", "asked": ""}]
+        await b.js("void window.ui.lab.addNodeDialog()")
+        rows = await b.until("(r => r.length === 2 && r)([...document.querySelectorAll('.labscanrow')].map((x) => [x.innerText, x.disabled]))", timeout=8)
+        assert "lin2" in rows[0][0] and "192.0.2.59" in rows[0][0] and not rows[0][1]
+        assert "a node here, as pi" in rows[1][0] and rows[1][1]
+        # Picked: asked with its certificate pinned; the code to compare, until it's answered.
+        await b.js("document.querySelector('.labscanrow:not(:disabled)').click()")
+        code = await b.until("document.querySelector('dialog.labwait .labbigcode')?.textContent", timeout=8)
+        assert code == "556 019"
+        ask = next(x for k, x in dev.asked if k == "ask")
+        assert ask["address"] == "192.0.2.59:7311" and ask["fingerprint"] == "fp-lin2" and ask["enrol_port"] == 7312
+        dev.my_requests[-1]["state"] = "approved"
+        assert await b.until("!document.querySelector('dialog.labwait')", timeout=8)
+
+        # A request to this computer on another page: the prompt, with its code; allowed with control.
+        dev.asking = [{"id": "r7", "name": "dev7", "device": "dev7-box", "ip": "192.0.2.77", "code": "903 114"}]
+        await b.js("import('/ui/app/core.js').then((m) => { m.state.view = 'machines'; })")
+        await b.js("void window.ui.lab.pairPrompt({id: 'r7'})")
+        text = await b.until("document.querySelector('dialog.labwait')?.innerText", timeout=8)
+        assert "dev7 asks to use this computer" in text and "903 114" in text and "192.0.2.77" in text
+        await b.js("document.querySelector('dialog.labwait button[value=control]').click()")
+        for _ in range(50):
+            if dev.asked[-1][0] == "allow":
+                break
+            await asyncio.sleep(0.1)
+        assert dev.asked[-1] == ("allow", {"id": "r7", "control": True})
+    run_page(t)
+
+
+def test_a_lab_of_forty_nodes_stays_clear_puts_problems_first_and_costs_the_same_to_load():
+    async def t(b, dev):
+        dev.node_down = False
+        dev.paired = [{"name": f"u{i:02d}", "fingerprint": f"fp-u{i:02d}", "test": True, "control": i % 3 == 0, "added": 1700000000}
+                      for i in range(12)]
+        dev.paired[4].update(test=False, control=False)                     # paused
+        dev.waiting = {"n07": [{"id": "w1", "name": "dev9", "device": "dev9-box", "ip": "192.0.2.99", "code": "334 455"}]}
+        await b.js(SHELL)
+
+        async def load(many):
+            dev.many = many
+            dev.hits.clear()
+            await b.js("void window.ui.lab.viewLab()")
+            await b.until(f"document.querySelectorAll('#labmap [data-tier=down] .labcard').length === {many}")
+            await asyncio.sleep(0.3)
+            return list(dev.hits)
+
+        few = await load(10)
+        many = await load(40)
+        # One load asks the same few things, however many nodes: nothing of any node itself.
+        assert len(many) == len(few), (few, many)
+        assert not [h for h in many if h.startswith("/api/v1/nodes/n")]
+        # The request waiting on a node: at the top, and counted on the header's Lab link.
+        assert "334 455" in await b.js("document.getElementById('labattn').innerText")
+        assert await b.js("document.getElementById('labcount')?.textContent") == "1"
+
+        # Problems first, as cards (unreachable, other code, paused); the rest as chips.
+        order = await b.js("[...document.querySelectorAll('#labmap [data-tier=down] .labcard')].map((c) => c.dataset.labsel.slice(5) + (c.classList.contains('compact') ? '.' : '!'))")
+        assert order[:6] == ["n00!", "n01!", "n02!", "n03!", "n04!", "n05!"]
+        assert all(x.endswith(".") for x in order[6:]) and len(order) == 40
+        up = await b.js("[...document.querySelectorAll('#labmap [data-tier=up] .labcard')].map((c) => c.dataset.labsel.slice(7) + (c.classList.contains('compact') ? '.' : '!'))")
+        assert up[0] == "u04!" and all(x.endswith(".") for x in up[1:]) and len(up) == 12
+
+        # The lines: straight, clear of the cards, one drop each; the rows wrapped into several.
+        assert await b.js(LINES_CLEAR) == []
+        assert await b.js("document.querySelectorAll('#labmap svg path.drop').length") == 40 + 12
+        rows = await b.js("new Set([...document.querySelectorAll('#labmap [data-tier=down] .labcard')].map((c) => Math.round(c.getBoundingClientRect().top))).size")
+        assert rows >= 2
+
+        # The filter, on the map and kept for the list.
+        await b.js("{ const f = document.querySelector('#labbar input[type=search]'); f.value = 'unreachable'; f.dispatchEvent(new Event('input')) }")
+        assert await b.until("document.querySelectorAll('#labmap .labcard[data-labsel^=\"node:\"]').length === 2")
+        assert await b.js(LINES_CLEAR) == []
+        await b.js("document.querySelector('[data-labview=list]').click()")
+        names = await b.until("(r => r.length && r)([...document.querySelectorAll('.labtable tbody tr')].map((r) => r.querySelector('.lcname').textContent))")
+        assert names == ["n00", "n01"]
+        await b.js("{ const f = document.querySelector('#labbar input[type=search]'); f.value = ''; f.dispatchEvent(new Event('input')) }")
+        n = await b.until("document.querySelectorAll('.labtable tbody tr').length")
+        assert n == 40 + 12
+        first = await b.js("[...document.querySelectorAll('.labtable tbody tr')].slice(0, 3).map((r) => r.querySelector('.lcname').textContent)")
+        assert first == ["n00", "n01", "n02"]
+        # A row picked: its details, and only now that node asked about itself.
+        dev.hits.clear()
+        await b.js("document.querySelector('.labtable tr[data-labsel=\"node:n09\"]').click()")
+        await b.until("document.querySelector('#labdetail h2')?.textContent === 'n09'")
+        await b.until("document.querySelector('.labtable tr.on')?.dataset.labsel === 'node:n09'")
+        for _ in range(50):
+            if any(h.startswith("/api/v1/nodes/n09/") for h in dev.hits):
+                break
+            await asyncio.sleep(0.1)
+        assert {h for h in dev.hits if h.startswith("/api/v1/nodes/n")} <= {"/api/v1/nodes/n09/nodes", "/api/v1/nodes/n09/paired", "/api/v1/nodes/n09/info"}
+        # Wide: the details beside the map, the lines still clear; narrow again: below it.
+        await b.js("document.querySelector('[data-labview=map]').click()")
+        side = "(() => { const v = document.getElementById('labview').getBoundingClientRect(), d = document.getElementById('labdetail').getBoundingClientRect(); return d.left >= v.right && d.top < v.bottom; })()"
+        assert not await b.js(side)
+        await b.send("Emulation.setDeviceMetricsOverride", width=1920, height=1000, deviceScaleFactor=1, mobile=False)
+        assert await b.until(side)
+        await asyncio.sleep(0.3)                                                      # the lines drawn again (ResizeObserver)
+        assert await b.js(LINES_CLEAR) == []
+        await b.send("Emulation.clearDeviceMetricsOverride")
+        assert await b.until(f"!{side}")
+    run_page(t)
+
+
+def test_a_node_back_up_shows_on_the_lab_by_its_event_alone_and_old_addresses_lead_there():
+    async def t(b, dev):
+        await b.js(SHELL)
+        await b.js("import('/ui/app/routing.js').then((m) => { location.hash = '#/settings/remote'; return m.route(); })")
+        assert await b.until("location.hash === '#/lab' && location.hash")
+        await b.js("import('/ui/app/routing.js').then((m) => m.route()).then(() => import('/ui/app/theme.js')).then((m) => m.connectEvents())")
+        card = await b.until(f"{PI}?.innerText", timeout=8)
+        assert "unreachable" in card
+        for _ in range(50):                       # the page's socket open
+            if getattr(dev, "events_q", None):
+                break
+            await asyncio.sleep(0.1)
+        dev.node_down = False
+        await dev.events_q.put({"kind": "node", "event": "up", "node": "lab1"})
+        card = await b.until(f"(t => t && t.includes('online') && t)({PI}?.innerText)", timeout=8)
+        assert "unreachable" not in card
+        # A node's Access: its lab.
+        await b.js("import('/ui/app/routing.js').then((m) => { location.hash = '#/@pi/settings/access'; return m.route(); })")
+        assert await b.until("location.hash === '#/@pi/lab' && location.hash")
+        # Paired browsers: the Lab's Browsers tab, from the old addresses too.
+        for old in ("#/settings/devices", "#/lab/devices"):
+            await b.js(f"import('/ui/app/routing.js').then((m) => {{ location.hash = '{old}'; return m.route(); }})")
+            assert await b.until("location.hash === '#/lab/browsers' && location.hash")
+        await b.js("import('/ui/app/routing.js').then((m) => m.route())")
+        text = await b.until("(t => t && t.includes('phone') && t)(document.getElementById('labbrowsers')?.innerText)", timeout=8)
+        assert "Pair a browser" in text and "Paired browsers" in text and "192.0.2.40" in text
+        assert await b.js("document.querySelector('.ptabs a.on')?.textContent") == "Browsers"
+    run_page(t)

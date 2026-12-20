@@ -34,7 +34,8 @@ them in, and how the ticked rows become one run.
 - From that tip it takes:
   - **the names** in the top folder, files and folders alike, to see what's there;
   - **the contents** of only these files, when they're at the top: `CMakeLists.txt`,
-    `package.json`, `Makefile` (or `makefile`) and `wjtest.toml`;
+    `package.json`, `Makefile` (or `makefile`), `wjtest.toml`, and Gradle's `settings.gradle`,
+    `build.gradle` (each also as `.kts`);
   - **the CI workflows** in `.github/workflows/` (`*.yml` and `*.yaml`): up to 8 of them,
     each under 300 KB.
 - Each git command gives up after 60 seconds. It never prompts for a password: if the server
@@ -157,7 +158,9 @@ including `include:` entries. If no system can be found, it assumes Linux.
 
 If every system needs the same toolsets, they're set once. If not, they're set per system.
 If the job set up no toolsets, they come from the build files (the toolsets table in step 4,
-for every build file present). A `.gitmodules` file at the top turns submodules on.
+for every build file present). In an Android project (step 4), a job that did set some up
+gets `android-sdk` added: a CI runner has the SDK already, and `setup-java` brings only its JDK.
+A `.gitmodules` file at the top turns submodules on.
 
 Nothing from the workflow is run while suggesting.
 
@@ -171,9 +174,11 @@ the newer one is usually its real build, and the older one a wrapper.
 | `Cargo.toml` | **cargo test**: `cargo build && cargo test` |
 | `go.mod` | **go test**: `go build ./... && go test -json ./... > go-test.json; go test ./...` (and `go-test.json` as its report) |
 | `pyproject.toml` | **pytest**: a venv, `pip install -e '.[test]' pytest`, then `pytest --junitxml=junit.xml` |
+| `settings.gradle`, `build.gradle` (or `.kts`), an Android project | **gradle assembleDebug**: the debug APK (`*/build/outputs/apk/**/debug/*.apk`, a flavoured app's too), with an install check that tries it on an Android device; **gradle testDebugUnitTest**: its unit tests on the JVM, and their JUnit XML |
+| the same, another Gradle project | **gradle build**: compiles, tests and assembles every module, and the JUnit XML |
 | `meson.build` | **meson test**: `meson setup build && meson test -C build` |
 | `CMakeLists.txt` | **cmake build**: `cmake -B build && cmake --build build`, plus `&& ctest --test-dir build --output-junit junit.xml` if it mentions `enable_testing` or `add_test` (then it's **cmake build and ctest**) |
-| `package.json` | **npm test**, if it has a real test script, then **npm run \<script\>** for each other script: `npm ci` (with a `package-lock.json`) or `npm install`, then the script. With no scripts: just the install. |
+| `package.json` | **npm test**, if it has a real test script, then **npm run \<script\>** for each other script: `npm ci` (with a `package-lock.json`) or `npm install`, then the script. With no scripts: the install only. |
 | `setup.py` (when there's no `pyproject.toml`) | **pytest**: a venv, `pip install -e . pytest`, then `pytest --junitxml=junit.xml` |
 | `Makefile` or `makefile` | **make**, then **make check** and **make test** for the targets it has: `make && make check` |
 | `docker-compose.yml`, `compose.yaml`, etc. | **docker compose**, with no command: it must be written (it starts containers, so it needs a VM with Docker) |
@@ -187,10 +192,27 @@ Each item uses wjtest's toolsets when its file has some, and packages otherwise:
 | `pyproject.toml`, `setup.py` | python | python3, python3-venv, python3-pip |
 | `meson.build` | meson, ninja, c | meson, ninja-build, g++ |
 | `CMakeLists.txt` | cmake, ninja, c | cmake, g++, make |
+| Gradle, an Android project | android-sdk (it brings its JDK) | gradle, default-jdk-headless |
+| Gradle, another project | java | gradle, default-jdk-headless |
 | `package.json` | node | nodejs, npm |
 | `Makefile` | (none) | make, gcc |
 
 `git` is added to any toolsets.
+
+**Gradle.** A project is an Android one when its top `settings.gradle` or `build.gradle` (or
+`.kts`) names the Android Gradle plugin: `com.android.application` or `com.android.library`, the
+version catalog's `libs.plugins.android.application` or `.library`, or an old `buildscript`'s
+`com.android.tools.build:gradle`. Gradle runs through the project's wrapper when it has
+`gradlew` (`chmod +x gradlew && ./gradlew --no-daemon`), and otherwise as `gradle --no-daemon`.
+Its rows run on Linux and macOS; an Android project's on Linux: the `android-sdk` toolset is in
+Linux machines and on a Mac's own host, but not in a macOS VM. For a Mac's host, add macOS to
+the step's systems in the Plan, or run `wjtest run --on <mac>/host` from a terminal. The reports are every module's
+`**/build/test-results/**/TEST-*.xml`.
+
+The APK row's install check starts unticked, as every row's does (Review › Install check). Ticked,
+with no machines named for it, the APK goes onto an Android device of the computer that
+built it: a node's build onto that node's `android-35@host`, this computer's onto its own (see
+[Mobile](mobile.md)). The run's page has **Try it on a device…** for it either way.
 
 If it finds nothing at all, it says "nothing recognised at its top: give the command".
 
@@ -204,7 +226,7 @@ systems it runs on (Linux, macOS, Windows) and its shell. Something different on
 step of its own, ticked for Windows only. A command is the same on every machine it runs on.
 
 **+ Add a custom step** adds a row with an empty command, ticked. When nothing is found,
-quick starts fill one in: cmake, make, npm, pytest, cargo.
+the quick-start templates fill one in: cmake, make, npm, pytest, cargo.
 
 The ticked rows merge into one run:
 
@@ -240,7 +262,9 @@ Examples.
 ## Limits
 
 - It reads only the top folder (and `.github/workflows/`). It doesn't see build files in
-  subfolders.
+  subfolders. A Gradle project is judged Android from its top build files only: one whose
+  Android plugin is applied only in a module's `build.gradle` (and not named at the top) gets
+  **gradle build**.
 - It reads GitHub Actions only, not GitLab CI or other CI systems.
 - Start makes one run. Runs that need separate machines of the same system, one after another,
   are a [sequence recipe](runs.md#sequences).

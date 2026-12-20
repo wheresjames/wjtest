@@ -1,11 +1,15 @@
 """wjtest term: a shell in a container or a VM, with the current folder mapped into it (or
-with --copy, copied in).
+with --copy, copied in; with --no-map, neither: the shell in the home folder there).
 
-    wjtest term --on <target|image:ref> [--keep] [--desktop] [--copy] [--root] [--shell S] [-- command...]
-    wjtest term --on <machine|env@vm:machine|alias> [--copy] [--keep] [--shell S] [-- command...]
+    wjtest term --on <target|image:ref> [--keep] [--desktop] [--copy|--map|--no-map] [--root] [--shell S] [-- command...]
+    wjtest term --on <machine|env@vm:machine|alias> [--copy|--map|--no-map] [--keep] [--shell S] [-- command...]
+
+The folder goes along by default for a person; an AI agent's terminal brings it only when the
+agent asks (--map or --copy), so a command of its in the guest can't reach the user's files by
+accident (folder_mode).
 
 A Docker target (xfce, cinnamon...: named after their desktop; its image, built first if
-missing) or any image (image:fedora:45, or just fedora:45). The current folder is mounted at the same path (on Windows: /work/<name>),
+missing) or any image (image:fedora:45, or fedora:45 alone). The current folder is mounted at the same path (on Windows: /work/<name>),
 and the shell runs as the current user (files it makes are owned by that user), with a login shell: bash where the
 image has it, else sh. `-- command` runs that instead of a shell, and exits with its code.
 
@@ -43,11 +47,25 @@ The same on a node: made there (kept; its name starts with this computer's name 
 lowercase, as the node names a remote computer's VMs), started, or joined. The folder goes in over
 SSH, as for a lease there; a Windows one that's running already gets it as X:.
 
-    wjtest term --on <node> [--shell powershell] [-- command...]
+    wjtest term --on <env>@host [--shell S] [-- command...]
+
+This computer, with an environment's tools (c-cmake@host): the environment built in wjtest's
+store when missing (hostenvs.py), then a shell here, in this folder, with only its tools on
+PATH and the user's variables that would point a build elsewhere left out (as a run on
+<env>@host has). bash without its startup files (they'd set PATH again), its prompt naming the
+environment, its history in the environment's folder; --shell S runs S as it is, startup files
+and all. Nothing is leased or copied: the
+shell is the user's, in the user's folder.
+
+    wjtest term --on <node> [--map|--copy] [--shell powershell] [-- command...]
 
 Another computer itself (a node: wjtest node list): a shell there as its wjtestd's user, in
 that user's home, through wjtestd (no SSH, no key: the terminal its UI opens, for its admins).
-Nothing is leased and no folder goes along. `-- command` runs that there and exits with its code. Not this computer:
+Nothing is leased and no folder goes along unless asked: --map maps this folder there, what
+changes there changes here (sshfs on that computer, in passive mode, its SFTP carried by
+wjtestd's connection and served here by sftpserve.py: no port opened on either computer);
+--copy copies it instead (git's files, as a run sends them), removed when the shell ends.
+Either way, paths [project] exclude names (a signing key) aren't there at all. `-- command` runs that there and exits with its code. Not this computer:
 it's the local one. A node with the name of something here (a target, a machine, an alias)
 is never guessed: wjtest stops and says which prefix picks each (node:pi, vm:pi, docker:pi).
 """
@@ -63,6 +81,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -78,7 +97,7 @@ def parse(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     if "--" in argv:
         i = argv.index("--")
         argv, cmd = argv[:i], argv[i + 1:]
-    p = argparse.ArgumentParser(prog="wjtest term", description="A shell in a container, this folder mapped into it.")
+    p = util.Parser(prog="wjtest term", description="A shell in a container, this folder mapped into it.")
     p.add_argument("--on", required=True, metavar="TARGET|image:REF|VM|NODE",
                    help="a Docker target (debian-13-xfce, or an alias: xfce), any image (fedora:45), "
                         "a VM: a machine, an environment on one (env@vm:windows-11), an alias of either; "
@@ -88,13 +107,38 @@ def parse(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
                                                        "a VM: leave it running")
     p.add_argument("--desktop", action="store_true", help="run the target's desktop too (its screen on the Docker page)")
     p.add_argument("--copy", action="store_true", help="work on a copy of this folder, not the folder itself")
-    p.add_argument("--map", choices=("webdav", "sync", "nfs"),
-                   help="a macOS VM: how the folder is mapped in: nfs (the default: its NFS client), "
-                        "webdav (its WebDAV client), sync (WebDAV, and a copy of its files at ~/sync/<name> "
-                        "kept up to date by wjtest-sync); each has wjtest-remount")
+    p.add_argument("--map", nargs="?", const="", metavar="HOW",
+                   help="this folder mapped in (a node's shell: only with it; a container's or VM's: the default "
+                        "for a person, an AI agent asks for it). A macOS VM's HOW: nfs (the default: its NFS "
+                        "client), webdav (its WebDAV client), sync (WebDAV, and a copy of its files at "
+                        "~/sync/<name> kept up to date by wjtest-sync); each has wjtest-remount")
+    p.add_argument("--no-map", action="store_true", help="no folder: the shell in the home folder there")
     p.add_argument("--root", action="store_true", help="as root, not as the current user")
     p.add_argument("--shell", metavar="PATH", help="the shell (default: bash if there, else sh)")
-    return p.parse_args(argv), cmd
+    a = p.parse_args(argv)
+    if a.map not in (None, "", *MAC_MAPS):
+        p.error(f"--map {a.map}: a macOS VM's way is nfs, webdav or sync (--map alone: the default way)")
+    return a, cmd
+
+
+MAC_MAPS = ("nfs", "webdav", "sync")
+
+
+def folder_mode(a, default: str) -> str:
+    """Whether this folder goes along: "map", "copy" or "none". --map, --copy and --no-map say;
+    without them, default (a node's shell: none; a container's or VM's: map), except for an AI
+    agent, which gets the folder only when it asks: a command of its in the guest then can't
+    reach the user's files by accident."""
+    from .. import agents
+    said = [o for o, v in (("--map", a.map is not None), ("--copy", a.copy), ("--no-map", a.no_map)) if v]
+    if len(said) > 1:
+        ui.die(f"{' and '.join(said)}: one of them", code=ui.USAGE)
+    if said:
+        return {"--map": "map", "--copy": "copy", "--no-map": "none"}[said[0]]
+    if default == "map" and agents.current():
+        ui.log("no folder: an AI agent's terminal brings this folder only when it asks (--map, or --copy)")
+        return "none"
+    return default
 
 
 def resolve(e: str, on: str) -> tuple[str | None, str]:
@@ -161,15 +205,18 @@ def _image_hint(on: str) -> str:
     return f"; {m.group(1).capitalize()}{' ' + m.group(2) if m.group(2) else ''} itself: --on {ref}"
 
 
-def container_name(target: str | None, image: str, folder: Path) -> str:
+def container_name(target: str | None, image: str, folder: Path, bare: bool = False) -> str:
     """The same folder and image: the same name (so a second run comes back to it). A target's
     is wjtest-<target>-term-…, shown under its image on the Docker page; one on another image of
     the target's (a tools layer: an environment, wjtest-tools:<key>; a saved layer) has that
-    image in its hash too, so it's never the target's own one's."""
+    image in its hash too, so it's never the target's own one's. bare: one without the folder
+    (--no-map), never one that has it."""
     from ..providers import container as cp
     own = not target or image in (cp.image_name(target), f"{cp.image_name(target)}:latest")
-    h = hashlib.sha256((str(folder) if own else f"{folder}\0{image}").encode()).hexdigest()[:8]
+    key = f"{folder}\0no-folder" if bare else str(folder)
+    h = hashlib.sha256((key if own else f"{key}\0{image}").encode()).hexdigest()[:8]
     slug = re.sub(r"[^a-z0-9]+", "-", folder.name.lower()).strip("-")[:20] or "root"
+    slug = f"{slug[:13]}-nomap" if bare else slug
     if target:
         return f"wjtest-{target}-term-{slug}-{h}"
     stem = re.sub(r"[^a-z0-9]+", "-", image.split("/")[-1].lower()).strip("-")[:24]
@@ -203,6 +250,8 @@ def image_target(e: str, image: str) -> str | None:
 
 def run(argv: list[str]) -> int:
     a, cmd = parse(argv)
+    if a.on.endswith("@host") and a.on != "@host":
+        return run_hostenv(a, cmd)
     node = host_node(a.on)
     if node:
         return run_host(a, node, cmd)
@@ -221,9 +270,12 @@ def run(argv: list[str]) -> int:
     from ..providers import container as cp
     if a.desktop and (not target or not cp.has_desktop(target)):
         ui.die(f"--desktop: {a.on} has no desktop (a Docker target with one: xfce, cinnamon...)")
+    if a.map:
+        ui.die(f"--map {a.map}: for a macOS VM; a container has this folder at the same path (--map alone)")
+    mode = folder_mode(a, "map")
     folder = Path.cwd().resolve()
-    inside = f"/work/{folder.name or 'root'}" if hostos.WINDOWS or a.copy else str(folder)
-    name = container_name(target, image, folder)
+    inside = HOME if mode == "none" else f"/work/{folder.name or 'root'}" if hostos.WINDOWS or mode == "copy" else str(folder)
+    name = container_name(target, image, folder, bare=mode == "none")
     st = state(e, name)
     made = False
     if st and st != "running":
@@ -233,7 +285,7 @@ def run(argv: list[str]) -> int:
     elif not st:
         from ..providers import container as cp
         user = ["--user", "0:0"] if a.root else util.container_user(e)
-        mount = [] if a.copy else ["-v", f"{folder}:{inside}"]
+        mount = ["-v", f"{folder}:{inside}"] if mode == "map" else []
         if a.desktop:
             run_it = ["-p", "127.0.0.1::5900", "-e", f"WJTEST_TARGET={target}", "-e", cp.VNC_PASSWORD,
                       "--entrypoint", "sh", image, "-c", cp.DESKTOP_RUN]
@@ -259,7 +311,7 @@ def run(argv: list[str]) -> int:
             who = shlex.quote(_user_name())
             subprocess.run([e, *ex, f"getent passwd {uid} >/dev/null || echo {who}:x:{uid}:{gid}:{who}:{HOME}:/bin/sh >>/etc/passwd; "
                                     f"getent group {gid} >/dev/null || echo {who}:x:{gid}: >>/etc/group"], capture_output=True)
-        if a.copy:
+        if mode == "copy":
             if subprocess.run([e, "cp", f"{folder}/.", f"{name}:{inside}"], capture_output=True).returncode != 0:
                 ui.die(f"copying {folder} in failed")
             subprocess.run([e, *ex, f"chown -R {uid}:{gid} {shlex.quote(inside)}"], capture_output=True)
@@ -267,7 +319,8 @@ def run(argv: list[str]) -> int:
             _wait_desktop(e, name)
     else:
         ui.log(f"{name}: joining it (another terminal has it)" if sessions(e, name) else f"{name}: back in it")
-    ui.log(f"{a.on}: {folder} at {inside}" + (" (a copy)" if a.copy else "")
+    ui.log(f"{a.on}: " + (f"no folder, the shell in {HOME}" if mode == "none" else f"{folder} at {inside}")
+           + (" (a copy)" if mode == "copy" else "")
            + (f" · its screen: the Docker page ({name})" if a.desktop else "")
            + ("" if a.keep or not made else " · removed on exit"))
     ui.emit({"container": name, "kept": bool(a.keep), "desktop": bool(a.desktop), "folder": inside})
@@ -527,7 +580,8 @@ def run_vm(a, cmd: list[str]) -> int:
     from ..client import Client, DaemonError
     from ..providers.qemu import VM
     folder = Path.cwd().resolve()
-    how = "copy" if a.copy else map_how(*vm_machine(a.on))
+    mode = folder_mode(a, "map")
+    how = mode if mode != "map" else map_how(*vm_machine(a.on))
     if a.desktop:
         ui.die("--desktop: a VM's screen is in the UI (Running); leave it out")
     if a.root:
@@ -572,22 +626,25 @@ def run_vm(a, cmd: list[str]) -> int:
 
 def open_in(vm, a, cmd: list[str], how: str, folder: Path, layout, ref: str, at: str = "", *, said_after: str = "",
             emit: dict | None = None, drive: str = "") -> int:
-    """The folder into a started VM (how: copy, virtiofs, ssh) and the shell (or the command) there,
-    in it; its exit code. drive: over SSH on Windows, the drive it's mapped as (sshmap.DRIVE)."""
+    """The folder into a started VM (how: copy, virtiofs, ssh; none: no folder, the shell in its
+    user's home) and the shell (or the command) there, in it; its exit code. drive: over SSH on
+    Windows, the drive it's mapped as (sshmap.DRIVE)."""
     from ..files import sshmap
     if how == "ssh":
         map_how(at, vm.g)        # known only now (a name the node resolved): refused as before
     windows = vm.g.windows
-    mac_map = getattr(a, "map", None)
+    mac_map = getattr(a, "map", None) or ""
     if mac_map and not (how == "ssh" and vm.g.macos):
-        ui.die("--map is for a macOS VM's mapped folder (webdav, sync or nfs)"
-               + ("; --copy copies it in instead" if how == "copy" else ""))
+        ui.die(f"--map {mac_map}: for a macOS VM's mapped folder (--map alone maps it the default way)")
     mac_map = mac_map or "nfs"
     if not vm.wait_ssh(900 if windows else 300):
         ui.die(f"{ref}: no SSH after boot")
     port, extra, served = 0, (), None
     try:
-        if how == "copy":
+        if how == "none":
+            dest, where = ".", "its user's home"
+            said = "no folder, the shell in its user's home"
+        elif how == "copy":
             dest = f"{VM_WORK}/{folder.name or 'root'}"
             copy_in(vm, folder, dest, windows)
             where = f"%USERPROFILE%\\{dest.replace('/', chr(92))}" if windows else f"~/{dest}"
@@ -673,7 +730,8 @@ def run_own(a, cmd: list[str], ref: str, named) -> int:
         ui.die("--root: in a VM the session runs as its user (tester), an administrator; leave it out")
     layout = config.Layout()
     g = guests.load(ref, layout)
-    how = "copy" if a.copy else map_how(None, g)
+    mode = folder_mode(a, "map")
+    how = mode if mode != "map" else map_how(None, g)
     c = Client(layout)
     c.ensure()
     if how == "virtiofs":
@@ -792,7 +850,8 @@ def run_own_remote(a, cmd: list[str], node: str, ref: str, named) -> int:
         if clientcmds.wait_lease(c, lease, at) != 0:
             ui.die(f"{ref} did not start")
     vm = remotevm.vm(ref, layout, c)
-    how = "copy" if a.copy else map_how(node, vm.g)
+    mode = folder_mode(a, "map")
+    how = mode if mode != "map" else map_how(node, vm.g)
     code = open_in(vm, a, cmd, how, folder, layout, ref, at, said_after=" · persistent: kept on exit",
                    emit={"kept": True}, drive=drive)
     ui.log(f"{ref} stays: wjtest term --on {a.on} comes back to it; wjtest vm down {ref} stops it, "
@@ -838,6 +897,46 @@ def local_meanings(name: str) -> list[tuple[str, str]]:
     return out
 
 
+def run_hostenv(a, cmd: list[str]) -> int:
+    """--on <env>@host: a shell (or `cmd`) here, in this folder, in the environment."""
+    from .. import hostenvs
+    from .. import project as projmod
+    from ..catalog import engines
+    engines.refuse_off("physical")
+    bad = [o for o, v in (("--keep", a.keep), ("--desktop", a.desktop), ("--copy", a.copy), ("--root", a.root),
+                          ("--map", a.map is not None), ("--no-map", a.no_map)) if v]
+    if bad:
+        ui.die(f"{a.on}: {', '.join(bad)} {'is' if len(bad) == 1 else 'are'}n't for an environment on this computer (the shell runs here, "
+               "in this folder, as the user)", code=ui.USAGE)
+    try:
+        req = hostenvs.request(a.on.removesuffix("@host"), project=projmod.find())
+        hostenvs.plan(req)
+    except ValueError as e:
+        ui.die(f"{a.on}: {e}", code=ui.USAGE)
+    he = hostenvs.build(req)
+    env = hostenvs.environ(he)
+    cache = hostenvs.cache_dir(Path.cwd().name or "root")     # a run's here, by default: the same project's
+    cache.mkdir(parents=True, exist_ok=True)
+    env.update(hostenvs.cache_vars(cache), WJTEST_CACHE=str(cache))
+    if not cmd:
+        if a.shell:
+            cmd = [a.shell]
+        else:
+            bash = (he.path / "basics" / "bash").exists()
+            # PS1 set by the shell that starts it: bash drops an inherited one when it isn't
+            # interactive (the activation's).
+            env["WJTEST_PS1"] = f"({a.on}) \\w \\$ " if bash else f"({a.on}) $ "
+            cmd = ["sh", "-c", 'PS1=$WJTEST_PS1; export PS1; unset WJTEST_PS1; exec "$@"', "sh",
+                   *(["bash", "--norc", "--noprofile", "-i"] if bash else ["sh", "-i"])]
+            env["HISTFILE"] = str(he.path / "history")     # the environment's own, not ~/.bash_history
+            env["BASH_SILENCE_DEPRECATION_WARNING"] = "1"  # macOS's bash 3.2: its note about zsh
+        ui.log(f"{a.on}: environment {he.name}; exit to leave")
+    argv = hostenvs.command(he, cmd)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execve(argv[0], argv, env)                 # the shell's exit code is term's
+
+
 def host_node(on: str) -> str | None:
     """The node --on names as a computer (pi, node:pi), else None. node:<name> says so outright;
     a bare name that's a node and also something here (a target, a machine, an alias) is
@@ -873,7 +972,7 @@ def run_host(a, node: str, cmd: list[str]) -> int:
     from .. import config
     from ..client import Client, DaemonError
     for flag, why in (("desktop", "its screen is on the Screen page"), ("root", "it's wjtestd's user there: sudo"),
-                      ("keep", "nothing is leased"), ("copy", "no folder goes along")):
+                      ("keep", "nothing is leased")):
         if getattr(a, flag):
             ui.die(f"--{flag}: a shell on {node} itself ({why}); leave it out")
     if hostos.WINDOWS:
@@ -897,15 +996,151 @@ def run_host(a, node: str, cmd: list[str]) -> int:
             ui.die(f"{node}'s wjtestd is older than this wjtest: it opens a shell but can't run a command. "
                    f"Update it (wjtest node update {node}), or leave out -- {cmd[0]}")
         query["cmd"] = cmd[0] if len(cmd) == 1 else shlex.join(cmd)
-    if not cmd:
-        ui.log(f"{node}: a shell as {info.get('user') or 'its wjtestd user'} (wjtestd's user there), in its home")
-    ui.emit({"node": node, "user": info.get("user")})
-    return host_session(c, f"/nodes/{node}/host/terminal", query, node)
+    if a.map:
+        ui.die(f"--map {a.map}: for a macOS VM; a shell on {node} maps this folder with --map alone")
+    mode = folder_mode(a, "none")
+    here = Path.cwd()
+    if mode != "none" and here in (Path.home(), Path(here.anchor)):
+        ui.die(f"{'--map' if mode == 'map' else '--copy'}: not the home folder (or /); cd into the folder to bring")
+    if mode == "none":
+        if not cmd:
+            ui.log(f"{node}: a shell as {info.get('user') or 'its wjtestd user'} (wjtestd's user there), in its home")
+        ui.emit({"node": node, "user": info.get("user")})
+        return host_session(c, f"/nodes/{node}/host/terminal", query, node)
+    if not info.get("folder"):
+        ui.die(f"{node}'s wjtestd is older than this wjtest: it can't take this folder along. "
+               f"Update it (wjtest node update {node}), or run wjtest term from the home folder")
+    with NodeFolder(c, node, here, copy=mode == "copy") as path:
+        query["cwd"] = path
+        if not cmd:
+            ui.log(f"{node}: a shell as {info.get('user') or 'its wjtestd user'}, in "
+                   + (f"a copy of {here.name} ({path})" if mode == "copy" else f"{here} mapped there ({path})"))
+        ui.emit({"node": node, "user": info.get("user"), "path": path, "copy": mode == "copy"})
+        return host_session(c, f"/nodes/{node}/host/terminal", query, node)
 
 
-def host_session(c, path: str, query: dict[str, str], label: str) -> int:
+class NodeFolder:
+    """This folder on a node, for its terminal (GET /host/terminal/folder there), while the
+    `with` lasts: mapped (served here: sftpserve, over that connection), or a copy (--copy).
+    The path there, or ui.die with the node's reason."""
+
+    def __init__(self, c, node: str, folder: Path, copy: bool = False):
+        self.c, self.node, self.folder, self.copy = c, node, folder, copy
+        self.hidden = _hidden_in(folder)
+        self.result: dict = {}
+        self.ready = threading.Event()
+        self.loop = self.stop = self.thread = None
+
+    def __enter__(self) -> str:
+        query = {"name": self.folder.name}
+        if self.copy:
+            from .. import project
+            from ..run import source
+            proj = project.find(self.folder)
+            src = source.from_dir(self.folder, proj.exclude if proj else [])
+            src.check_size(yes=True)
+            try:
+                up = self.c.request("POST", f"/nodes/{self.node}/uploads?name=source.tar", src.tar("src"), timeout=600)
+            except Exception as e:  # noqa: BLE001 - the node's own words
+                ui.die(f"copying the folder to {self.node}: {e}")
+            query["upload"] = up["id"]
+        self.thread = threading.Thread(target=self._run, args=(query,), daemon=True, name="term-folder")
+        self.thread.start()
+        if not self.ready.wait(60):
+            self.result = {"error": "no answer in 60 s"}
+        if "path" not in self.result:
+            self.__exit__()
+            ui.die(f"{self.node}: {self.result.get('error') or 'the folder could not be brought there'}")
+        return self.result["path"]
+
+    def __exit__(self, *exc) -> None:
+        # The connection may have ended already (the node said why, or went away): its loop is
+        # closed then, and there's nothing to stop.
+        if self.loop is not None and self.stop is not None:
+            with contextlib.suppress(RuntimeError):
+                self.loop.call_soon_threadsafe(self.stop.set)
+        if self.thread is not None:
+            self.thread.join(15)
+
+    def _run(self, query: dict) -> None:
+        import asyncio
+        try:
+            asyncio.run(self._main(query))
+        except Exception as e:  # noqa: BLE001 - said to the user as the reason
+            self.result.setdefault("error", str(e))
+        finally:
+            self.ready.set()
+
+    async def _main(self, query: dict) -> None:
+        import asyncio
+        import json
+        import socket
+        from urllib.parse import urlencode
+
+        import aiohttp
+
+        from ..client import API
+        from ..files import sftpserve
+        self.loop, self.stop = asyncio.get_running_loop(), asyncio.Event()
+        conn, base, auth = self.c.aio()
+        async with aiohttp.ClientSession(connector=conn, headers={**self.c.client_headers(), **auth}) as session:
+            try:
+                ws = await session.ws_connect(f"{base}{API}/nodes/{self.node}/host/terminal/folder?{urlencode(query)}",
+                                              max_msg_size=0, heartbeat=30)
+            except aiohttp.WSServerHandshakeError as e:
+                self.result["error"] = f"{e.status} {e.message}"
+                return
+            mine = there = None
+            if "upload" not in query:
+                mine, there = socket.socketpair()
+                threading.Thread(target=sftpserve.serve, daemon=True, name="term-sftp",
+                                 args=(str(self.folder), mine.makefile("rb"), mine.makefile("wb")),
+                                 kwargs={"hidden": self.hidden}).start()
+                there.setblocking(False)
+
+            async def from_node() -> None:
+                async for msg in ws:
+                    if msg.type == aiohttp.WSMsgType.BINARY and there is not None:
+                        await self.loop.sock_sendall(there, msg.data)
+                    elif msg.type == aiohttp.WSMsgType.TEXT:
+                        with contextlib.suppress(ValueError):
+                            self.result.update(json.loads(msg.data))
+                        self.ready.set()
+                    else:
+                        break
+
+            async def to_node() -> None:
+                while there is not None and (data := await self.loop.sock_recv(there, 262144)):
+                    await ws.send_bytes(data)
+
+            tasks = [asyncio.ensure_future(x) for x in (from_node(), to_node(), self.stop.wait())]
+            try:
+                await asyncio.wait([tasks[0], tasks[2]], return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for t in tasks:
+                    t.cancel()
+                await ws.close()
+                for sk in (there, mine):
+                    if sk is not None:
+                        sk.close()
+
+
+def _hidden_in(folder: Path):
+    """What [project] exclude hides of a folder (paths relative to it), None without a project."""
+    from .. import project
+    from ..run.reports import matches
+    proj = project.find(folder)
+    if not proj or not proj.exclude:
+        return None
+    pre = os.path.relpath(folder.resolve(), proj.root.resolve()).replace(os.sep, "/")
+    pre = "" if pre == "." else pre + "/"
+    return lambda rel: matches(pre + rel, proj.exclude)
+
+
+def host_session(c, path: str, query: dict[str, str], label: str, no_exit: int = 0) -> int:
     """This terminal to a pty WebSocket (run_pty): raw keys up, bytes down, its size as it
-    changes; the command's exit code from its last frame (0 from a wjtestd that sends none)."""
+    changes; the command's exit code from its last frame (`no_exit` when none came: 0 for a
+    wjtestd that sends none, a failure where one must)."""
     import asyncio
     import json
     import os
@@ -987,7 +1222,7 @@ def host_session(c, path: str, query: dict[str, str], label: str) -> int:
                 with contextlib.suppress(ValueError, RuntimeError):
                     loop.remove_signal_handler(signal.SIGWINCH)
                 await ws.close()
-        return 0 if code is None else code
+        return no_exit if code is None else code
 
     import termios
     import tty

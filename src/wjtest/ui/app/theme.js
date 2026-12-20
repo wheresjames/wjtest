@@ -1,10 +1,12 @@
 // wjtest's web UI: The theme, and the page's start (init). (ui/app.js loads the modules.)
 import { $main, API, authHeaders, session, ticketed, wsUrl, link, state } from "./core.js";
 import { api, esc, menuOpen, ORIGIN, toast } from "./helpers.js";
-import { badge, left, whereLink, whereName } from "./screentools.js";
+import { badge, whereLink, whereName } from "./screentools.js";
 import { act, askAnyway, atBtn, streamLog } from "./runningtabs.js";
 import { ago, markStopping, progHtml, rebuildChoice } from "./views.js";
-import { hwCheck } from "./hardware.js";
+import { addHostEnv, hwCheck } from "./hardware.js";
+import { startDevice, startDeviceDialog } from "./addenv.js";
+import { hostEnvDetails, keptDeviceDetails, phoneDetails } from "./hostenvdetail.js";
 import { compSys, hubEngs } from "./machines.js";
 import { updateAll } from "./dashboard.js";
 import { addMachine, arow } from "./addmachine.js";
@@ -12,10 +14,12 @@ import { startSel, startSide, startState } from "./startinput.js";
 import { containerAction, imageDetails, startContainer } from "./containers.js";
 import { copiesPoll, downloadInfo, errorsPoll } from "./errors.js";
 import { agentsPoll, allowanceNotice } from "./agents.js";
-import { addNodeDialog, loadNodes, nodeAction } from "./settings.js";
+import { loadNodes } from "./settings.js";
+import { addNodeDialog, nodeAction, pairNote, pairPrompt } from "./lab.js";
+import { acceptLicence, withdrawLicence } from "./licences.js";
 import { runBarRefresh } from "./running.js";
 import { labPoll } from "./labactivity.js";
-import { hashNav, route, setHashNav } from "./routing.js";
+import { route, setHashNav } from "./routing.js";
 import { dialog, diskDetail, field, machineAliases, machineAppearance, machineHardware, saveLayer, startVm } from "./workbench.js";
 import { browseDisk, refreshCounts } from "./disks.js";
 
@@ -71,6 +75,7 @@ const LIVE_VIEWS = ["environments", "", "machines", "jobs", "downloads", "node",
 // Waits for a burst of events to settle (400 ms), but no longer than a second after the
 // first: a steady stream (a test run's containers, jobs) would otherwise put it off for good.
 let refreshFirst = 0;
+let nodesChanged = false;              // a node went down or came back: the Lab too
 export function refreshSoon(delay = 400) {
   const now = Date.now();
   if (refreshTimer && refreshFirst && now - refreshFirst > 1000 && delay > 0) return;   // due any moment
@@ -84,7 +89,8 @@ export function refreshSoon(delay = 400) {
     if (typing) { refreshSoon(2000); return; }
     if (menuOpen()) { refreshSoon(1000); return; }          // after it's closed
     if (state.refresh) state.refresh();
-    else if (LIVE_VIEWS.includes(state.view)) route();
+    else if (LIVE_VIEWS.includes(state.view) || (nodesChanged && ["settings", "lab"].includes(state.view))) route();
+    nodesChanged = false;
     if (document.body.classList.contains("running") && state.ctx) runBarRefresh();   // its tabs' states
   }, delay);
 }
@@ -130,6 +136,9 @@ export async function connectEvents() {
     }
     if (e.kind !== "error" && e.kind !== "progress") refreshCounts();
     if (e.kind === "job" && e.state === "failed") labPoll();       // Activity's red count
+    if (e.kind === "node" && (e.event === "up" || e.event === "down")) { labPoll(); nodesChanged = true; }
+    if (e.kind === "paired") pairNote();                           // the Lab link's count of requests to pair
+    if (e.kind === "paired" && e.event === "requested") pairPrompt(e);
     if (e.kind === "progress") {
       document.querySelectorAll(`[data-prog="${CSS.escape(e.ref)}"]`).forEach((el) => { el.innerHTML = progHtml(e.progress); });
       return;
@@ -164,9 +173,9 @@ export async function connectEvents() {
 export const onLan = () => location.protocol === "https:";
 export const notPairedHtml = () => `<div class="panel pairnote"><h2 style="margin-top:0">This device isn't paired</h2>
   <p>To use wjtest from here, pair this device with the computer it runs on (${esc(location.hostname)}):</p>
-  <ol><li>On that computer, open wjtest's <strong>System</strong> page and choose <strong>Pair a device…</strong>
+  <ol><li>On that computer, open wjtest's <strong>Lab › Browsers</strong> and choose <strong>Pair a browser…</strong>
     (or run <code>wjtest pair</code>).</li><li>Scan the code it shows with this device's camera, or type the address under it.</li></ol>
-  <p class="muted">A code works once, for 10 minutes. Each paired device can be removed there again.</p></div>`;
+  <p class="muted">A code works once, for 10 minutes.</p></div>`;
 function deviceName() {
   const ua = navigator.userAgent;
   const what = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? (/Mobile/.test(ua) ? "Android phone" : "Android tablet")
@@ -181,7 +190,7 @@ async function pairFromLink() {
     headers: { "Content-Type": "application/json", "X-Wjtest-Origin": ORIGIN }, body: JSON.stringify({ code, name: deviceName() }) });
   if (!r.ok) {
     $main.innerHTML = `<div class="panel pairnote"><h2 style="margin-top:0">Pairing didn't work</h2><p>${esc(await r.text())}</p>
-      <p class="muted">Create a new code on the computer running wjtest (Settings › Paired devices › Pair a device…) and scan it again.</p></div>`;
+      <p class="muted">Create a new code on the computer running wjtest (Lab › Browsers › Pair a browser…) and scan it again.</p></div>`;
     return false;
   }
   const x = await r.json();
@@ -246,6 +255,8 @@ export async function init() {
   setInterval(labPoll, 15000);
   errorsPoll();
   setInterval(errorsPoll, 60000);
+  pairNote();
+  setInterval(pairNote, 60000);
   agentsPoll();
   setInterval(agentsPoll, 5000);
   copiesPoll();
@@ -418,11 +429,11 @@ export function start() {
         tos = tos.filter((w) => hubEngs[w]?.applevirt && hubEngs[w].applevirt.state !== "unsupported");
         if (!tos.length) {
           await dialog(`Copy ${d.cwhat}`, `<p style="margin-top:0">There's no other Mac to copy it to: macOS VMs run only on Macs with Apple silicon.
-          A Mac this computer is paired with shows here (Settings › Remote computers).</p>`, { submit: "", closeX: true });
+          A Mac this computer is paired with shows here (Lab).</p>`, { submit: "", closeX: true });
           return;
         }
       }
-      const opt = (w) => `<option value="${esc(w || "here")}">${esc(w || `${state.info?.node || "this computer"} (this computer)`)}</option>`;
+      const opt = (w) => `<option value="${esc(w || "here")}">${esc(w || `${state.info?.name || "this computer"} (this computer)`)}</option>`;
       const f = await dialog(`Copy ${d.cwhat}`, `<p class="muted" style="margin-top:0">From ${whereName(from)}. What it stands on goes first where the other computer lacks it;
       stopped half-way, copying again carries on. ${d.copyunit === "vm" ? "There it's kept (persistent)." : ""}</p>
       ${field("To", `<select name="to">${tos.map(opt).join("")}</select>`)}
@@ -496,8 +507,8 @@ export function start() {
     if (d.href) { location.hash = d.href; return; }
     if (d.openurl) { window.open(d.openurl, "_blank", "noopener"); return; }
     if (d.addnodedlg) { try { await addNodeDialog(); } catch (e) { toast(e.message, true); } return; }
-    if (d.rmnode || d.ncancel || d.pallow || d.pdeny || d.pcode || d.pcodecancel || d.prename || d.punpair || d.plimits
-      || d.nrestart || d.nupdate || d.nupdatenow || d.nrestartforce) { await nodeAction(d); return; }
+    if (d.labaccess || d.labvisible !== undefined || d.rmnode || d.ncancel || d.pallow || d.pdeny || d.pcode || d.pcodecancel || d.prename || d.punpair || d.plimits
+      || d.nrestart || d.nupdate || d.nupdateall || d.nupdatenow || d.nrestartforce) { await nodeAction(d); return; }
     if (d.add) { await addMachine(d.add === "1"); return; }
     if (d.act) {
       const job = await act(d.act, d.label, b);
@@ -530,6 +541,24 @@ export function start() {
         toast(w.error ? `${d.hwwidget}: ${w.error}` : `${d.hwwidget}: the widget is ${!w.installed ? "not installed"
           : w.running ? "running" : "installed, not running"}${w.at_login ? ", starts at login" : ""}${w.qt ? "" : "; no Qt for Python there"}`, !!w.error);
       } catch (e) { toast(e.message, true); }
+    } else if (d.hedetail) {
+      await hostEnvDetails(d.hedetail);
+    } else if (d.keptdetail) {
+      await keptDeviceDetails(d.keptdetail);
+    } else if (d.phdetail) {
+      await phoneDetails(d.phdetail);
+    } else if (d.startdev !== undefined) {
+      await startDeviceDialog(Number(d.startdev) || 0);
+    } else if (d.startkept) {
+      const m = /^android-(\d+)(?::([a-z0-9-]+))?$/.exec(d.keptdevice || "");
+      startDevice(m ? Number(m[1]) : 0, m?.[2] || "", state.where, d.startkept, d.keptenv || "");
+    } else if (d.phset) {
+      try {
+        await api(`/phones/${encodeURIComponent(d.phset)}`, { method: "PATCH", body: { [d.phkey]: d.phval === "1" } });
+        route();
+      } catch (e) { toast(e.message, true); }
+    } else if (d.addhostenv) {
+      await addHostEnv(d.addhostenv === "1" ? "" : d.addhostenv);
     } else if (d.hwtest) {
       const el = document.querySelector(`[data-health="${CSS.escape(d.hwtest)}"]`);
       if (el) el.innerHTML = '<span class="muted">checking…</span>';
@@ -552,10 +581,21 @@ export function start() {
         // From its own form: back to Start's list; elsewhere, the page again.
         if (location.hash.includes("/start/recipe/")) location.hash = link("start/recipes"); else route(); }
       catch (e) { toast(e.message, true); }
+    } else if (d.licaccept) {
+      if (await acceptLicence(d.licaccept) && location.hash.includes("settings/licences")) route();
+    } else if (d.licwithdraw) {
+      await withdrawLicence(d.licwithdraw);
+      route();
     } else if (d.runagain) {
       try {
         const job = await api(`/runs/${d.runagain}/again`, { method: "POST", body: { latest: d.latest === "1" } });
         toast(`started (${job.id})`);
+        location.hash = link(`job/${job.id}`);
+      } catch (e) { toast(e.message, true); }
+    } else if (d.runrebuild) {
+      try {
+        const job = await api(`/runs/${d.runrebuild}/rebuild`, { method: "POST" });
+        toast(`rebuilding (${job.id})`);
         location.hash = link(`job/${job.id}`);
       } catch (e) { toast(e.message, true); }
     } else if (d.runstop) {

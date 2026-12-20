@@ -71,7 +71,7 @@ wjtest machine remove debian-13-xfce            # the definition only
 wjtest machine remove debian-13-xfce --images   # its images, layers and VMs too (refused while one runs)
 ```
 
-### A quick custom machine
+### A custom machine without a blueprint
 
 For a cloud image that no blueprint covers, without writing a blueprint:
 
@@ -221,7 +221,8 @@ wjtest term --on mac1/macos-27/installtest                           # a named V
   computers' VMs over the shell's SSH connection. Over SSH (sshfs; SSHFS-Win on Windows) a file
   changed here reads as it is now, and a file new or gone here shows within a second. A named Windows VM gets `W:` when it starts;
   coming back to it while it runs from another folder maps that one as `X:`. `--copy` copies it in
-  instead. When the shell ends, a folder still in use is unmounted by force, and `term` names the
+  instead; `--no-map` brings no folder (the shell starts in the VM user's home). An AI agent's
+  terminal brings the folder only with `--map` or `--copy`. When the shell ends, a folder still in use is unmounted by force, and `term` names the
   programs that held it (they're left in a folder that's gone): start programs that should
   outlast the shell from another folder (`cd ~ && ...`).
 - **A macOS VM** has the folder at `~/work/<name>`, mapped the way `--map` says:
@@ -540,14 +541,14 @@ resolved here; `node/<alias>` is resolved by that node, with its own aliases.
 
 wjtest's VMs sign in as `tester`, and its password is `tester` unless another is chosen.
 It keeps out people at a machine's screen or on its network (a bridged VM, a shared computer);
-whoever can run wjtest gets in anyway, with wjtest's SSH key. Containers have no password;
+anyone who can run wjtest can still log in, with wjtest's SSH key. Containers have no password;
 physical machines keep their own account.
 
 The password that applies to a machine is, in order:
 
 1. **its own choice**: **Sign-in…** in its menu: tester, random (made for it and kept), or its
    own password;
-2. **this computer's**: Settings › Access › Policies › **tester's password**: tester, custom,
+2. **this computer's**: Lab › Policies › **tester's password**: tester, custom,
    or random per machine (`[guests] password`);
 3. **tester**.
 

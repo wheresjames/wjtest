@@ -16,6 +16,31 @@
 #   check = "x --version"  run after the build: failing fails it
 #   size = "about 1 GB"  a hint the list shows
 #   license = "https://..."   a license whoever picks it should check: a warning, with license_note
+#   accept = "<id>"      a licence it can't be installed without (recipes/licenses.toml): its
+#                        layer is built only once a person has accepted it on this computer (asked
+#                        when it's first needed, or wjtest licenses accept <id>)
+#   fetched_by = "..."   a script with no url of its own: what downloads (and checks) what it
+#                        installs, e.g. sdkmanager with the pinned android-sdk's tools
+#   versions = [...]     the versions it can have (android-emulator=34 picks one), newest first;
+#                        `version` is the one it has when none is asked for. version_names =
+#                        { "34" = "Android 14" }: how each reads
+#
+# On a host (environments on this computer or a node, kept in a folder of wjtest's), packages come
+# from conda-forge, installed by the pinned micromamba (toolsets.py's conda families):
+#   conda = [...]          conda-forge's names, on every host system; left out: not on a host
+#   conda_<system> = [...] linux, macos, windows: that system's names instead ([]: not there)
+#   check_conda = "..."    the check there, when `check` names system paths (/usr/include)
+#   conda_path = [...]     folders inside the environment that go on PATH after its bin
+#                          (openjdk's lib/jvm/bin on macOS)
+#   [<id>.conda-<system>]  a download installed into the environment instead, by the user: its
+#                          script (host-*.sh, given PREFIX = opt/<id> in the environment),
+#                          version, url, sha256, arch, requires, conda (what the script needs
+#                          from conda-forge), path (relative to the environment), env ({prefix}:
+#                          the environment's folder; {data}: wjtest's data folder, for what
+#                          outlives an environment; {adb_port}: wjtest's adb server's port for
+#                          the user), check, accept; fetched_by = "sdkmanager" instead of url and
+#                          sha256 for what the script gets with a tool the environment has
+# Every name is looked up on each system by tools/check-toolsets --conda.
 #
 # On Windows and macOS VMs only [<id>.windows] and [<id>.macos] count: script, version, url,
 # arch_names, sha256, path, env, check, requires, note, size, license, license_note, restart (its script
@@ -25,6 +50,23 @@
 # Windows are PowerShell (.ps1), and install into C:\tools\<id>; macOS's are mac-*.sh, into /opt/<id>.
 # One with no url fetches what it installs its own way (mac-apple.sh, vcpkg's git clone, aqtinstall).
 # extra = { NAME = "value" }: more for its script (a second download and its sha256).
+#
+# A toolset that runs devices has [<id>.device] (mobile/drivers.py):
+#   driver = "android@1"   the driver that controls its devices, and the version of its contract
+#                          (what the driver expects of the environment and of `start`)
+#   make = "android-device.sh"   one of its scripts: makes a device of a preset, the default one
+#                          (the environment's own device) when the environment is built (its
+#                          script runs it, $MAKE, with the default preset's DEVICE, MEMORY, CPUS,
+#                          STORAGE, WIDTH, HEIGHT, DENSITY), another the first time it starts
+#   start = [...]          the command a device starts with ({avd}: its name; {read_only}: the
+#                          driver's word for a device that keeps nothing). The driver adds where its
+#                          device answers (android@1: -port, and -no-window when headless)
+#   overhead_mb            memory the device's program takes beside the device's own
+#   default = "phone"      the preset a device has when none is named
+#   [<id>.device.limits]   each preset field's [lowest, highest]
+#   [<id>.device.presets.<name>]   the built-in presets: label, note, and the driver's fields
+#                          (android: device, memory, cpus, storage, width, height, density).
+#                          A computer's own are config.toml's [android-devices.<name>]
 #
 # Listed in this order in the UI, under each `group` (a group's tools needn't be next to each other
 # here: this order is part of a layer's key, so moving one would build layers again).
@@ -39,6 +81,8 @@ dnf = ["gcc", "gcc-c++", "make"]
 zypper = ["gcc", "gcc-c++", "make"]
 pacman = ["base-devel"]
 apk = ["build-base"]
+conda = ["c-compiler", "cxx-compiler", "make"]
+conda_windows = []
 check = "cc --version"
 
 [c.macos]
@@ -53,6 +97,8 @@ note = "Apple's Command Line Tools: the newest, not fixed ones"
 label = "Clang and LLD"
 group = "Build tools"
 packages = ["clang", "lld"]
+conda = ["clang", "clangxx", "lld"]
+conda_windows = []
 check = "clang --version"
 
 [clang-tools]
@@ -63,18 +109,22 @@ dnf = ["clang-tools-extra"]
 zypper = ["clang-tools"]
 pacman = ["clang"]
 apk = ["clang-extra-tools"]
+conda = ["clang-tools"]
 check = "clang-format --version"
 
 [mold]
 label = "mold linker"
 group = "Build tools"
 packages = ["mold"]
+conda = ["mold"]
+conda_windows = []
 check = "mold --version"
 
 [cmake]
 label = "CMake"
 group = "Build tools"
 packages = ["cmake"]
+conda = ["cmake"]
 check = "cmake --version"
 
 [cmake.windows]
@@ -105,6 +155,7 @@ dnf = ["ninja-build"]
 zypper = ["ninja"]
 pacman = ["ninja"]
 apk = ["samurai"]
+conda = ["ninja"]
 check = "ninja --version"
 
 [ninja.windows]
@@ -129,12 +180,15 @@ check = "ninja --version"
 label = "Meson"
 group = "Build tools"
 packages = ["meson"]
+conda = ["meson"]
 check = "meson --version"
 
 [autotools]
 label = "Autotools"
 group = "Build tools"
 packages = ["autoconf", "automake", "libtool"]
+conda = ["autoconf", "automake", "libtool"]
+conda_windows = []
 check = "autoreconf --version"
 
 [pkg-config]
@@ -145,12 +199,14 @@ dnf = ["pkgconf-pkg-config"]
 zypper = ["pkgconf-pkg-config"]
 pacman = ["pkgconf"]
 apk = ["pkgconf"]
+conda = ["pkg-config"]
 check = "pkg-config --version"
 
 [ccache]
 label = "ccache"
 group = "Build tools"
 packages = ["ccache"]
+conda = ["ccache"]
 check = "ccache --version"
 
 [git]
@@ -161,6 +217,7 @@ dnf = ["git"]
 zypper = ["git"]
 pacman = ["git"]
 apk = ["git"]
+conda = ["git"]
 check = "git --version"
 
 [git.windows]
@@ -191,6 +248,7 @@ dnf = ["python3", "python3-pip"]
 zypper = ["python3", "python3-pip"]
 pacman = ["python", "python-pip"]
 apk = ["python3", "py3-pip"]
+conda = ["python", "pip"]
 check = "python3 -m pip --version"
 
 [python.windows]
@@ -222,6 +280,7 @@ dnf = ["nodejs", "npm"]
 zypper = ["nodejs-default", "npm-default"]
 pacman = ["nodejs", "npm"]
 apk = ["nodejs", "npm"]
+conda = ["nodejs"]
 check = "node --version && npm --version"
 
 [node.windows]
@@ -252,6 +311,7 @@ dnf = ["golang"]
 zypper = ["go"]
 pacman = ["go"]
 apk = ["go"]
+conda = ["go"]
 check = "go version"
 
 [go.windows]
@@ -281,6 +341,7 @@ dnf = ["cargo", "rust"]
 zypper = ["cargo", "rust"]
 pacman = ["rust"]
 apk = ["cargo", "rust"]
+conda = ["rust"]
 check = "cargo --version"
 
 [rust.windows]
@@ -314,6 +375,8 @@ dnf = ["java-devel", "maven"]             # the distribution's default JDK
 zypper = ["java-21-openjdk-devel", "maven"]
 pacman = ["jdk-openjdk", "maven"]
 apk = ["openjdk21-jdk", "maven"]
+conda = ["openjdk=21", "maven"]     # an LTS, as the other families have: Gradle lags the newest JDK
+conda_path = ["lib/jvm/bin"]          # macOS's openjdk: its programs there only (activation sets JAVA_HOME, not PATH)
 check = "javac -version && mvn -v"
 
 [java.windows]
@@ -350,6 +413,8 @@ dnf = ["gcc-gfortran"]
 zypper = ["gcc-fortran"]
 pacman = ["gcc-fortran"]
 apk = ["gfortran"]
+conda = ["fortran-compiler"]
+conda_windows = []
 check = "gfortran --version"
 
 [pipx]
@@ -360,6 +425,7 @@ dnf = ["pipx"]
 zypper = ["python3-pipx"]
 pacman = ["python-pipx"]
 apk = ["pipx"]
+conda = ["pipx"]
 check = "pipx --version"
 
 # ---- Environments --------------------------------------------------------------------------
@@ -375,6 +441,7 @@ group = "Environments"
 dnf = ["uv"]
 pacman = ["uv"]
 apk = ["uv"]
+conda = ["uv"]
 script = "uv.sh"
 github = "astral-sh/uv"
 version = "0.13.12"
@@ -433,10 +500,22 @@ sha256 = { amd64 = "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875
 path = ["/opt/micromamba/bin"]
 check = "micromamba --version"
 
+
+[micromamba.macos]
+script = "mac-micromamba.sh"
+version = "2.10.0-0"
+url = "https://github.com/mamba-org/micromamba-releases/releases/download/{version}/micromamba-osx-{arch}"
+arch = ["arm64"]
+arch_names = { arm64 = "arm64" }
+sha256 = { arm64 = "c547639f5caf742236641c362746abb4a3505774753ecd08fe341643670c4c01" }
+path = ["/opt/micromamba/bin"]
+check = "micromamba --version"
+
 [pixi]
 label = "pixi"
 group = "Environments"
 pacman = ["pixi"]
+conda = ["pixi"]
 script = "pixi.sh"
 github = "prefix-dev/pixi"
 tag_prefix = "v"
@@ -486,24 +565,32 @@ note = "builds what it installs: large and slow"
 label = "gdb, strace"
 group = "Debugging"
 packages = ["gdb", "strace"]
+conda = ["gdb", "strace"]
+conda_macos = []
+conda_windows = []
 check = "gdb --version && strace -V"
 
 [valgrind]
 label = "Valgrind"
 group = "Debugging"
 packages = ["valgrind"]
+conda = ["valgrind"]
+conda_macos = []
+conda_windows = []
 check = "valgrind --version"
 
 [cppcheck]
 label = "cppcheck"
 group = "Debugging"
 packages = ["cppcheck"]
+conda = ["cppcheck"]
 check = "cppcheck --version"
 
 [coverage]
 label = "lcov, gcovr"
 group = "Debugging"
 packages = ["lcov", "gcovr"]
+conda = ["lcov", "gcovr"]
 check = "lcov --version && gcovr --version"
 
 # ---- GUI libraries -------------------------------------------------------------------------
@@ -516,6 +603,7 @@ dnf = ["qt6-qtbase-devel"]
 zypper = ["qt6-base-devel"]
 pacman = ["qt6-base"]
 apk = ["qt6-qtbase-dev"]
+conda = ["qt6-main"]
 requires = ["pkg-config"]
 check = "pkg-config --exists Qt6Core"
 
@@ -576,6 +664,7 @@ dnf = ["gtk3-devel", "gtk4-devel"]
 zypper = ["gtk3-devel", "gtk4-devel"]
 pacman = ["gtk3", "gtk4"]
 apk = ["gtk+3.0-dev", "gtk4.0-dev"]
+conda = ["gtk3", "gtk4", "zlib", "expat"]   # zlib, expat: their .pc files, which gio and fontconfig require
 requires = ["pkg-config"]
 check = "pkg-config --exists gtk+-3.0 gtk4"
 
@@ -587,6 +676,7 @@ dnf = ["SDL2-devel"]
 zypper = ["libSDL2-devel"]
 pacman = ["sdl2-compat"]                 # SDL2 on SDL3, as Arch has it
 apk = ["sdl2-dev"]
+conda = ["sdl2"]
 requires = ["pkg-config"]
 check = "pkg-config --exists sdl2"
 
@@ -598,6 +688,8 @@ dnf = ["boost-devel"]
 zypper = ["boost-devel"]
 pacman = ["boost"]
 apk = ["boost-dev"]
+conda = ["libboost-devel"]
+check_conda = 'test -f "$CONDA_PREFIX/include/boost/version.hpp"'
 check = "test -f /usr/include/boost/version.hpp"
 size = "a few hundred MB"
 
@@ -675,6 +767,8 @@ dnf = ["poco-devel"]
 zypper = ["poco-devel"]
 pacman = ["poco"]
 apk = ["poco-dev"]
+conda = ["poco"]
+check_conda = 'test -f "$CONDA_PREFIX/include/Poco/Version.h"'
 check = "test -f /usr/include/Poco/Version.h"
 
 [poco.windows]
@@ -714,6 +808,8 @@ dnf = ["openmpi-devel"]
 zypper = ["openmpi5-devel"]
 pacman = ["openmpi"]
 apk = ["openmpi-dev"]
+conda = ["openmpi"]
+conda_windows = []
 
 # ---- Docs ----------------------------------------------------------------------------------
 
@@ -721,6 +817,7 @@ apk = ["openmpi-dev"]
 label = "Doxygen, Graphviz"
 group = "Packaging and docs"
 packages = ["doxygen", "graphviz"]
+conda = ["doxygen", "graphviz"]
 check = "doxygen --version && dot -V"
 
 # ---- Packaging -----------------------------------------------------------------------------
@@ -747,6 +844,9 @@ dnf = ["rpm-build", "rpmdevtools", "rpmlint"]
 zypper = ["rpm-build", "rpmlint"]
 pacman = ["rpm-tools"]
 apk = ["rpm"]
+conda = ["rpm-tools"]
+conda_macos = []
+conda_windows = []
 note_apt = "rpmbuild only"
 note_pacman = "rpmbuild only"
 note_apk = "rpmbuild only"
@@ -758,6 +858,8 @@ label = "NSIS: Windows installers (makensis)"
 group = "Packaging and docs"
 apt = ["nsis"]
 dnf = ["mingw32-nsis"]
+conda = ["nsis"]
+conda_macos = []                        # conda-forge's needs Windows (__win) there
 check = "makensis -VERSION"
 
 [nsis.windows]
@@ -807,6 +909,8 @@ apk = ["alpine-sdk"]
 [powershell]
 label = "PowerShell 7"
 group = "Build tools"
+conda = ["powershell"]
+check_conda = "pwsh -Version"
 
 [powershell.windows]
 script = "unpack.ps1"
@@ -852,3 +956,156 @@ sha256 = { amd64 = "1657e397f8dce1c2d2e3220007f9c9f882631882b9bec4608f7835e87dcd
 requires = ["winfsp"]
 check = '"C:\Program Files\SSHFS-Win\bin\sshfs.exe" -V'
 note = "SSHFS-Win, on WinFsp (its winfsp tool comes with it); GPLv3, installed from its own release"
+
+# ---- Android ---------------------------------------------------------------------------------
+# Google's SDK in /opt/android-sdk (ANDROID_HOME), shared by both. Installing it means accepting
+# Google's Android SDK licence: `accept` names a licence (recipes/licenses.toml) the user accepts
+# once on this computer. Until then a layer with it isn't built.
+
+[android-sdk]
+label = "Android SDK (command-line tools, platform-tools, a platform and build-tools)"
+group = "Languages"
+script = "android-sdk.sh"
+version = "17093898"
+url = "https://dl.google.com/android/repository/commandlinetools-linux-{version}_latest.zip"
+arch = ["amd64"]
+sha256 = { amd64 = "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3" }
+deps = { apt = ["unzip"], dnf = ["unzip"], zypper = ["unzip"], pacman = ["unzip"] }
+requires = ["java"]
+libc = "glibc"
+path = ["/opt/android-sdk/cmdline-tools/latest/bin", "/opt/android-sdk/platform-tools"]
+env = { ANDROID_HOME = "/opt/android-sdk", ANDROID_SDK_ROOT = "/opt/android-sdk" }
+check = "sdkmanager --version && adb version"
+size = "about 1 GB"
+accept = "android-sdk"
+license = "https://developer.android.com/studio/terms"
+license_note = "Google's Android SDK licence, accepted once on this computer when it's first needed."
+note = "command-line tools 24.0; Android 16 (API 36) platform and build-tools; Gradle adds what a project asks for"
+
+# On this computer (an environment on the host): Google's download installed by the user into the
+# environment's folder, its JDK conda-forge's (java), nothing of the computer's own SDK used.
+[android-sdk.conda-macos]
+script = "host-android-sdk.sh"
+version = "17093898"
+url = "https://dl.google.com/android/repository/commandlinetools-mac_{arch}-{version}_latest.zip"
+arch = ["arm64"]
+arch_names = { arm64 = "arm64" }
+sha256 = { arm64 = "ad8b5eb52d4c3138caa7cc23533d6ac2fb2768276c4c2ccf903965e89a39bb9a" }
+requires = ["java"]
+path = ["opt/android-sdk/cmdline-tools/latest/bin", "opt/android-sdk/platform-tools"]
+env = { ANDROID_HOME = "{prefix}/opt/android-sdk", ANDROID_SDK_ROOT = "{prefix}/opt/android-sdk", ANDROID_USER_HOME = "{data}/android/user", ANDROID_ADB_SERVER_PORT = "{adb_port}" }
+check = "sdkmanager --version && adb version"
+accept = "android-sdk"
+license = "https://developer.android.com/studio/terms"
+license_note = "Google's Android SDK licence, accepted once on this computer when it's first needed."
+
+[android-sdk.conda-linux]
+script = "host-android-sdk.sh"
+version = "17093898"
+url = "https://dl.google.com/android/repository/commandlinetools-linux-{version}_latest.zip"
+arch = ["amd64"]
+sha256 = { amd64 = "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3" }
+requires = ["java"]
+conda = ["unzip"]
+path = ["opt/android-sdk/cmdline-tools/latest/bin", "opt/android-sdk/platform-tools"]
+env = { ANDROID_HOME = "{prefix}/opt/android-sdk", ANDROID_SDK_ROOT = "{prefix}/opt/android-sdk", ANDROID_USER_HOME = "{data}/android/user", ANDROID_ADB_SERVER_PORT = "{adb_port}" }
+check = "sdkmanager --version && adb version"
+accept = "android-sdk"
+license = "https://developer.android.com/studio/terms"
+license_note = "Google's Android SDK licence, accepted once on this computer when it's first needed."
+
+[android-emulator]
+label = "Android emulator, with a device of an Android version (Linux VMs with KVM, or a host)"
+group = "Languages"
+script = "android-emulator.sh"
+version = "35"
+versions = ["36", "35", "34", "33"]          # the Android API levels; sdkmanager fetches each one's image
+version_names = { "36" = "Android 16", "35" = "Android 15", "34" = "Android 14", "33" = "Android 13" }
+fetched_by = "sdkmanager"
+arch = ["amd64"]
+requires = ["android-sdk"]
+libc = "glibc"
+path = ["/opt/android-sdk/emulator"]
+check = "emulator -version"
+size = "about 9 GB"
+accept = "android-sdk"
+license = "https://developer.android.com/studio/terms"
+license_note = "Google's Android SDK licence, accepted once on this computer when it's first needed."
+note = "the emulator and an x86_64 Google APIs image of its Android version (API 35 unless another is asked for), with a device (wjtest-<API>) and its snapshot; it runs in a VM through nested KVM, not in a container"
+
+[android-emulator.conda-macos]
+script = "host-android-emulator.sh"
+version = "35"
+fetched_by = "sdkmanager"
+arch = ["arm64"]
+requires = ["android-sdk"]
+path = ["opt/android-sdk/emulator"]
+env = { ANDROID_AVD_HOME = "{prefix}/opt/android-emulator/avd" }
+check = "emulator -version"
+accept = "android-sdk"
+license = "https://developer.android.com/studio/terms"
+license_note = "Google's Android SDK licence, accepted once on this computer when it's first needed."
+note = "the emulator and an arm64 Google APIs image of its Android version (API 35 unless another is asked for), with a device (wjtest-<API>) and its snapshot, in the environment; Apple's Hypervisor.framework"
+
+[android-emulator.conda-linux]
+script = "host-android-emulator.sh"
+version = "35"
+fetched_by = "sdkmanager"
+arch = ["amd64"]
+requires = ["android-sdk"]
+path = ["opt/android-sdk/emulator"]
+env = { ANDROID_AVD_HOME = "{prefix}/opt/android-emulator/avd" }
+check = "emulator -version"
+accept = "android-sdk"
+license = "https://developer.android.com/studio/terms"
+license_note = "Google's Android SDK licence, accepted once on this computer when it's first needed."
+note = "the emulator and an x86_64 Google APIs image of its Android version (API 35 unless another is asked for), with a device (wjtest-<API>) and its snapshot, in the environment; KVM (the user in the kvm group)"
+
+[android-emulator.device]
+driver = "android@1"
+make = "android-device.sh"
+start = ["emulator", "-avd", "{avd}", "{read_only}", "-no-audio", "-no-boot-anim", "-gpu", "swiftshader_indirect"]
+overhead_mb = 512
+default = "phone"
+
+# memory: at least what the emulator gives its screen (it raises less to 2560 MB for a phone's
+# screen, 4096 MB for a tablet's or a foldable's). width, height, density: 0, the definition's own.
+[android-emulator.device.limits]
+memory = [2560, 16384]
+cpus = [1, 16]
+storage = [2, 128]
+width = [0, 4096]
+height = [0, 4096]
+density = [0, 800]
+
+[android-emulator.device.presets.phone]
+label = "Phone"
+note = "Pixel 6: 1080 × 2400, 6.4 in. The environment's own device"
+device = "pixel_6"
+memory = 2560
+cpus = 4
+storage = 10
+
+[android-emulator.device.presets.small-phone]
+label = "Small phone"
+note = "720 × 1280, 4.65 in: layouts on a small screen"
+device = "small_phone"
+memory = 2560
+cpus = 2
+storage = 6
+
+[android-emulator.device.presets.tablet]
+label = "Tablet"
+note = "Pixel Tablet: 2560 × 1600, 10.95 in, landscape"
+device = "pixel_tablet"
+memory = 4096
+cpus = 4
+storage = 10
+
+[android-emulator.device.presets.foldable]
+label = "Foldable"
+note = "Pixel 9 Pro Fold: 2076 × 2152 open, 8 in"
+device = "pixel_9_pro_fold"
+memory = 4096
+cpus = 4
+storage = 10

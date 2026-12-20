@@ -10,7 +10,9 @@ from aiohttp import web
 from ...catalog import guests
 from ...host import hostos
 from ...catalog import layers
-from ..leases import Lease
+from ... import agents, ui
+from .. import devicelease
+from ..leases import ACTIVE, Lease, LeaseError
 from ..server import API, Busy, Daemon, Helpers, Refused, caller, number, physical_lease, session_env
 
 
@@ -29,6 +31,7 @@ class Routes:
         r.get(API + "/leases/{id}")(self.get_lease)
         r.post(API + "/leases/{id}/{action:heartbeat|extend|touch|unbind}")(self.lease_action)
         r.post(API + "/leases/{id}/pair")(self.pair)
+        r.post(API + "/leases/{id}/bind")(self.bind)
         r.delete(API + "/leases/{id}")(self.release)
 
 
@@ -42,9 +45,12 @@ class Routes:
     async def new_lease(self, request):
         body = await request.json()
         target = body.get("target", "")
-        if not target.startswith("qemu:"):
-            raise web.HTTPBadRequest(text="target: qemu:<guest> (containers are leased by their hold)")
         c = caller(request)
+        if devicelease.is_device(target):
+            lease = await device_lease(self.d, c, body)
+            return web.json_response(dict(lease.to_dict(time.time()), position=self.d.leases.position(lease)))
+        if not target.startswith("qemu:"):
+            raise web.HTTPBadRequest(text="target: qemu:<guest> or device:<device> (containers are leased by their hold)")
         ref = target.split(":", 1)[1]
         g = self.d._guest(ref)
         target = f"qemu:{g.name}{ref[len(guests.split_ref(ref)[0]):]}"     # an alias: the machine's own name
@@ -95,7 +101,15 @@ class Routes:
             info["share"] = str(path.resolve())
             if body.get("share_rw"):
                 info["share_rw"] = True
-        lease, ev = self.d.leases.request(target, c.user, mem_mb=self.d._mem(g), heartbeat=bool(body.get("heartbeat")),
+        # At least this much memory (an Android emulator in it needs more than the machine's
+        # own default): the VM starts with it, and the lease waits for it as for any other.
+        mem = self.d._mem(g)
+        if body.get("memory_mb"):
+            want = int(number(body["memory_mb"], "memory_mb"))
+            if want > mem:
+                mem = want
+                info["memory_mb"] = want
+        lease, ev = self.d.leases.request(target, c.user, mem_mb=mem, heartbeat=bool(body.get("heartbeat")),
                                           idle_s=idle, max_s=self.d.leases_max_s, info=info, limit=self.d.vm_limit(c))
         self.d._lease_events(ev)
         return web.json_response(dict(lease.to_dict(time.time()), position=self.d.leases.position(lease)))
@@ -120,6 +134,18 @@ class Routes:
         self.d._emit("lease", {"event": request.match_info["action"], "lease": lease.to_dict(time.time())})
         return web.json_response(lease.to_dict(time.time()))
 
+    async def bind(self, request):
+        """{serial}: the device a device lease's holder started (devicelease.bind)."""
+        lease = self.find(request)
+        self.need_holder(request, lease, lease.ref)
+        serial = str((await request.json()).get("serial") or "")
+        if not devicelease.is_device(lease) or devicelease.phone_serial(lease) or not serial:
+            raise web.HTTPBadRequest(text="bind: a device lease's emulator, {serial}")
+        if lease.state != ACTIVE:
+            raise Refused(f"{lease.id} is {lease.state}: {lease.reason or lease.waiting}")
+        devicelease.bind(self.d, lease, serial)
+        return web.json_response(lease.to_dict(time.time()))
+
     async def pair(self, request):
         """The holder hands input to another user (or takes it back: no user); the lease
         stays the holder's."""
@@ -138,7 +164,7 @@ class Routes:
         if held and not request.query.get("force"):
             raise Busy(f"{lease.ref} is held by {held.user} ({held.label}); force it to release anyway")
         before = set(self.d.jobs.tasks)
-        if request.query.get("force"):
+        if request.query.get("force") and not devicelease.is_device(lease):
             lease.info["no_stop"] = True
             self.d._stop_instance(lease, force=True)
         self.d._lease_events(self.d.leases.release(lease, request.query.get("reason", "released")))
@@ -147,6 +173,26 @@ class Routes:
         new = [j for j in self.d.jobs.tasks if j not in before
                and lease.ref in ((self.d.store.job(j) or {}).get("refs") or [])]
         return web.json_response({"lease": lease.to_dict(time.time()), "jobs": new})
+
+
+async def device_lease(d: Daemon, c, body: dict) -> Lease:
+    """A device lease (devicelease.ask), as POST /leases and POST /host-devices ask for one:
+    turned on here (Devices), and refused with the reason."""
+    d.engine_gate("devices", c.remote)
+    try:
+        lease, ev = devicelease.ask(d, c, body)
+    except agents.NotAllowed:
+        raise                                       # an agent's: refused as the guard says (403, refused)
+    except PermissionError as e:
+        raise web.HTTPForbidden(text=str(e)) from None
+    except LookupError as e:
+        raise web.HTTPNotFound(text=str(e)) from None
+    except (ValueError, ui.Fatal) as e:
+        raise web.HTTPBadRequest(text=str(e)) from None
+    except LeaseError as e:
+        raise Refused(str(e)) from None
+    d._lease_events(ev)
+    return lease
 
 
 def add(r: web.RouteTableDef, d: Daemon, h: Helpers) -> None:

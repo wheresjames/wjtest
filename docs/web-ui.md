@@ -16,18 +16,22 @@ page), opens repositories and web pages in fresh VMs, and shows every run's reco
 
 ### The header
 
-- **The tabs:** Machines, Running, Start, Activity and Blueprints. Those that don't fit move into
-  **More**. Running shows a count when something runs anywhere in the lab: tests, VMs
+- **The tabs:** what tests run on (Machines, Library, Lab), then the runs (Running, Activity),
+  and **Start** beside them as a button. When they don't fit, the labels go first (the icons stay),
+  then the Lab, Library, Activity and Running move into **More**, in that order; Machines and Start
+  stay. Library holds Blueprints, Environments and Toolsets, in a row of its own under the
+  header; the tab opens the one shown last. Running shows a count when something runs anywhere in the lab: tests, VMs
   running and image builds, on this computer and its nodes. Its tooltip gives each
   computer's.
 - **No computer picker.** Each page says which computer it's about. Machines has a group per
   computer in its sidebar (folded beyond three computers). Running, Start, Errors and
   Activity's "All" cover the whole lab. Activity's sidebar has a row of computers for one
-  computer's whole history; Settings' sidebar has a group per computer. Blueprints has a
+  computer's whole history; Settings' sidebar has a group per computer; the Lab shows this
+  computer or, from a node's card, that node. Blueprints has a
   computer selector in its header. What is done on a node's page goes there, through this computer's
   own daemon.
 - **The gear** opens [Settings](#settings).
-- **Sidebars:** Machines, Start, Activity, Blueprints and Settings have a sidebar on the left. Drag its
+- **Sidebars:** Machines, Start, Activity, the Library's pages and Settings have a sidebar on the left. Drag its
   right edge to widen or narrow it (double-click: back as it was; or focus it and use the
   arrow keys). Each page keeps its own width, in this browser.
 - **The error mark** appears when wjtest itself failed, with a count. It opens the Errors page.
@@ -50,7 +54,7 @@ bottom: hold it down until it fills. Space or Enter held down works too.
 
 A **!** beside a button explains a surprising effect: point at it, or tap it. A plain click on a button
 that must be held only says what it does. When someone else is using a VM, a message beside the button says so,
-with a red button that does it anyway.
+with a red button that overrides the hold.
 
 ### Machines
 
@@ -64,7 +68,9 @@ Beside the title of each engine's section (QEMU, Apple Virt, Docker, Physical) a
 **Enabled** (off: nothing starts on that engine here, from this computer or another) and
 **Remote access** (off: the computers paired with this one neither see nor use its machines).
 Only the computer itself turns them; on another computer's page they show its choice. A
-computer that keeps an engine to itself is marked *private* in the sidebar.
+computer that keeps an engine to itself is marked *private* in the sidebar. An engine turned
+off has its switches outlined in yellow, and *off* in the sidebar; its page still lists its
+machines and images as they are.
 
 - **Dashboard** (where the page opens): only what's in use now, from every engine: VMs
   running, building or waiting for a lease, containers running or images building, real
@@ -293,30 +299,135 @@ layer build under way or waiting its turn.
 
 The **Focus** layout hides the tabs along with the header.
 
-### Blueprints
+### Lab
 
-Every blueprint, in a sidebar with tabs for custom, VM and Docker ones; on the right, the
-picked blueprint's Files, Changes, Preview and Values, and its actions. On a narrow screen the
-details slide in over the list. See [Blueprints](blueprints.md#the-blueprints-page).
+The computers of the lab and how they are paired, in four tabs. **Add a computer…** is in the
+header of each; **Update all** on Overview updates every node this computer has control of that
+runs another version or code.
+
+**Overview** (`#/lab`): everything about pairing in one place: a map of three rows joined by
+lines, and the details of the card picked below it (`#/lab/node/<name>`, `#/lab/paired/<name>`).
+The header's **Lab** link counts the requests to pair waiting for an answer here, on every page;
+a new one opens a prompt on any other page, with its 6-digit code and **Allow**, **Allow with
+control** and **Deny** (**Later** leaves it in the Lab).
+On a wide window (1500 pixels or more) the page widens and the details sit beside the map or
+list, kept in view while it scrolls.
+
+- **Using this computer** (the top row): the computers paired with it, each with what it may do
+  here (**test**, **control**, or **paused**), and computers asking to pair (dashed).
+- **This computer** (the middle): whether remote access is on, and the address other computers
+  pair with.
+- **This computer uses** (the bottom row): its nodes, each online or unreachable, with what it
+  lets this computer do and whether it runs another version or code (**not 1.3.0**, **other
+  code**). A request this computer sent and that's not answered yet is dashed. A computer
+  paired both ways is shown once, among the nodes, marked ⇅.
+
+In each row, what needs a look comes first: a node that can't be reached, then one on other
+code, then one that paused this computer's access (above: a computer this one paused). With more
+than 8 computers in a row, the others are chips: the computer's dot, its name and a mark for
+what it may do (blue control, green test); the rest in its tooltip and its details.
+
+The lines run as in an organisation chart: a trunk from this computer to a rail along each row,
+the rows a row wraps into joined at their side, and a short drop to each card, so no line crosses
+a card however many there are. A drop's color says what the line does: blue for control, green
+for test, dashed amber for paused or waiting, dashed red for a node that can't be reached.
+
+**Map** and **List** switch the view (kept in the browser). The list is every computer of the
+map in one table, both ways round: its direction, what it may do, its state and its memory,
+problems first, sortable by name, direction or state; a computer using this one has its **Test**
+and **Control** switches in its row (one paired both ways too: what it may do here, beside what
+it lets this computer do); a row picked shows its details as a card does. With more than 8 computers, a **filter** looks through names, addresses and states
+(`unreachable`, `other code`, `paused`, `both ways`) on both. **Requests to pair** wait in a panel above
+the map, each with its 6-digit code: requests to this computer, and to the nodes it has control
+of (**Allow**, **Allow with control**, **Deny**), and this computer's own requests still waiting
+elsewhere (**Cancel**).
+
+The card picked shows:
+
+- **This computer** (when nothing else is picked): the **Allow remote access** switch;
+  **Make visible** (for 10 minutes: other computers on the network find it and may ask to
+  pair), or while it's visible its name, a countdown and **Stop**; a one-time **pairing code**
+  (with or without control) for scripts or an unattended computer; the certificate's
+  fingerprint; and the other tabs with what's in them. On a node's lab, a computer with control
+  of it makes it visible from here.
+- **A computer using it:** its **Test** and **Control** switches, **Limits…** (its own VMs at
+  once, kept VMs and storage, instead of the defaults), **Rename** and **Unpair**. Taking this
+  computer's own control of a node away is asked first.
+- **A node:** its state, version, memory, address and color (its dot); the nodes it uses;
+  **Its machines**; **Its lab** (the same page as that node sees it, changed here with control
+  of it; marked by a band of the node's color under the header and its name in the title, with
+  ← back to this computer's lab, that node picked); **Update wjtest** and **Restart wjtest**
+  (with control; see [Updating a node](sharing.md#updating-a-node)); **Remove**. With control
+  of it, the computers using it, with their switches.
+
+**Browsers** (`#/lab/browsers`): browsers on the local network (a phone, another computer)
+that open the computer's UI: the **Web UI on the local network** switch, **Pair a browser…** (a
+QR code for a phone's camera), and the browsers paired, each with **Remove**. They always have
+control of the screen. A node's are shown read-only.
+
+**Policies:** each engine on, for this computer only, or off; a terminal on this computer;
+updates from other computers; whether other computers see who's testing here; how long browser
+sessions last. Only the computer itself, or one with control of it, changes these.
+
+**Screen:** who may see and control the computer's own desktop, who has control now, and its VNC
+server (its status, and for computers with control its password).
+
+**Add a computer…** asks which way round. **Use another computer**: the computers visible on
+this network, scanned again every few seconds while the dialog is open (a node here already is
+marked, not picked); a click asks it. Or its address (another network, a VPN), or a pairing
+code made there. Asked, the dialog shows the 6-digit code to compare there, and closes once it's
+allowed; the request stays on the map until it's answered. A computer that has this one paired
+already is added again at once. **Let another computer use this one**: this computer is made
+visible, and its request shows on the Overview.
+
+### Library
+
+Three pages, laid out alike: a sidebar list with tabs, the one picked on the right. On a narrow
+screen the details slide in over the list.
+
+- **Blueprints:** every blueprint, with tabs for custom, VM and Docker ones; the picked one's
+  Files, Changes, Preview and Values, and its actions. See
+  [Blueprints](blueprints.md#the-blueprints-page).
+- **Environments:** this computer's environments, built in and custom, and three tabs for the
+  picked one. **Files:** its file (`environment.toml`: description, what it's built on, toolsets,
+  packages) beside an editor, read-only for a built-in one, and, read-only, the files of what
+  it's built on and of each of its toolsets (and those they bring). **Tools:** the same file as
+  fields and the tool picker; each choice rewrites the file, and an edit made in either tab is
+  kept in the other until it's saved. **Overview:** its tools, and the images, VMs and
+  computers it's on. **New…** and **Copy…** open the same tabs with a name to give it. See
+  [Containers](containers.md#this-computers-environments).
+- **Toolsets:** the tools environments are made of, built in and this computer's own, by group,
+  with a filter. The picked one has a line of what it is (the systems it goes on, its version,
+  the environments that have it) and two tabs. **Files:** its definition (`toolset.toml`) and
+  its scripts in a list beside an editor, read-only for a built-in one; one of this computer's
+  own is edited there (**Add a script…**, **Save**, **Discard edits**) and checked when saved.
+  **Overview:** how it's installed on each system (packages, its installer, or why not), its
+  versions, what it brings or can't be with, its licence, its check, and for one that runs
+  devices its driver, presets, limits and start command. **Copy…** makes one of this computer's
+  own from any toolset, **New…** from an empty one, in the same list and editor. **Review…**
+  shows all of one of this computer's own and accepts it as it is, which a build on this
+  computer needs. Only this computer's own user makes, changes, reviews or removes one: not
+  another computer, and not an AI agent. See
+  [Containers](containers.md#a-computers-own-toolsets).
 
 ### Settings
 
 The gear in the header. A sidebar of sections, each a page.
 
 **For this computer and this browser:**
-- **Remote computers:** the nodes this computer uses, and what each lets it do (test,
-  control, or paused). Add one by its address, or with a pairing code. A node this computer
-  has control of has **Update wjtest…** and **Restart wjtest…** in its
-  menu; see [Updating a node](sharing.md#updating-a-node). A node whose version isn't this
-  computer's is marked.
 - **Appearance:** the theme. Auto (light or dark, as the system is, and changing with it),
   Light or Dark. It's this browser's own choice, kept in it, and other tabs of the browser
   follow it.
+- **Licences:** licences some tools can't be installed without (Google's, for the Android
+  SDK), with whether each is accepted on this computer, **Accept…** and **Withdraw**. A run or
+  start that stopped for one shows **Review licence…** with its error. Only this computer's own
+  user accepts one here: another computer and an AI agent are refused. See
+  [Google's licence](mobile.md#googles-licence).
 
 **A group for each computer of the lab** (this one, then each node; folded beyond three):
 - **System:** the computer's name and wjtest's version, memory for VMs (capacity and what's
   in use), disk use (by kind and by machine), where wjtest's files are, its network
-  addresses, the host screen's settings, and the theme of its runs'
+  addresses, the desktop widget, and the theme of its runs'
   [reports](reports.md#themes) (light, dark or auto). Two clean-up buttons:
   - **Clean up downloads:** removes the downloads; built machines keep working.
   - **Remove unused images:** `wjtest image gc` (see [Cleaning up](machines.md#cleaning-up)).
@@ -330,22 +441,13 @@ The gear in the header. A sidebar of sections, each a page.
   `~/.local/share/wjtest/downloads/`), which images came from each, what deleting one means
   (the next build downloads it again), and **Delete**. Downloads in progress, and finished
   disk exports, are listed here too.
-- **Access:** turn remote access on and off, allow or deny requests to pair (each with its
-  6-digit code), and the paired computers, each with a **Test** and a **Control** switch,
-  **Limits…** (its own VMs at once, kept VMs and storage, instead of the defaults), Rename and
-  Unpair; a one-time pairing code for scripts. **Policies:** each engine on, for this computer
-  only, or off (as the switches on its Machines page), a terminal on this computer,
-  updates from other computers, whether other computers see who's testing here, and how long
-  browser sessions last; only the computer itself changes these. At its end, **Screen:** who may see
-  and control the computer's own screen, who has control now, and its VNC server (its status,
-  and for computers with control its password).
-- **Paired devices:** the UI on the local network, and the phones and computers paired with
-  it. They always have control of the screen.
 
 **Errors** is at the end: the same page as the header's error mark. See [Sharing and
 nodes](sharing.md).
 
-**Old addresses** (`#/downloads`, `#/node`, `#/sharing/…`, `#/settings/screen`) lead to their Settings section.
+**Old addresses** lead to where those pages are: `#/downloads` and `#/node` to Settings; `#/nodes`,
+`#/people`, `#/sharing/…` and `#/settings/access` to the Lab; `#/settings/screen` to its Screen tab;
+`#/settings/devices` and `#/lab/devices` to its Browsers tab.
 
 ### Errors
 
@@ -444,7 +546,7 @@ widget** row of Settings › System (**Start** / **Stop**, **start at login**, *
 Settings › System starts it on this computer's desktop even when wjtestd runs as a service:
 it takes the session's display from the logged-in desktop, so someone has to be logged in there.
 
-The widget is a small panel on the desktop, handy on computers used for testing. At a glance
+The widget is a small panel on the desktop, intended for computers used for testing. At a glance
 it says:
 
 ```

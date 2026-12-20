@@ -13,11 +13,16 @@ from wjtest.providers import container as cp
 def test_catalog_is_well_formed():
     keys = {"label", "group", "packages", "note", "check", "requires", "script", "version", "url", "arch_names", "sha256", "arch",
             "libc", "distros", "path", "env", "profile", "size", "deps", "github", "tag_prefix", "license", "license_note",
-            *toolsets.ALL_FAMILIES, *(f"note_{f}" for f in toolsets.FAMILIES)}
+            "accept", "fetched_by", "versions", "version_names", "conda", "check_conda", "conda_path", "device",
+            *(f"conda_{s}" for s in toolsets.CONDA.values()),
+            *toolsets.ALL_FAMILIES, *toolsets.CONDA, *(f"note_{f}" for f in toolsets.FAMILIES)}
     for tid, t in toolsets.catalog().items():
         assert toolsets.ID_RE.match(tid), tid
         assert t.get("label") and t.get("group"), tid
         assert set(t) <= keys, (tid, set(t) - keys)
+        # Versions it declares: its default among them, each named at most once.
+        if t.get("versions"):
+            assert str(t["version"]) in t["versions"] and set(t.get("version_names") or {}) <= set(t["versions"]), tid
         # Available somewhere, and every name a package name.
         assert any(toolsets.method(tid, f) for f in toolsets.ALL_FAMILIES), tid
         for f in toolsets.FAMILIES:
@@ -86,7 +91,11 @@ def test_every_installer_is_pinned():
         if not t.get("script"):
             continue
         assert (toolsets.SCRIPTS / t["script"]).is_file(), tid
-        assert t.get("version") and t.get("url") and t.get("check"), tid
+        assert t.get("version") and t.get("check"), tid
+        if t.get("fetched_by"):              # downloaded and checked by another tool (sdkmanager)
+            assert not t.get("url"), tid
+            continue
+        assert t.get("url"), tid
         sha = t["sha256"]
         for v in (sha.values() if isinstance(sha, dict) else [sha]):
             assert len(v) == 64 and int(v, 16) >= 0, (tid, v)
@@ -372,3 +381,78 @@ def test_the_updater_changes_only_that_tables_lines():
             if t.get(system):
                 assert u.FIND.get((tid, system)) or u.FIND.get((tid, "*")) or u.NOT_CHECKED.get(f"{tid}.{system}") \
                     or u.NOT_CHECKED.get(tid), (tid, system)
+
+
+def test_hosts_take_conda_forges_names_never_the_distributions():
+    for fam in toolsets.CONDA:
+        assert toolsets.packages("cmake", fam) == ["cmake"] and toolsets.method("cmake", fam) == "packages"
+        assert toolsets.packages("java", fam) == ["openjdk=21", "maven"]       # an LTS: Gradle lags the newest
+        # Packaged for distributions only (no conda names): not on a host.
+        assert toolsets.method("deb", fam) is None and toolsets.method("flatpak", fam) is None
+        assert all(toolsets.PACKAGE_RE.match(p) for t in toolsets.catalog() for p in toolsets.packages(t, fam) or [])
+
+
+def test_a_systems_own_conda_names_override_and_can_leave_it_out():
+    assert toolsets.packages("debug", "conda-linux") == ["gdb", "strace"]
+    assert toolsets.method("debug", "conda-macos") is None and toolsets.method("c", "conda-windows") is None
+    assert "not on conda-windows" in toolsets.why_not("c", "conda-windows")
+
+
+def test_a_host_plan_has_conda_checks_and_no_opt_paths():
+    p = toolsets.plan(["c", "uv", "boost"], "conda-linux")
+    assert p.packages == ["c-compiler", "cxx-compiler", "make", "uv", "libboost-devel"] and not p.steps
+    assert not p.path and not p.profile and not p.env
+    assert toolsets.plan(["java"], "conda-macos").path == ["lib/jvm/bin"]     # inside the environment
+    checks = dict(p.checks)
+    assert checks["c"] == "cc --version" and "$CONDA_PREFIX/include/boost" in checks["boost"]
+    assert checks["uv"] == "uv --version"
+    # A version asked for: conda's match spec.
+    assert toolsets.plan(["cmake=3.30.*"], "conda-linux").packages == ["cmake=3.30.*"]
+
+
+def test_conda_names_leave_linux_layers_as_they_were(monkeypatch):
+    from wjtest.containers import envs
+    conda = {k for t in toolsets.catalog().values() for k in t if k.startswith(("conda", "check_conda"))}
+    assert {"conda", "conda_macos", "conda_windows", "check_conda", "conda_path"} <= conda
+
+    def specs():
+        return {(f, tid): envs.spec({"toolsets": [tid]}, f, "", "amd64") for f in toolsets.FAMILIES for tid in toolsets.catalog()
+                if toolsets.method(tid, f) and not toolsets.why_not(tid, f, "", "amd64")}
+    now = specs()
+    without = {tid: {k: v for k, v in t.items() if k not in conda} for tid, t in toolsets.catalog().items()}
+    monkeypatch.setattr(toolsets, "catalog", lambda: without)
+    assert now and specs() == now
+
+
+def test_the_host_family_is_this_computers_system(monkeypatch):
+    from wjtest.host import hostos
+    monkeypatch.setattr(hostos, "WINDOWS", False)
+    monkeypatch.setattr(hostos, "MACOS", True)
+    assert toolsets.host_family() == "conda-macos"
+    monkeypatch.setattr(hostos, "MACOS", False)
+    assert toolsets.host_family() == "conda-linux"
+
+
+def test_host_tables_are_pinned_complete_and_in_the_environment():
+    """[<id>.conda-<system>]: a download installed into an environment on a host, by the user."""
+    seen = 0
+    for tid, t in toolsets.catalog().items():
+        for family in toolsets.CONDA:
+            e = t.get(family)
+            if e is None:
+                continue
+            seen += 1
+            assert set(e) <= {"script", "version", "url", "arch_names", "sha256", "arch", "requires", "conda", "path", "env",
+                              "check", "note", "accept", "license", "license_note", "fetched_by"}, (tid, family)
+            assert e["script"].startswith("host-") and (toolsets.SCRIPTS / e["script"]).is_file(), tid
+            # A download is pinned; what a tool of the environment fetches (sdkmanager) isn't one.
+            assert e["version"] and e["check"] and (e.get("fetched_by") or set(e["sha256"]) == set(e["arch"])), tid
+            assert all(not p.startswith("/") for p in e.get("path", [])), tid               # inside the environment
+            assert all(str(v).startswith(("{prefix}", "{data}", "{adb_port}")) for v in (e.get("env") or {}).values()), tid
+            p = toolsets.plan([tid], family, "", e["arch"][0])
+            st = next(s for s in p.steps if s.id == tid)
+            assert st.env["PREFIX"] == f"opt/{tid}" and (e.get("fetched_by") or st.env["SHA256"])
+            assert toolsets.script_files(p)["host-lib.sh"]
+    assert seen
+    assert toolsets.plan(["android-sdk"], "apt", "", "amd64").steps[0].env["PREFIX"] == "/opt/android-sdk"
+    assert toolsets.needs_licences(["android-sdk"], "conda-macos") == ["android-sdk"]

@@ -348,16 +348,18 @@ class _HostClient:
         return self.info
 
 
-@pytest.mark.parametrize("flag", ["--keep", "--copy", "--root", "--desktop"])
+@pytest.mark.parametrize("flag", ["--keep", "--root", "--desktop"])
 def test_a_node_shell_takes_no_lease_options(monkeypatch, flag):
     _node_here(monkeypatch)
     with pytest.raises(ui.Fatal, match=flag):
         termcmd.run(["--on", "pi", flag])
 
 
-def test_a_node_shell_asks_its_wjtestd_and_says_what_it_refuses(monkeypatch):
+def test_a_node_shell_asks_its_wjtestd_and_says_what_it_refuses(monkeypatch, tmp_path):
     from wjtest import client
     _node_here(monkeypatch)
+    monkeypatch.setenv("HOME", str(tmp_path))           # from the home folder: no folder goes along
+    monkeypatch.chdir(tmp_path)
     sessions = []
     monkeypatch.setattr(termcmd, "host_session", lambda c, path, q, label: sessions.append((path, q)) or 7)
     info = {"allowed": True, "user": "rpi", "shells": ["sh"], "cmd": True}
@@ -374,6 +376,41 @@ def test_a_node_shell_asks_its_wjtestd_and_says_what_it_refuses(monkeypatch):
     info.update(allowed=False, why="a terminal on pi is for its admins")
     with pytest.raises(ui.Fatal, match="for its admins"):
         termcmd.run(["--on", "pi"])
+
+
+def test_a_node_shell_takes_the_folder_only_when_asked(monkeypatch, tmp_path):
+    import contextlib
+    from wjtest import client
+    _node_here(monkeypatch)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    proj = tmp_path / "notes"
+    proj.mkdir()
+    monkeypatch.chdir(proj)
+    sessions, brought = [], []
+    monkeypatch.setattr(termcmd, "host_session", lambda c, path, q, label: sessions.append((path, q)) or 0)
+
+    @contextlib.contextmanager
+    def folder(c, node, here, copy=False):
+        brought.append((node, here, copy))
+        yield "/var/lib/wjtest/state/term-folders/notes-ab12cd"
+    monkeypatch.setattr(termcmd, "NodeFolder", folder)
+    info = {"allowed": True, "user": "rpi", "shells": ["sh"], "cmd": True, "folder": True}
+    monkeypatch.setattr(client, "Client", lambda layout: _HostClient(info))
+    assert termcmd.run(["--on", "pi", "--", "uptime"]) == 0              # by default: a plain shell, in its home
+    assert brought == [] and sessions[-1][1] == {"exit": "1", "cmd": "uptime"}
+    assert termcmd.run(["--on", "pi", "--map", "--", "wjtest", "test"]) == 0
+    assert brought == [("pi", proj, False)]
+    assert sessions[-1][1] == {"exit": "1", "cmd": "wjtest test", "cwd": "/var/lib/wjtest/state/term-folders/notes-ab12cd"}
+    assert termcmd.run(["--on", "pi", "--copy"]) == 0 and brought[-1] == ("pi", proj, True)
+    with pytest.raises(ui.Fatal, match="for a macOS VM"):
+        termcmd.run(["--on", "pi", "--map", "nfs"])
+    info.pop("folder")                                                  # an older wjtestd there
+    with pytest.raises(ui.Fatal, match="older"):
+        termcmd.run(["--on", "pi", "--map"])
+    assert termcmd.run(["--on", "pi"]) == 0                             # a plain shell it still opens
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ui.Fatal, match="cd into the folder"):
+        termcmd.run(["--on", "pi", "--copy"])
 
 
 def test_a_physical_machine_on_a_node_points_at_its_shell():
@@ -734,3 +771,54 @@ def test_a_terminals_command_has_the_pty_as_its_terminal():
     assert asyncio.run(run(ptys.with_ctty(probe)))[1].strip() == "has-tty"
     rc, out = asyncio.run(run(ptys.with_ctty(["wjtest-no-such-command"])))
     assert rc == 127 and "wjtest-no-such-command" in out
+
+
+def test_a_folder_on_a_node_hides_what_the_project_excludes(tmp_path):
+    from wjtest.cli import termcmd
+    (tmp_path / "wjtest.toml").write_text('[project]\nname = "p"\nexclude = ["/keys/", "nohup.out"]\n')
+    (tmp_path / "app").mkdir()
+    hidden = termcmd._hidden_in(tmp_path)
+    assert hidden("keys/") and hidden("keys/release.keystore") and hidden("nohup.out") and not hidden("app/")
+    sub = termcmd._hidden_in(tmp_path / "app")            # from a subfolder: the project's paths still
+    assert sub("nohup.out") and not sub("main.c")
+    (tmp_path / "wjtest.toml").write_text('[project]\nname = "p"\n')
+    hidden = termcmd._hidden_in(tmp_path)
+    assert hidden is None or not hidden("keys/release.keystore")
+
+
+def test_a_node_that_refuses_the_folder_is_said_not_crashed(monkeypatch, tmp_path):
+    """The node's answer ends the connection before the folder is used: its reason, whether or
+    not the connection's loop has closed by then."""
+    import asyncio
+    folder = termcmd.NodeFolder(None, "pi", tmp_path)
+
+    def run(query):
+        async def main():
+            folder.loop, folder.stop = asyncio.get_running_loop(), asyncio.Event()
+            folder.result["error"] = "sshfs isn't installed on pi"
+        asyncio.run(main())                                 # its loop closed, as after the node's answer
+        folder.ready.set()
+    monkeypatch.setattr(folder, "_run", run)
+    with pytest.raises(ui.Fatal, match="sshfs isn't installed on pi"):
+        folder.__enter__()
+
+
+def test_the_folder_goes_along_as_asked_and_an_agent_asks(monkeypatch):
+    from wjtest import agents
+    mode = lambda *argv: termcmd.folder_mode(termcmd.parse(["--on", "x", *argv])[0], "map")  # noqa: E731
+    assert mode() == "map" and mode("--copy") == "copy" and mode("--no-map") == "none" and mode("--map") == "map"
+    assert termcmd.parse(["--on", "x", "--map", "sync"])[0].map == "sync"
+    assert termcmd.folder_mode(termcmd.parse(["--on", "x"])[0], "none") == "none"      # a node's default
+    with pytest.raises(ui.Fatal, match="one of them"):
+        mode("--copy", "--no-map")
+    with pytest.raises(SystemExit):
+        termcmd.parse(["--on", "x", "--map", "ftp"])
+    monkeypatch.setattr(agents, "current", lambda: "claude-code")
+    assert mode() == "none"                                             # an agent: only when it asks
+    assert mode("--map") == "map" and mode("--copy") == "copy"
+
+
+def test_a_container_without_the_folder_is_never_the_one_with_it(tmp_path):
+    with_it = termcmd.container_name("debian-13-xfce", "wjtest/debian-13-xfce", tmp_path / "notes")
+    without = termcmd.container_name("debian-13-xfce", "wjtest/debian-13-xfce", tmp_path / "notes", bare=True)
+    assert with_it != without and without.startswith("wjtest-debian-13-xfce-term-notes-nomap-")

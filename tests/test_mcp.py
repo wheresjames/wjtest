@@ -6,6 +6,8 @@ import json
 import sys
 import time
 
+import pytest
+
 from wjtest.cli import mcpserver
 
 PNG = b"\x89PNG\r\n\x1a\nfake"
@@ -61,7 +63,7 @@ def test_the_handshake_and_the_tools(tmp_path):
     assert init["protocolVersion"] == "2025-06-18" and init["serverInfo"]["name"] == "wjtest" and "tools" in init["capabilities"]
     assert got[5]["result"]["protocolVersion"] == mcpserver.VERSIONS[-1]          # one it doesn't speak: its newest
     names = {t["name"] for t in got[2]["result"]["tools"]}
-    assert {"wjtest_guide", "wjtest_run", "wjtest_shot", "wjtest_click", "wjtest_wait", "wjtest_command"} <= names
+    assert {"wjtest_guide", "wjtest_run", "wjtest_shot", "wjtest_click", "wjtest_wait", "wjtest_app", "wjtest_command"} <= names
     assert all(t["inputSchema"]["type"] == "object" for t in got[2]["result"]["tools"])
     assert got[3]["result"] == {} and got[4]["error"]["code"] == -32601
 
@@ -108,7 +110,29 @@ def test_the_guide_is_short():
     g = mcpserver.guide_data(d)
     assert g["containers"] == {"built": ["x"], "not built (built on first use)": ["g"], "desktop, no screen (use a VM)": ["g"]}
     assert g["environments"] == {"go": "git go", "qt": "qt6 (on debian-13)"}
-    assert g["machines"] == [{"name": "m", "built": True}] and "made" not in g
+    assert g["machines"] == [{"name": "m", "built": True}] and "made" not in g and "android" not in g
+    d["android"] = {"versions": ["android-35"], "running": [], "phones": [{"ref": "host/galaxy", "model": "Samsung", "held_by": ""}],
+                    "kept": []}
+    assert mcpserver.guide_data(d)["android"] == {"versions": ["android-35"], "phones": d["android"]["phones"]}
+
+
+def test_an_apps_tool_is_wjtest_android():
+    a = mcpserver.argv_for
+    ref = "host/emulator-5600"
+    assert a("wjtest_app", {"ref": ref, "action": "install", "apk": "build/app.apk"}, "") == \
+        ["android", "install", ref, "build/app.apk"]
+    assert a("wjtest_app", {"ref": ref, "action": "start", "package": "com.example.app"}, "") == \
+        ["android", "start", ref, "com.example.app"]
+    assert a("wjtest_app", {"ref": ref, "action": "start", "package": "com.example.app", "activity": ".Main"}, "") == \
+        ["android", "start", ref, "com.example.app", ".Main"]
+    assert a("wjtest_app", {"ref": ref, "action": "stop", "package": "com.example.app"}, "") == \
+        ["android", "stop", ref, "com.example.app"]
+    assert a("wjtest_app", {"ref": ref, "action": "log", "package": "com.example.app", "lines": 50}, "") == \
+        ["android", "log", ref, "com.example.app", "--lines", "50"]
+    assert a("wjtest_app", {"ref": ref, "action": "log"}, "") == ["android", "log", ref]
+    for bad in ({"action": "install"}, {"action": "start"}, {"action": "uninstall", "package": "p"}):
+        with pytest.raises(ValueError):
+            a("wjtest_app", {"ref": ref, **bad}, "")
 
 
 def test_what_each_tool_asks_wjtest():
@@ -155,6 +179,9 @@ def test_pictures_are_smaller_and_clicks_are_their_pixels():
     assert a("wjtest_shot", {"ref": "c", "window": "Gedit"}, "s.png")[-4:] == ["--window", "Gedit", "--max-size", str(mcpserver.MAX_SIZE)]
     assert a("wjtest_type", {"ref": "c", "text": "ü", "in_session": True}, "") == ["type", "c", "ü", "--in-session"]
     assert a("wjtest_desktop", {"target": "debian-13-xfce", "command": "xterm"}, "")[-1] == "xterm >/tmp/wjtest-app.log 2>&1 &"
+    assert "--no-map" in a("wjtest_desktop", {"target": "debian-13-xfce", "command": "xterm"}, "")      # no folder unless asked
+    assert "--copy" in a("wjtest_desktop", {"target": "debian-13-xfce", "command": "./app", "folder": "copy"}, "")
+    assert "--map" in a("wjtest_desktop", {"target": "debian-13-xfce", "command": "./app", "folder": "map"}, "")
     # what elements and find say, as the picture's pixels
     e = mcpserver.as_picture([{"x": 200, "y": 150, "width": 40, "height": 20, "cx": 220, "cy": 160}], last)[0]
     assert (e["x"], e["y"], e["cx"], e["cy"], e["width"]) == (50, 50, 60, 55, 20)

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sys
 
-import argparse
 
 from .. import config
 from ..catalog import guests, layers, machines
@@ -104,7 +103,7 @@ def machine(rest: list[str], layout: config.Layout, *, local: bool = False) -> i
     if sub == "password":
         return password(args, layout)
     if sub == "list":
-        p = argparse.ArgumentParser(prog="wjtest machine list")
+        p = util.Parser(prog="wjtest machine list")
         p.add_argument("--node", metavar="NAME", help="another computer's machines (a node's name, as wjtest node list shows)")
         a = p.parse_args(args)
         return list_node_machines(a.node, layout) if a.node and a.node != "local" else list_machines(layout)
@@ -113,7 +112,7 @@ def machine(rest: list[str], layout: config.Layout, *, local: bool = False) -> i
             ui.die("wjtest machine show <name>")
         return show(args[0], layout)
     if sub == "add":
-        p = argparse.ArgumentParser(prog="wjtest machine add")
+        p = util.Parser(prog="wjtest machine add")
         p.add_argument("entry", nargs="?", help="a blueprint (wjtest blueprint list), or custom")
         p.add_argument("--blueprint", help="the blueprint to make it from (the same as naming it first)")
         p.add_argument("--desktop")
@@ -171,7 +170,7 @@ def machine(rest: list[str], layout: config.Layout, *, local: bool = False) -> i
             return 0
         return _builder(local)(["vm", "create", name], layout)
     if sub == "remove":
-        p = argparse.ArgumentParser(prog="wjtest machine remove")
+        p = util.Parser(prog="wjtest machine remove")
         p.add_argument("name")
         p.add_argument("--images", action="store_true", help="also delete its images, layers and instances")
         a = p.parse_args(args)
@@ -313,6 +312,10 @@ def image(rest: list[str], layout: config.Layout) -> int:
             for path, why in layers.gc(layout, name, dry_run=dry):
                 total += 1
                 ui.log(f"{'would remove' if dry else 'removed'} {path} ({why})")
+        from .. import hostenvs                      # environments on this computer: the same rule
+        for path, why in hostenvs.gc(layout, dry_run=dry):
+            total += 1
+            ui.log(f"{'would remove' if dry else 'removed'} {path} ({why})")
         if not total:
             ui.log("nothing to remove")
         return 0
@@ -382,6 +385,8 @@ def target_items(proj: Project, layout: config.Layout) -> tuple[list[tuple[dict,
         if not fits:
             missing.append(w)
     items += [(machine_row(n, proj, layout), n) for n in names]
+    from ..mobile import projectapp
+    items += [(projectapp.target_row(d, layout, proj), d) for d in projectapp.project_devices(proj)]
     return items, missing
 
 
@@ -397,7 +402,8 @@ def print_targets(rows: list[dict], numbered: bool = False) -> None:
     wi = len(str(len(rows))) + 2 if numbered else 0
     nums = {id(r): i for i, r in enumerate(rows, 1)}
     first = True
-    for kind, title, on in (("container", "Containers", "IMAGE"), ("machine", "Machines", "ON")):
+    for kind, title, on in (("container", "Containers", "IMAGE"), ("machine", "Machines", "ON"),
+                            ("device", "Android devices", "ON")):
         part = [r for r in rows if r["kind"] == kind]
         if not part:
             continue

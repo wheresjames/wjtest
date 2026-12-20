@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..agent.image import Image, changed_fraction
+from .. import util
 
 TOKEN = re.compile(r"<([^<>]+)>")
 MODS = {"s": "shift", "shift": "shift", "cmd": "cmd", "ctrl": "ctrl", "alt": "alt", "opt": "alt", "option": "alt"}
@@ -218,10 +219,9 @@ class Runner:
 def main(argv: list[str] | None = None) -> int:
     """python -m wjtest.screen.keyseq <vnc.sock> <recipe.toml> [--from N] [--shots DIR] [--keys K]
     [--set name=value]...: for writing recipes against a guest at the screen in question."""
-    import argparse
 
     from .rfbclient import RFB
-    ap = argparse.ArgumentParser(prog="python -m wjtest.screen.keyseq")
+    ap = util.Parser(prog="python -m wjtest.screen.keyseq")
     ap.add_argument("sock")
     ap.add_argument("recipe", nargs="?")
     ap.add_argument("--from", dest="start", type=int, default=1)

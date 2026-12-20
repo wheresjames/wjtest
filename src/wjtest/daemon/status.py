@@ -175,12 +175,23 @@ class Status:
                     return "qemu"
         return cache[name]
 
-    def _sections(self, tests: list[dict], builds: list[dict]) -> dict:
+    def _devices(self, who) -> list[dict]:
+        """The Android devices running on this computer itself (mobile/android.py): {serial,
+        device, holder, started, kept, window}."""
+        from ..mobile import android
+        try:
+            devs = android.host_devices(self.d.layout)
+        except Exception:                     # noqa: BLE001 - never the status's whole answer
+            return []
+        return [{"serial": x["serial"], "device": x.get("device") or "", "holder": who(x.get("holder") or ""),
+                 "started": x.get("started"), "kept": x.get("kept") or "", "window": bool(x.get("window"))} for x in devs]
+
+    def _sections(self, tests: list[dict], builds: list[dict], devices: int = 0) -> dict:
         """What runs and is being built in each Machines section, {section: {run, building}}:
         the one count the UI's badges all show (each computer's is the sum).
         run: each VM running or held by a test (once, whichever it is), each wjtest container
         running (a test's, a terminal's, a kept run's, wjtest's own services), each real computer
-        held or tested, and runs on this computer itself. building: each build job under way or
+        held or tested, runs on this computer itself and its Android devices. building: each build job under way or
         waiting (by its machine's section; a container target's: docker), each layer built."""
         n = {k: {"run": 0, "building": 0} for k in ("qemu", "applevirt", "docker", "physical")}
         vms = set(getattr(self.d, "_seen_running", None) or ())
@@ -188,6 +199,8 @@ class Status:
         running_targets = {c["target"] for c in containers if c["target"]}
         n["docker"]["run"] = len(containers)
         for t in tests:
+            if t.get("kind") == "host":
+                continue                                 # counted below, from the runs
             if t.get("kind") == "container":
                 if t["ref"] not in running_targets:      # starting: its container isn't up yet
                     n["docker"]["run"] += 1
@@ -200,8 +213,9 @@ class Status:
                 continue
             tg = r.get("target") or {}
             tg = {"name": tg} if isinstance(tg, str) else tg
-            if tg.get("kind") == "host":                 # on this computer itself, no machine
+            if tg.get("kind") == "host" and not tg.get("node"):     # on this computer itself, no machine
                 n["physical"]["run"] += 1
+        n["physical"]["run"] += devices
         for b in builds:
             if b.get("container"):
                 n["docker"]["building"] += 1
@@ -274,7 +288,16 @@ class Status:
                 row["kind"] = "physical"
             row["desktop"] = name in local_phys
             tests.append(row)
-        tests.sort(key=lambda x: x["since"])
+        # Runs on this computer itself (--on host, and a paired computer's --on <node>/host here):
+        # no machine to hold, so a test of their own. A run here on another computer is that one's.
+        for r in d.runs.list(300):
+            tg = r.get("target") or {}
+            if r.get("state") in RUN_ACTIVE and isinstance(tg, dict) and tg.get("kind") == "host" and not tg.get("node"):
+                tests.append({"ref": tg.get("name") or "host", "label": r.get("name") or "", "user": who(r.get("user")),
+                              "since": r.get("started") or r.get("created"), "progress": r.get("progress"),
+                              "status": r.get("status") or "", "kind": "host", "run": r["id"], "desktop": False,
+                              **({"for": who(tg["for"])} if tg.get("for") else {})})
+        tests.sort(key=lambda x: x["since"] or 0)
         leases, queued = [], []
         for x in d.leases.current():
             if x.target.startswith(("container:", "build:")):
@@ -342,11 +365,12 @@ class Status:
             busy_by = f"{on_desktop[0]['user']} ({on_desktop[0]['label']})".replace(" ()", "")
         elif screen:
             busy_by = f"{who(screen.user)} (the screen)"
+        devices = self._devices(who)
         out = {"v": 1, "node": d.node_name, "host": socket.gethostname(), "version": __version__,
                "time": now, "tests": tests, "running": running, "leases": leases, "queued": queued, "builds": builds,
-               "sections": self._sections(tests, builds),
+               "sections": self._sections(tests, builds, len(devices)), "devices": devices,
                "activity": [{**a, "user": who(a["user"])} for a in list(d.activity.values())],
-               "jobs_running": jobs_running, "under_way": under_way + self._terminal_runs() + sum(1 for b in builds if b.get("layer")) + len(d.activity), "failed": failed, "capacity_mb": d.capacity_mb, "used_mb": d.leases.used_mb(),
+               "jobs_running": jobs_running, "under_way": under_way + self._terminal_runs() + sum(1 for b in builds if b.get("layer")) + len(d.activity), "failed": failed, **d.memory(),
                "resources": self.resources(),
                "desktop_busy": bool(on_desktop or screen), "desktop_by": busy_by.strip()}
         if not remote:
@@ -387,6 +411,9 @@ class Status:
     async def node_row(self, n: nodes.Node) -> dict:
         r = self.d.remote
         row = {"name": n.name, "kind": "node", "address": n.address, "color": n.color}
+        if why := r.down.get(n.name):
+            row.update(ok=False, error=why)          # not asked: remote.watching() is, in the background
+            return row
         try:
             await r.info(n, timeout=LAB_TIMEOUT_S)
             s = r.session(n)
@@ -401,7 +428,7 @@ class Status:
         res = st.get("resources") or {}
         # What's on it, item by item (the widget trees them under the node), and as counts.
         row.update(items={k: (st.get(k) or [])[:8] for k in ("running", "leases", "queued", "builds", "activity")})
-        row.update(ok=True, tests=st.get("tests") or [], running=len(st.get("running") or []), queued=len(st.get("queued") or []),
+        row.update(ok=True, tests=st.get("tests") or [], devices=st.get("devices") or [], running=len(st.get("running") or []), queued=len(st.get("queued") or []),
                    sections=st.get("sections"),
                    builds=len(st.get("builds") or []), leases=len(st.get("leases") or []), under_way=st.get("under_way") or 0,
                    cpu=res.get("cpu"), mem_used=res.get("mem_used"), mem_total=res.get("mem_total"),

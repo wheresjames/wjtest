@@ -1,5 +1,5 @@
 """Another version of one of wjtest's tools: its download and checksum, from
-where its publisher lists them (GitHub releases and their digests, nodejs.org, go.dev), or just the
+where its publisher lists them (GitHub releases and their digests, nodejs.org, go.dev), or only the
 version where the installer checks what it fetches itself (Qt's aqtinstall, Rust's rustup).
 
 What a spec resolved to is kept (state/toolversions.json), so a layer's name doesn't move when a
@@ -83,7 +83,12 @@ def resolve(tid: str, family: str, arch: str, spec: str, t: dict) -> dict:
 
 
 def _find(tid: str, family: str, arch: str, spec: str, t: dict) -> dict:
+    from .. import toolsets
     names = t.get("arch_names") or {}
+    if toolsets.offered(tid):
+        # A toolset that says which versions it can have: its script fetches and checks each.
+        have = [x["version"] for x in toolsets.offered(tid)]
+        return {"version": _need(spec, have, f"{tid} version")}
     if tid in VERSION_ONLY:
         return {"version": _version_only(tid, family, spec)}
     if tid == "node":

@@ -163,7 +163,7 @@ def _gojson(text: str) -> dict | None:
 
 def parse(path: Path) -> dict | None:
     """One report's counts and failed tests' names (and what they said: why, where the format
-    keeps it); None when it isn't one we know."""
+    keeps it); None for an unrecognized format."""
     r = _parse(path)
     if r is not None and not r.get("why"):
         r.pop("why", None)

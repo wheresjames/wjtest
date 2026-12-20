@@ -36,7 +36,7 @@ def docker(monkeypatch):
             found = [CONTAINERS[r] for r in cmd[3:] if r in CONTAINERS]
             return sp.CompletedProcess(cmd, 0 if found else 1, json.dumps(found), "")
         return sp.CompletedProcess(cmd, 0, "", "")
-    monkeypatch.setattr(util, "engine", lambda: "docker")
+    monkeypatch.setattr(util, "engine", lambda any_mode=False: "docker")
     monkeypatch.setattr(server.subprocess, "run", fake)
     return calls
 

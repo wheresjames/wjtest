@@ -132,6 +132,10 @@ class Commands:
             lease = self.leases.all.get(kept["lease"])
             if lease and lease.state != "released":
                 self._lease_events(self.leases.release(lease, f"run {run['id']} discarded"))
+        elif kept.get("device") and str(kept.get("ref", "")).startswith("host/"):
+            from ..mobile import android                # a try's device on this computer
+            with contextlib.suppress(ValueError, ui.Fatal):
+                android.stop_host_device(kept["ref"].partition("/")[2], self.layout)
         self.runs.update(run["id"], {"kept": None}, alive=False)
 
     def expire_kept_runs(self) -> None:
@@ -292,9 +296,10 @@ class Commands:
 
     # ---- infrastructure jobs ---------------------------------------------------------------
     def submit_command(self, argv: list[str], cwd: str | None, env: dict[str, str], *, force: bool = False,
-                       user: str | None = None, remote: bool = False, after=None) -> dict:
+                       user: str | None = None, remote: bool = False, after=None, job_env: dict | None = None) -> dict:
         """Runs an infrastructure command as a job, with the leases and locks it needs. A
-        remote user's environment is not this machine's: it is ignored."""
+        remote user's environment is not this machine's: it is ignored. job_env: variables
+        wjtestd itself sets for the job (whoever asked)."""
         if not argv:
             raise Refused("empty command")
         user = user or self.user
@@ -305,6 +310,7 @@ class Commands:
         # the CLI (windows and sound for VMs started here).
         env = {**self.store.get("session_env", {}), **env}
         env.setdefault("WJTEST_VM_HEADLESS", headless_display())
+        env.update(job_env or {})
         if remote:
             # Someone else's instance: no window or sound on this machine.
             env.update(WJTEST_VM_DISPLAY=headless_display(), WJTEST_VM_AUDIO="none")
@@ -361,6 +367,22 @@ class Commands:
                 self.agent_made(*[f"image:{t}" for t in targets if t not in there])
             return self.jobs.submit(argv, locks=[f"container-image:{t}" for t in targets], refs=targets, after=after,
                                     pool="build" if rest[0] != "list" else None, **common)
+        if cmd == "hostenv" and rest[:1] == ["build"] and len(rest) >= 2:
+            # An environment installed on this computer (hostenvs.py), from the UI: in the build
+            # pool, one build of a request at a time (its own lock, hostenvs.build), Physical's
+            # setting deciding as for runs here.
+            self.engine_gate("physical", remote)
+            return self.jobs.submit(argv, refs=["host"], after=after, pool="build", **common)
+        if cmd == "android" and rest[:1] == ["open"]:
+            # An APK on a device (POST /android/open): on this computer, Physical's setting
+            # decides; in a VM, its machine's engine (the lease asks for itself too).
+            on = rest[rest.index("--on") + 1] if "--on" in rest[:-1] else "host"
+            where = re.sub(r"^android-\d+(?::[a-z0-9-]+)?@", "", on)
+            if where.startswith("vm:"):
+                self.engine_gate(self.engine_of_name(where[3:]), remote)
+            else:
+                self.engine_gate("physical", remote)
+            return self.jobs.submit(argv, refs=[on], after=after, **common)
         if cmd == "clean":
             return self.jobs.submit(argv, **common)
         if cmd == "blueprint" and rest[:1] == ["verify"] and len(rest) >= 2:

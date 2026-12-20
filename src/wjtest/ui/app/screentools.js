@@ -159,6 +159,43 @@ export const left = (lease) => {
   const k = ks.reduce((a, b) => (l[a] <= l[b] ? a : b));
   return `${k} ${dur(l[k])}`;
 };
+// wjtest's memory on a computer (GET /info, /targets, /status): a bar of the computer's whole
+// memory, in segments (other programs; wjtest's VMs, Android devices and containers as they
+// are; what it has reserved and they haven't taken yet; free) and a tick at wjtest's limit. Its
+// key is a popover. text: "6 / 23 GiB · 17 free" (reserved of the limit; the computer's free
+// memory); short: without the free memory, for narrow rows.
+const gibOf = (mb) => { const g = (mb || 0) / 1024; return g >= 10 || g === 0 ? String(Math.round(g)) : g.toFixed(1); };
+export function memInfo(m) {
+  const cap = m?.capacity_mb || 0, used = m?.used_mb || 0;
+  const conts = m?.containers_mb || 0, vmsRes = Math.max(0, (m?.leases_mb ?? used) - conts), devRes = m?.devices_mb || 0;
+  const rss = m?.rss_mb;
+  const vms = rss ? rss.vms : vmsRes, devs = rss ? rss.devices : devRes;
+  const pending = Math.max(0, vmsRes - vms) + Math.max(0, devRes - devs);
+  const total = m?.total_mb || cap, free = m?.free_mb;
+  const other = m?.total_mb && free != null ? Math.max(0, total - free - vms - devs - conts) : 0;
+  const rest = free != null ? Math.max(0, free - pending) : 0;
+  const segs = [["other", other, "Other programs"], ["vm", vms, "VMs"], ["dev", devs, "Android devices"],
+    ["cont", conts, "Containers (reserved)"], ["res", pending, "Reserved, not yet taken"], ["free", rest, "Free"]];
+  const pct = (mb) => (total ? (100 * Math.max(0, mb)) / total : 0);
+  return { cap, used, total, free, segs, pct, limitPct: m?.total_mb ? pct(cap) : 100,
+    text: cap ? `${gibOf(used)} / ${gibOf(cap)} GiB${free != null ? ` · ${gibOf(free)} GiB free` : ""}` : "–",
+    short: cap ? `${gibOf(used)} / ${gibOf(cap)} GiB` : "–" };
+}
+export function memBar(m, cls = "") {
+  const x = memInfo(m);
+  const bar = x.segs.filter(([k]) => k !== "free").map(([k, mb]) => `<i class="ms-${k}" style="width:${x.pct(mb)}%"></i>`).join("");
+  const key = x.segs.filter(([k, mb]) => mb > 0 || k === "free" || k === "other").map(([k, mb, l]) =>
+    `<span class="mk"><i class="ms-${k}"></i>${l}</span><span>${gibOf(mb)} GiB</span>`).join("");
+  return `<span class="help memhelp"><span class="helpanchor membar ${cls}" tabindex="0" aria-label="memory: ${esc(x.text)}">${bar}<b class="ms-limit" style="left:${x.limitPct}%"></b></span>
+    <span class="helptip memkey" role="tooltip">${key}<span class="mk"><b class="ms-limit"></b>wjtest's limit</span><span>${gibOf(x.cap)} GiB</span>
+    <span class="mk muted">The computer</span><span class="muted">${gibOf(x.total)} GiB</span></span></span>`;
+}
+// A machines page's head (QEMU, Apple Virt, Docker, Physical): "Memory 6 / 23 GiB · 17 free" and its bar.
+export function memMeter(m) {
+  if (!m?.capacity_mb) return "";
+  return `<span class="memhead"><span class="muted">Memory ${esc(memInfo(m).text)}</span>${memBar(m)}</span>`;
+}
+
 export const badge = (s, cls) => {
   cls ??= { active: "ok", done: "ok", running: "run", queued: "warn", failed: "bad", cancelled: "warn", held: "run" }[s] ?? "";
   return `<span class="badge ${cls}">${esc(s)}</span>`;
@@ -168,6 +205,8 @@ export const badge = (s, cls) => {
 // What's true right now (off, read-only, nothing answers) stays visible instead.
 export const help = (html) => `<span class="help"><button type="button" class="helpbtn" data-help="1" aria-label="what's this?">?</button><span class="helptip" role="tooltip">${html}</span></span>`;
 // The same, for what something is (a description) rather than how it works: an "i".
+// A menu item copying a command for a terminal (the UI shows no command lines; see AGENTS.md).
+export const copyCmd = (label, cmd) => `<button type="button" data-copy="${esc(cmd)}" title="${esc(cmd)}">${esc(label)}</button>`;
 export const infoTip = (html) => `<span class="help info"><button type="button" class="helpbtn" data-help="1" aria-label="about it">i</button><span class="helptip" role="tooltip">${html}</span></span>`;
 // Why something can't be (a pick that can't go on its machine): a red "!", the reason in its popover.
 export const problemTip = (text) => `<span class="help problem"><button type="button" class="helpbtn" data-help="1" aria-label="why not">!</button><span class="helptip" role="tooltip">${esc(text)}</span></span>`;
@@ -189,7 +228,7 @@ export const onNode = () => (state.where ? `on ${esc(state.where)}` : "");
 export const whereLink = (w, p = "") => `#/${w ? `@${encodeURIComponent(w)}/` : ""}${p}`;
 // A setup page's computer (Blueprints): a menu of the computers, each with its color's dot
 // (a select's options can't show one); picking one opens the page on it (data-wherego).
-export const whereName = (w) => (w ? esc(w) : `${esc(state.info?.node || "this computer")} <span class="muted">(this computer)</span>`);
+export const whereName = (w) => (w ? esc(w) : `${esc(state.info?.name || "this computer")} <span class="muted">(this computer)</span>`);
 export const whereSel = (page) => ((state.nodes || []).length
   ? `<div class="menu left wheresel"><button type="button" class="wherebtn" data-menu="1" aria-haspopup="menu" title="The computer this page is about">
       ${nodeDot(state.where)}<span class="wname">${whereName(state.where)}</span><span class="caret">▾</span></button>

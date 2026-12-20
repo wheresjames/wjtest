@@ -82,7 +82,10 @@ Register-ScheduledTask -TaskName '{TASK}' -Action $a -Trigger $t -Settings $s -U
 Get-NetFirewallRule -Name '{RULE}' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -Name '{RULE}' -DisplayName 'wjtest node' -Direction Inbound -Protocol TCP `
   -LocalPort {port_list} -Action Allow | Out-Null
-'Windows Firewall: TCP {port_list} in'
+Get-NetFirewallRule -Name '{RULE}-scan' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -Name '{RULE}-scan' -DisplayName 'wjtest node: found by scans while visible' -Direction Inbound `
+  -Protocol UDP -LocalPort {ports[-1]} -Action Allow | Out-Null
+'Windows Firewall: TCP {port_list}, UDP {ports[-1]} in'
 """
 
 
@@ -150,7 +153,7 @@ def install(a) -> int:
              f"{cfg} (listen = {a.listen}, unless it exists)",
              f"{launcher} (runs {python} -m wjtest daemon run)",
              f"scheduled task \"{TASK}\" at startup as {NODE_USER}, restarted when it fails",
-             f"Windows Firewall rule {RULE}: TCP {port}, {a.enrol_port} in"]
+             f"Windows Firewall rules {RULE}: TCP {port}, {a.enrol_port} in; {RULE}-scan: UDP {a.enrol_port} in"]
     if a.print:
         ui.log("wjtest node install would set up:")
         for s in steps:
@@ -199,8 +202,10 @@ def install(a) -> int:
                f"last result (Get-ScheduledTaskInfo -TaskName '{TASK}'). The {NODE_USER} account must be able to "
                f"read {python} and wjtest: install them outside the user profile (e.g. C:\\wjtest)")
     ui.log(f"wjtestd runs as {NODE_USER}, listening on {a.listen}")
-    ui.log("on this computer, in an elevated PowerShell (other computers pair with it: wjtest pair <this computer>):")
+    ui.log("on this computer, in an elevated PowerShell (to pair another computer with it: make it visible, then on that "
+           "computer Lab › Add a computer, or wjtest pair <this computer>):")
     env = f'$env:WJTEST_HOME = "{home}"; $env:WJTEST_CONFIG = "{cfg.parent}";'
+    print(f"  {env} wjtest share visible       # found by scans, requests to pair taken, for 10 minutes")
     print(f"  {env} wjtest paired              # requests to pair (allow <id> [--control]), paired computers")
     print(f"  {env} wjtest doctor              # includes the network exposure check")
     ui.log(f"for `wjtest node update` the {NODE_USER} account must be able to change wjtest's package "

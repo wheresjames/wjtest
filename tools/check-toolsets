@@ -11,6 +11,16 @@ network):
                                         cheap way to run every check; slower to say which failed)
   --family apt,dnf                      only these families
 
+Environments on a host (conda-forge, through the pinned micromamba; no Docker needed):
+
+  tools/check-toolsets --conda          every `conda` name exists on conda-forge for each host
+                                        system (linux-64, osx-arm64, win-64)
+  tools/check-toolsets --conda-build [ID...]
+                                        each toolset (all this computer's system has, or these)
+                                        installed into a throwaway environment here, its check
+                                        run with only the environment's programs (and basic
+                                        utilities: condaforge.BASICS) on PATH
+
 Exit status 1 when anything is missing or fails."""
 
 import argparse
@@ -21,7 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from wjtest import toolsets  # noqa: E402
+from wjtest import condaforge, toolsets  # noqa: E402
 from wjtest.catalog import blueprints  # noqa: E402
 from wjtest.containers import envs  # noqa: E402
 from wjtest.providers import container as cp  # noqa: E402
@@ -49,7 +59,7 @@ def preset_images() -> dict[str, str]:
 
 
 def lookup(fam: str, image: str) -> tuple[str, list[str], str]:
-    names = sorted({p for t in toolsets.catalog() for p in toolsets.packages(t, fam, packaged_only=True) or []})
+    names = sorted({p for t in toolsets.builtin_catalog() for p in toolsets.packages(t, fam, packaged_only=True) or []})
     r = subprocess.run(["docker", "run", "--rm", "-e", "PK=" + " ".join(names), image, "sh", "-c", LOOKUP[fam] + "; echo DONE"],
                        capture_output=True, text=True)
     missing = [ln.split(None, 1)[1] for ln in r.stdout.splitlines() if ln.startswith("MISSING ")]
@@ -80,18 +90,70 @@ def build(fam: str, image: str, tid: str | list[str]) -> tuple[str, str, str]:
     return fam, tid, "ok" if r.returncode == 0 else "FAILED: " + "\n    ".join((r.stderr or r.stdout).strip().splitlines()[-25:])
 
 
+def conda_lookup() -> bool:
+    """Every conda name of the catalog looked up on each host system's platform; True when one is missing."""
+    bad = False
+    for fam, plat in condaforge.CHECKED.items():
+        names = sorted({p for t in toolsets.builtin_catalog() for p in toolsets.packages(t, fam, packaged_only=True) or []})
+        found = condaforge.search(names, plat)
+        missing = [n for n in names if not found[n]]
+        print(f"{fam} ({plat}): " + ("all there" if not missing else "MISSING " + " ".join(missing)))
+        for n in missing:
+            bad = True
+            print(f"  {n}: in " + ", ".join(t for t in toolsets.builtin_catalog() if n in (toolsets.packages(t, fam) or [])))
+    return bad
+
+
+def conda_build(tid: str, d: Path) -> str:
+    """This toolset (and those it requires) in a throwaway environment, as hostenvs.build makes
+    one (a download toolset's installer too), in a wjtest folder of its own under d: only the
+    environment's programs on PATH (so the computer's own can't pass for them), the checks with
+    HOME and the tools' caches in a folder of their own. The environment is removed after."""
+    from wjtest import config, hostenvs, licenses, ui
+    fam = toolsets.host_family()
+    try:
+        req = hostenvs.request(tools=[tid])
+        hostenvs.plan(req, fam)
+    except ValueError as e:
+        return f"skipped: {e}"
+    layout = config.Layout(d / "wjtest")
+    try:
+        he = hostenvs.build(req, layout)
+    except licenses.Needed as e:
+        return f"skipped: {e}"
+    except ui.Fatal as e:
+        return "FAILED: " + "\n    ".join(str(e).strip().splitlines()[-15:])
+    n, size = len((he.record() or {}).get("installed") or []), hostenvs.human(hostenvs.size(he.path))
+    hostenvs.remove(he.name, layout)
+    return f"ok ({n} packages, {size})"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--build", nargs="*", metavar="ID", help="build each toolset (all, or these) and run its check")
     ap.add_argument("--together", action="store_true", help="every toolset a family has, in one image per family")
     ap.add_argument("--family", default="", help="only these families, comma separated")
+    ap.add_argument("--conda", action="store_true", help="every conda name exists on conda-forge for each host system")
+    ap.add_argument("--conda-build", nargs="*", metavar="ID", help="each toolset installed into a throwaway environment here, its check run")
     a = ap.parse_args()
+    if a.conda:
+        return 1 if conda_lookup() else 0
+    if a.conda_build is not None:
+        fam = toolsets.host_family()
+        ids = a.conda_build or [t for t in toolsets.builtin_catalog() if toolsets.method(t, fam)]
+        bad = False
+        with tempfile.TemporaryDirectory(prefix="wjtest-conda-") as d:
+            for tid in ids:
+                res = conda_build(tid, Path(d))
+                bad |= not res.startswith(("ok", "skipped"))
+                print(f"{tid:14} {res}", flush=True)
+        return 1 if bad else 0
     images = preset_images()
     fams = [f for f in toolsets.FAMILIES if f in images and (not a.family or f in a.family.split(","))]
     bad = False
     if a.together:
         arch = toolsets.build_arch()
-        every = {f: [t for t in toolsets.catalog() if not toolsets.why_not(t, f, "", arch)] for f in fams}
+        every = {f: [t for t in toolsets.builtin_catalog() if not toolsets.why_not(t, f, "", arch)] for f in fams}
         with ThreadPoolExecutor(len(fams) or 1) as pool:
             for fam, _, res in pool.map(lambda f: build(f, images[f], every[f]), fams):
                 bad |= res != "ok"
@@ -107,9 +169,9 @@ def main() -> int:
                 print(f"{fam} ({images[fam]}): " + ("all there" if not missing else "MISSING " + " ".join(missing)))
                 for p in missing:
                     bad = True
-                    print(f"  {p}: in " + ", ".join(t for t in toolsets.catalog() if p in (toolsets.packages(t, fam) or [])))
+                    print(f"  {p}: in " + ", ".join(t for t in toolsets.builtin_catalog() if p in (toolsets.packages(t, fam) or [])))
         return 1 if bad else 0
-    ids = a.build or list(toolsets.catalog())
+    ids = a.build or list(toolsets.builtin_catalog())
     jobs = [(f, t) for f in fams for t in ids]
     with ThreadPoolExecutor(4) as pool:
         for fam, tid, res in pool.map(lambda j: build(j[0], images[j[0]], j[1]), jobs):

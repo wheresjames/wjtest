@@ -1,7 +1,7 @@
 // wjtest's web UI: Blueprints. (ui/app.js loads the modules.)
 import { $main, API, link, state } from "./core.js";
 import { api, esc, toast } from "./helpers.js";
-import { badge, btn, guardBtn, help, holdBtn, left, onNode, pageHead, whereSel } from "./screentools.js";
+import { badge, btn, guardBtn, help, holdBtn, infoTip, onNode, pageHead, warnTip, whereSel } from "./screentools.js";
 import { kindTag, menuSep } from "./views.js";
 import { menu } from "./hardware.js";
 import { bpOsIco, sico } from "./machines.js";
@@ -56,7 +56,7 @@ function bpItemsHtml(list, name) {
   const more = tab === "custom" ? [] : items.filter((b) => b.extra);
   const main = items.filter((b) => !more.includes(b));
   return main.map(item).join("") + (more.length ? `<div class="bpmore">More</div>${more.map(item).join("")}` : "") || (tab === "custom"
-    ? `<div class="muted bpnone">None yet. Make a layer on a built-in one, import one, or add a machine from a custom image.
+    ? `<div class="muted bpnone">None yet.
         <div class="row" style="margin-top:10px">${btn("Import…", { href: link("blueprint-import") })}${btn("Add a machine", { href: link("add") })}</div></div>`
     : '<div class="muted bpnone">None.</div>');
 }
@@ -175,10 +175,7 @@ export async function viewBlueprints() {
     if ($main.querySelector(".bpshell.picked")) return;
     pane.innerHTML = `${bpHead('<span class="muted" style="font-weight:400">No blueprint open</span>', "")}<div class="bpintro"><div class="bpintrobox">
       <h2>Pick a blueprint</h2>
-      <p>Its files, what changed in it, what a build of it gets and its values. Custom ones can be edited here.</p>
-      <p class="muted">Custom ones are user-defined: a layer on a built-in one or a copy, imported, or made from a custom image.
-        The built-in ones are wjtest's own, for VMs and for Docker.</p>
-      <div class="row" style="justify-content:center">${btn("New Docker blueprint…", { href: link("newblueprint") })}${btn("Import…", { href: link("blueprint-import") })}${btn("Add a machine", { href: link("add") })}</div></div></div>`;
+      <div class="row" style="justify-content:center">${btn("New Docker blueprint…", { href: link("newblueprint") })}${btn("Import…", { href: link("blueprint-import") })}</div></div></div>`;
   };
   // Narrow: what was open slides away first, as it was.
   if (slidingOut) setTimeout(fill, 300); else fill();
@@ -386,7 +383,7 @@ export async function viewBlueprint(name, tab) {
           <div class="spacer"></div>${own && inherited.includes(bpState.cur) ? btn("Override it here", { bpoverride: bpState.cur }) : ""}
           ${own && !readOnly && bpState.cur !== "blueprint.toml" ? btn("Remove", { bprm: bpState.cur, title: "Removed on save" }) : ""}</div>
         <div id="bpeditor"></div>
-        ${own ? `<div class="row bpfoot"><span class="bpstat">${dirty ? `${badge("unsaved", "warn")} ${guardBtn("Discard edits", { bpdiscard: "1", title: "Throws away every unsaved edit of this blueprint." })}` : '<span class="muted">Saved files are checked (values, sources, scripts in place) before they replace the old ones; the last 10 saves are kept.</span>'}</span>
+        ${own ? `<div class="row bpfoot"><span class="bpstat">${dirty ? `${badge("unsaved", "warn")} ${guardBtn("Discard edits", { bpdiscard: "1", title: "Throws away every unsaved edit of this blueprint." })}` : infoTip("Saved files are checked (values, sources, scripts in place) before they replace the old ones; the last 10 saves are kept.")}</span>
           <div class="spacer"></div>${btn("Save", { bpsave: "1" }, dirty ? "primary" : "")}</div>` : ""}</div></div>`;
     const text = pre.text;
     const host = document.getElementById("bpeditor");
@@ -563,10 +560,8 @@ export async function viewImport(id) {
   if (!id || !importState.data || importState.data.id !== id) {
     importState.data = null;
     importState.update = "";
-    $main.innerHTML = `<a class="back" href="${link("blueprints")}">← Blueprints</a>${pageHead("Import a blueprint", { small: onNode() })}
+    $main.innerHTML = `<a class="back" href="${link("blueprints")}">← Blueprints</a>${pageHead("Import a blueprint", { small: onNode(), info: "<p>Nothing is built or run on import: every value and script is shown for review first, then saved as a custom blueprint. Its scripts run only inside the machines and images built from it, never on this computer.</p>" })}
       <div class="panel addform">
-        <p class="muted" style="margin-top:0">Nothing is built or run on import: every value and script is shown for review first, then saved as a custom blueprint.
-          Its scripts run only inside the machines and images built from it, never on this computer.</p>
         ${field("From a URL or a git repository", '<input id="imp-src" class="text" style="width:100%" placeholder="https://…/name-1.wjbp.tar.gz   or   https://github.com/…/blueprints.git#path" autocomplete="off">')}
         ${field("Or a file", '<input id="imp-file" type="file" accept=".gz,.tgz,application/gzip">', "a .wjbp.tar.gz (wjtest blueprint export, or Export on a blueprint)")}
         <div class="row" style="margin-top:12px"><div class="spacer"></div>${btn("Review", { impgo: "1" }, "primary")}</div>
@@ -624,7 +619,7 @@ export async function viewImport(id) {
         <div class="spacer"></div>${rv.errors.length ? "" : btn(upd ? `Update ${upd}` : rv.exists ? "Save (replaces the custom one)" : "Save as a custom blueprint", { impsave: String(k) }, "primary")}</div></div>`;
   };
   $main.innerHTML = `<a class="back" href="${link(upd ? `blueprint/${encodeURIComponent(upd)}` : "blueprints")}">← ${upd ? esc(upd) : "Blueprints"}</a>
-    ${pageHead(upd ? `Update ${esc(upd)}` : "Review the import", { sub: "Read what it brings: its scripts run as root in the machines built from it." })}
+    ${pageHead(`${upd ? `Update ${esc(upd)}` : "Review the import"} ${warnTip("Its scripts run as root in the machines built from it.", "about its scripts")}`)}
     ${r.blueprints.map(card).join("")}`;
   $main.onclick = async (ev) => {
     const b = ev.target.closest("[data-impsave]");

@@ -6,7 +6,7 @@ import asyncio
 
 from aiohttp import web
 
-from ...sharing import nodes
+from ...sharing import discover, nodes
 from ..server import API, UI_DIR, Daemon, Helpers, caller
 
 
@@ -23,6 +23,8 @@ class Routes:
         r.get(API + "/nodes")(self.list_nodes)
         r.post(API + "/nodes")(self.add_node)
         r.get(API + "/nodes/requests")(self.node_requests)
+        r.get(API + "/nodes/scan")(self.scan)
+        r.get(API + "/nodes/waiting")(self.nodes_waiting)
         r.post(API + "/nodes/requests")(self.request_node)
         r.delete(API + "/nodes/requests/{id}")(self.cancel_node_request)
         r.patch(API + "/nodes/{node}")(self.change_node)
@@ -34,7 +36,7 @@ class Routes:
     # -- remote nodes, as a dev box; never offered on the network --
     async def list_nodes(self, request):
         # The computers this one uses: its own business, but its admins may read the list from
-        # elsewhere (Sharing › Remote computers, read-only there). No status for them: that
+        # elsewhere (the Lab, read-only there). No status for them: that
         # would have this machine reach out to each on a remote caller's behalf.
         c = caller(request)
         if c.remote:
@@ -59,13 +61,29 @@ class Routes:
         self.need_local(request)
         return web.json_response(self.d.remote.requests())
 
+    async def nodes_waiting(self, request):
+        """Requests to pair waiting on the nodes this computer has control of: {node: [request]}
+        (the Lab's, in one question however many nodes there are)."""
+        self.need_local(request)
+        return web.json_response(await self.d.remote.waiting())
+
     async def request_node(self, request):
         self.need_local(request)
         body = await request.json()
         out = await self.d.remote.request(body.get("name") or None, str(body.get("address", "")),
-                                          int(body.get("enrol_port") or 7312))
-        self.d._emit("node", {"event": "requested", "name": out["name"]})
+                                          int(body.get("enrol_port") or 7312), str(body.get("fingerprint") or ""))
+        self.d._emit("node", {"event": "added" if out["state"] == "approved" else "requested", "name": out["name"]})
         return web.json_response(out)
+
+    async def scan(self, request):
+        """The computers visible on the local network now (discover.py), each with what this
+        computer knows of it: one of its nodes, or itself; a few hundred milliseconds' wait."""
+        self.need_local(request)
+        found = await discover.scan(self.d.enrol_port)
+        mine = {n.fingerprint: n.name for n in nodes.all_nodes(self.d.layout)}
+        asked = {r["fingerprint"]: r["state"] for r in self.d.remote.requests() if r.get("fingerprint")}
+        return web.json_response([{**x, "node_here": mine.get(x["fingerprint"], ""), "asked": asked.get(x["fingerprint"], "")}
+                                  for x in found if x["fingerprint"] != self.d.identity.fingerprint])
 
     async def cancel_node_request(self, request):
         self.need_local(request)

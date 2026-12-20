@@ -4,8 +4,10 @@ Every `wjtest` command, grouped by what it's for. `wjtest help --all` prints the
 `wjtest help <command>` one command.
 
 **`--json`** on any command, **`--dry-run`** on one that deletes or stops, **`--detach`** on one
-that takes a while, and the exit statuses are explained in [AI agents](agents.md#--json): they're
-as handy in scripts as they are for agents.
+that takes a while, and the exit statuses are explained in [AI agents](agents.md#--json): they
+serve scripts as well as agents.
+
+**Options are written out in full**: `--keep-failed`, not `--keep`. A shortened option is an error.
 
 **Refs.** `<ref>` names an instance: `<machine>` (its default VM), `<machine>/<name>` (a
 leased or named VM), or `<node>/<machine>[/<name>]` on another computer. `<machine>` is a
@@ -25,8 +27,10 @@ records.
 | `runs recipes` | The saved recipes. |
 | `recipes [list]` / `recipes add URL [--name N]` / `recipes update\|remove N` / `recipes show R` | Recipes, pack repositories (run as `N:<recipe>`) and templates; see [Runs](runs.md#packs-templates-and-project-files). |
 | `shell <run>` | A shell in what a run kept. |
-| `term --on T [--keep] [--desktop] [--copy] [--root] [-- command]` | A shell in a container (a target, or an image such as `debian:13`) with this folder mapped in at the same path. `--desktop`: its desktop too. See [Containers](containers.md#a-terminal-in-a-container). |
-| `term --on VM [--copy] [--keep] [--map nfs\|webdav\|sync] [-- command]` | A shell in a fresh VM in this folder; `VM/<name>`: a named VM, kept and come back to; `--map`: how a macOS VM has the folder. See [Machines](machines.md#a-terminal-in-a-vm). |
+| `term --on T [--keep] [--desktop] [--copy\|--map\|--no-map] [--root] [-- command]` | A shell in a container (a target, or an image such as `debian:13`) with this folder mapped in at the same path (`--copy`: a copy; `--no-map`: none; an AI agent: only with `--map` or `--copy`). `--desktop`: its desktop too. See [Containers](containers.md#a-terminal-in-a-container). |
+| `term --on VM [--copy\|--map [nfs\|webdav\|sync]\|--no-map] [--keep] [-- command]` | A shell in a fresh VM in this folder (`--no-map`: without it); `VM/<name>`: a named VM, kept and come back to; `--map`: how a macOS VM has the folder. See [Machines](machines.md#a-terminal-in-a-vm). |
+| `term --on <node> [--map\|--copy] [--shell S] [-- command]` | A shell on a node's computer itself, in its user's home; `--map`: in this folder, mapped there (sshfs on the node); `--copy`: in a copy; `[project] exclude` left out. See [Sharing](sharing.md#a-shell-on-a-node). |
+| `term --on <env>@host [--shell S] [-- command]` | A shell here, in this folder, with an environment's tools only (built in wjtest's store when missing). See [Containers](containers.md#on-this-computer-wjtest-hostenv). |
 | `registry status\|start\|stop\|clean` | The Docker Hub mirror VMs pull through. |
 
 ## A project's tests
@@ -35,7 +39,8 @@ Run in the project's directory; results go into `<project>/.wjtest/`.
 
 | Command | Does |
 |---|---|
-| `test [target... \| --all \| --containers \| --vms] [--only C1,C4] [--repeat N]` | The project's checks on its targets: the ones picked from `[targets]`'s list, every one (`--all`), only its containers or machines, or those named ( `docker:`, `vm:` say which): the containers side by side (built, then checked; `--watch`, `--rebuild`), then the machines one after another (lease, deploy, check, release; `--keep-failed`, `--auto`, `--node N`, `--emulated`). One run, one `summary.md`, one report. |
+| `android seen` · `android add NAME SERIAL [--no-awake] [--no-tidy]` · `android set NAME` · `android remove NAME` | A phone or tablet plugged into this computer: what wjtest's adb sees, joined as `host/NAME` (`android@host/NAME` in `[targets]`), its settings, forgotten. A run holds it alone and removes the apps it installed. |
+| `test [target... \| --all \| --containers \| --vms] [--only C1,C4] [--repeat N]` | The project's checks on its targets: the ones picked from `[targets]`'s list, every one (`--all`), only its containers or machines, or those named ( `docker:`, `vm:` say which): the containers side by side (built, then checked; `--watch`, `--rebuild`), then the machines one after another (lease, deploy, check, release; `--keep-failed`, `--auto`, `--node N`, `--emulated`), then the Android devices (`--node N` places them too). One run, one `summary.md`, one report. |
 | `deploy <ref>` | Copy the project in, build, install. |
 | `check <ref> [--only C1,C4] [--repeat N]` | The project's checks in a running instance that is held; `--repeat N` runs them N times, as one result. |
 | `task [--lease] <name> <ref> [args...]` | A `[tasks.<name>]` from `wjtest.toml`, on a running instance; `--lease`: on a fresh lease of the machine, deployed first and released after. |
@@ -94,7 +99,7 @@ Run in the project's directory; results go into `<project>/.wjtest/`.
 | `vm reset <ref>` | Throw away what it wrote. |
 | `vm discard <ref>` | Delete a stopped VM. |
 | `vm session <machine> x11\|wayland` | The session for the next login. |
-| `vm appearance <ref>` | Apply the machine's theme and background to a running VM now (done at each start anyway). |
+| `vm appearance <ref>` | Apply the machine's theme and background to a running VM now (also done at every start). |
 | `vm tools-update <ref>` | Install the current wjtest tools again. |
 | `vm list` | Machines, versions, VMs, evaluation expiry. |
 | `lease <machine> [--display D] [--no-wait] [--idle MIN] [--no-prepare] [--on LAYER] [--node N] [--auto] [--emulated]` | A fresh instance, held until released or idle. |
@@ -161,6 +166,9 @@ holds the instance.
 | `container alias <target> <name>...` / `container unalias <name>...` / `container aliases` | Short names for a target; take one away; each target's. |
 | `env list \| set <name> [toolset...] [--packages "a b"] [--on TARGET]` | This computer's environments (`[envs]` in `config.toml`). |
 | `env on\|off <name> <target> \| rename <name> <new> \| rm <name>` | Put one on an image or VM, or take it off; rename; remove. |
+| `hostenv [list] \| build <env> [toolset...] \| build --toolsets T... \| run <env> -- <cmd> \| keep <name> [--off] \| gc [--dry-run]` | Environments on this computer: an environment's toolsets from conda-forge in a folder of wjtest's, built once and reused; a command in one; the unused ones removed ([Containers](containers.md#on-this-computer-wjtest-hostenv)). |
+| `hostenv rm <name>... \| rm --all \| clean` | Remove them (built again when next asked for); clean micromamba's package cache. |
+| `toolset [list [--custom]] \| show <id> \| add <id> --from FILE.toml [--script FILE]... \| review <id> [--yes] \| remove <id>` | The toolsets environments are made of: wjtest's and this computer's own, reviewed before one is built here ([Containers](containers.md#a-computers-own-toolsets)). |
 | `alias list \| set <name> <value> \| rm <name> \| log [name]` | Custom names: a target, a machine, or a layer (`env:<env>@<target>`, `layer:<key>`, `image:<id>`); every change logged. |
 
 ## Physical machines
@@ -181,7 +189,9 @@ holds the instance.
 | Command | Does |
 |---|---|
 | `share [on\|off\|status]` | Remote access to this computer (port 7311). |
-| `pair <host> [--name N] [--no-wait]` | Pair with a node: it's allowed there after comparing the 6-digit code shown here. See [Sharing](sharing.md#pairing). |
+| `share visible [<time>\|off] [--node N]` | Visible for 10 minutes (or `90s`, `30m`, `1h`): found by scans, and requests to pair are taken; ends once one is paired. See [Sharing](sharing.md#pairing). |
+| `scan` | The computers visible on this network. |
+| `pair <host> [--name N] [--no-wait]` | Pair with a visible node: it's allowed there after comparing the 6-digit code shown here. A node with this computer paired already is added again at once. |
 | `pair <pairing code> [--name N]`, `node add [<name>] <pairing code>` | Pair with a code made on the node: at once. |
 | `node list`, `node rm <name>` | The nodes this computer uses. |
 | `node update <name> [--now] [--no-wait]` | Send this computer's wjtest to a node this computer has control of. It checks it, switches to it when nothing runs there (`--now`: at once), and starts again. See [Updating a node](sharing.md#updating-a-node). |

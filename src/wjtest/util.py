@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import hashlib
 import os
@@ -15,6 +16,16 @@ from pathlib import Path
 from . import config
 from .host import hostos
 from . import ui
+
+
+class Parser(argparse.ArgumentParser):
+    """wjtest's command-line parser: an option is written out in full. A shortened one (--on for
+    --only) is refused instead of taken for the option it starts. Subcommands' parsers are of
+    the same class, so they refuse them too."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
 
 
 def have(cmd: str) -> bool:

@@ -10,6 +10,9 @@ read; this doesn't.
 
 What sshfs asks for: the version 3 requests, and the extensions posix-rename, statvfs, fsync and
 hardlink (each @openssh.com).
+
+hidden (a project's [project] exclude: its signing keys) leaves paths out altogether: not
+listed, not found, not made, a link leading to one refused as well.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ import stat
 import struct
 import threading
 from typing import BinaryIO
+from collections.abc import Callable
 
 # Packet types (draft-ietf-secsh-filexfer-02).
 INIT, VERSION, OPEN, CLOSE, READ, WRITE, LSTAT, FSTAT, SETSTAT, FSETSTAT = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
@@ -102,8 +106,10 @@ def status_of(e: OSError) -> int:
 
 
 class Server:
-    def __init__(self, root: str, rfile: BinaryIO, wfile: BinaryIO, lock=None):
+    def __init__(self, root: str, rfile: BinaryIO, wfile: BinaryIO, lock=None,
+                 hidden: Callable[[str], bool] | None = None):
         self.root = os.path.realpath(root)
+        self.hidden = hidden
         self.lock = lock or threading.Lock()
         self.r, self.w = rfile, wfile
         self.handles: dict[bytes, object] = {}
@@ -114,7 +120,23 @@ class Server:
         """The VM's path ("/" is the folder) as this computer's: put together under the folder."""
         p = posixpath.normpath("/" + path.replace("\\", "/"))
         parts = [x for x in p.split("/") if x not in ("", ".", "..")]
+        self.refuse_hidden(parts)
         return os.path.join(self.root, *parts)
+
+    def is_hidden(self, parts: list[str]) -> bool:
+        """Whether a path (its parts under the folder) is one of hidden's, or in one of its folders."""
+        if self.hidden is None:
+            return False
+        return any(self.hidden("/".join(parts[:i])) or self.hidden("/".join(parts[:i]) + "/")
+                   for i in range(1, len(parts) + 1))
+
+    def refuse_hidden(self, parts: list[str]) -> None:
+        if self.is_hidden(parts):
+            raise FileNotFoundError(errno.ENOENT, "no such file")
+
+    def real_parts(self, real: str) -> list[str]:
+        rel = os.path.relpath(real, self.root)
+        return [] if rel == "." else rel.split(os.sep)
 
     def inside(self, real: str) -> bool:
         return real == self.root or real.startswith(self.root + os.sep)
@@ -122,16 +144,20 @@ class Server:
     def followed(self, path: str) -> str:
         """The path for a request that follows it to the end (stat, open): refused out of the folder."""
         h = self.host(path)
-        if not self.inside(os.path.realpath(h)):
+        real = os.path.realpath(h)
+        if not self.inside(real):
             raise Outside(path)
+        self.refuse_hidden(self.real_parts(real))
         return h
 
     def itself(self, path: str) -> str:
         """The path for one that acts on the entry itself (lstat, remove, rename, readlink): its
         folder must be in the folder; the root itself isn't one to remove or rename."""
         h = self.host(path)
-        if not self.inside(os.path.realpath(os.path.dirname(h))):
+        real = os.path.realpath(os.path.dirname(h))
+        if not self.inside(real):
             raise Outside(path)
+        self.refuse_hidden(self.real_parts(real))
         return h
 
     def vm_path(self, h: str) -> str:
@@ -242,7 +268,9 @@ class Server:
             h = self.followed(rd.str_())
             if not os.path.isdir(h):
                 raise NotADirectoryError(errno.ENOTDIR, "not a folder")
-            self.send(HANDLE, rid, s(self.handle(["dir", h, [".", "..", *sorted(os.listdir(h))]])))
+            under = self.real_parts(os.path.realpath(h))
+            names = [n for n in sorted(os.listdir(h)) if not self.is_hidden([*under, n])]
+            self.send(HANDLE, rid, s(self.handle(["dir", h, [".", "..", *names]])))
         elif kind == READDIR:
             d = self.handles[rd.bytes_()]
             if not isinstance(d, list):
@@ -330,8 +358,8 @@ class Server:
         return p
 
 
-def serve(root: str, rfile: BinaryIO, wfile: BinaryIO, lock=None) -> None:
-    Server(root, rfile, wfile, lock).serve()
+def serve(root: str, rfile: BinaryIO, wfile: BinaryIO, lock=None, hidden: Callable[[str], bool] | None = None) -> None:
+    Server(root, rfile, wfile, lock, hidden).serve()
 
 
 if __name__ == "__main__":                 # python -m wjtest.files.sftpserve <folder>: on stdin and stdout

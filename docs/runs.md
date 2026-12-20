@@ -42,6 +42,8 @@ A run's life, start to end:
 --on fedora-45-kde              # a machine: a fresh lease, released at the end
 --on fedora-45-kde/l-3f2a       # a running instance: held while the run uses it
 --on host                       # this computer, in place (Physical on: off by default)
+--on c-cmake@host               # this computer, with an environment's tools (wjtest's, not the computer's)
+--on lab1/host                  # a node's own computer (lab1/c-cmake@host: with an environment there)
 --on debian-13-xfce,fedora-45-kde         # several: a run set
 --parallel 2                    # at most 2 targets at once (default: all)
 ```
@@ -56,6 +58,28 @@ A run's life, start to end:
   directory, so a deployed project isn't disturbed.
 - **`host`** runs the command here, in the source directory itself, exactly as typing it
   would, with the record, log, reports and `--after` added. It isolates nothing.
+- **`<env>@host`** (`c-cmake@host`), and a recipe's `toolsets` on `host`, run the command here
+  in the source directory too, but with the environment's tools: installed from conda-forge into
+  wjtest's store once and reused, with only those tools on `PATH` and the user's variables that
+  would point a build elsewhere (`JAVA_HOME`, `PKG_CONFIG_PATH`, ...) left out. Different
+  versions (`cmake=3.31.*`) are different environments, side by side. The command still runs as
+  the user, with the user's files: the tools are isolated, not the command. See
+  [On this computer](containers.md#on-this-computer-wjtest-hostenv).
+- **`<node>/host` and `<node>/<env>@host`** (`lab1/c-cmake@host`) run on a node's own computer,
+  as `host` and `<env>@host` run here: the source is sent there and unpacked in a work folder
+  of the node's wjtest, and each command runs there as the node's user, with the node's
+  environments and build caches. A licence a toolset needs counts as accepted when the
+  computer that starts the run has accepted it (it asks there, before the run starts), or when
+  the node's own user has; a node with `[node] licences_from_others` off takes only its own
+  ([Google's licence](mobile.md#googles-licence)).
+  The run is recorded on both computers. The one that started it keeps the run itself, with
+  its results and report. The node keeps a record of its own for the work done there: on its
+  dashboards and Activity page, for the computer that started it, with the commands' output
+  (secrets masked) and the result. The node's own user can stop it there: the command running
+  is ended, and the run fails on the other computer with "stopped on <node> by its user". The output, exit code, artifacts and
+  reports come back; the work folder is removed at the end (kept with `--keep`). The node
+  allows it to computers with control of it, while its Physical engine is shared (`on`, not
+  `local` or `off`). Not a sandbox there either: the node's user, its files.
 - **Machines on other computers** (`lab1/fedora-45-kde`) work through the relay. Containers
   are always local.
 
@@ -111,6 +135,9 @@ and Docker sections of the Machines page and are removed like project layers.
 - Containers get a volume `wjtest-cache-<key>-<target>` mounted at `/cache`.
 - Linux VMs get `~/.cache/wjtest`, copied in before the run and back after it (kept in
   `~/.local/share/wjtest/cache/<machine>/<key>/`).
+- `host` has `~/.local/share/wjtest/cache/host/<key>/` (`WJTEST_CACHE`); with an environment
+  (`<env>@host`, or a recipe's toolsets) the tools' caches go there too, and `XDG_CACHE_HOME`,
+  `UV_CACHE_DIR`, `GOPATH` and Maven's repository with them.
 - `CCACHE_DIR`, `npm_config_cache`, `CARGO_HOME`, `PIP_CACHE_DIR`, `GOCACHE` and
   `GRADLE_USER_HOME` point into it.
 
@@ -395,7 +422,7 @@ continue = true                        # the steps after it still run; the run f
   `root = true` runs it as root (`sudo` in a VM). Steps also take `env`, `timeout`, `files`,
   `reports`, `artifacts` and `dir`.
 - In Start's Plan a recipe's steps are ticked by name: every step called `build` is one tick,
-  whatever its systems, and so is `package`. `optional = true` leaves a step unticked at
+  regardless of its systems, and so is `package`. `optional = true` leaves a step unticked at
   first (a command-line run still runs it). A `cache = "layer"` step isn't a tick of its own:
   it runs with the other ticked steps on its system. A step's own `artifacts` come back only
   when it runs, so give a packaging step its own, and the install check waits until one of them
@@ -465,6 +492,7 @@ own; `GALLIUM_DRIVER=llvmpipe` is set unless `env` sets it. Some apps on macOS h
 their own (`env`). The examples leave the systems they can't be tried on out of
 `[stages] try` and say why.
 
+What each of its checks (I1 to I5) means: [Tests and checks](tests.md#the-install-check-i1-to-i5).
 A screenshot that's all one colour fails I5: nothing was drawn on the screen. On macOS it's said
 instead, as a Mac VM's screenshots are black while its session is locked.
 

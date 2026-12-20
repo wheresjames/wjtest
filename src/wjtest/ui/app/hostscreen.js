@@ -1,5 +1,5 @@
 // wjtest's web UI: The node's own screen. (ui/app.js loads the modules.)
-import { API, wsUrl, state } from "./core.js";
+import { wsUrl, state } from "./core.js";
 import { api, esc, layoutCtl, toast } from "./helpers.js";
 import { btn, guardBtn, pageHead, restoreTab, screenTools } from "./screentools.js";
 import { pageRedraw, pageRoot } from "./runningtabs.js";
@@ -16,6 +16,24 @@ import { typeInto } from "./install.js";
 // Whether the host's screen is worth showing: on a remote computer, or on this one from a
 // device paired over the LAN (the https UI). Not in this machine's own browser: a mirror.
 export const hostScreenUseful = () => !!state.where || onLan();
+
+// The pointer until the server sends its own shape: an arrow, as TigerVNC, RealVNC and Remmina
+// show. noVNC starts with none (an empty cursor), and a server that never sends one (macOS Screen
+// Sharing doesn't draw the pointer into the picture) leaves the pointer invisible. X: outline,
+// o: fill, hotspot at the tip. A shape the server sends replaces it.
+const ARROW = ["X..........", "XX.........", "XoX........", "XooX.......", "XoooX......", "XooooX.....",
+  "XoooooX....", "XooooooX...", "XoooooooX..", "XooooooooX.", "XoooooXXXXX", "XooXooX....",
+  "XoX.XooX...", "XX..XooX...", "X....XooX..", ".....XooX..", "......XX..."];
+export const arrowCursor = (rfb) => {
+  if (typeof rfb._updateCursor !== "function") { rfb.showDotCursor = true; return; }   // noVNC's own fallback: a dot
+  const w = ARROW[0].length, h = ARROW.length, px = new Uint8Array(w * h * 4);
+  ARROW.join("").split("").forEach((c, i) => {
+    if (c === ".") return;
+    const v = c === "X" ? 0 : 255;
+    px.set([v, v, v, 255], i * 4);
+  });
+  rfb._updateCursor(px, 0, 0, w, h);
+};
 // Failed connections in a row to each screen (it never came up): after SCREEN_TRIES, a Retry
 // button instead of trying again every 1.5 s.
 const screenFails = {};
@@ -55,7 +73,7 @@ export async function viewScreen() {
         <form id="spw" class="row" style="display:inline-flex;gap:6px;margin-left:8px"><input type="password" name="pw" placeholder="the server's VNC password" autocomplete="new-password">
         <button>${x.password ? "Change" : "Set"}</button>${x.password ? guardBtn("Remove", { spwclear: "1", tip: "wjtest can't connect to this screen if its server asks for the password." }) : ""}</form></dd>
     </dl>${x.server ? "" : `<p class="muted asmall">Nothing answers at ${esc(x.vnc)}. On macOS: System Settings › General › Sharing › Screen Sharing, with
-      “VNC viewers may control screen with password” (or <code>sudo wjtest node install --screen</code> on a node). On Linux: wayvnc or x11vnc on 127.0.0.1.</p>`}`
+      “VNC viewers may control screen with password” (a node's install can set it up). On Linux: wayvnc or x11vnc on 127.0.0.1.</p>`}`
     : '<p class="muted">Only a computer with control of this one sees its screen settings.</p>';
   root.innerHTML = `
     <div class="istage" id="istage">
@@ -74,8 +92,7 @@ export async function viewScreen() {
       <div class="tabpanes" id="tabpanes">
         <div class="pane info" data-pane="control">${control}</div>
         <div class="pane info" data-pane="settings" hidden>${settings}</div>
-        <div class="pane info" data-pane="info" hidden><p>The host's own desktop (macOS Screen Sharing, wayvnc or x11vnc), relayed by
-          wjtestd, which logs in to it with the password it holds; through a node, over its mutual TLS link.</p><p class="muted" id="viewlong"></p></div>
+        <div class="pane info" data-pane="info" hidden><p class="muted" id="viewlong"></p></div>
       </div>
     </div>`;
   document.body.classList.add("fill");
@@ -117,8 +134,8 @@ export async function viewScreen() {
   if (x.manage && !x.server) {
     viewNote("no server", `nothing answers at ${x.vnc}`);
     stopped(`No screen server on ${esc(where)}`, `<p class="muted">Nothing answers at <code>${esc(x.vnc)}</code>. On macOS: System Settings › General ›
-      Sharing › Screen Sharing, with “VNC viewers may control screen with password” (or <code>sudo wjtest node install --screen</code>
-      on a node). On Linux: x11vnc for an X11 desktop, wayvnc for a Wayland one, on 127.0.0.1. Then set its password in the Settings tab.</p>`);
+      Sharing › Screen Sharing, with “VNC viewers may control screen with password” (a node's install can set it up).
+      On Linux: x11vnc for an X11 desktop, wayvnc for a Wayland one, on 127.0.0.1. Then set its password in the Settings tab.</p>`);
     layoutCtl(memo, idle);   // the screen's place stays, with why
     return;
   }
@@ -141,6 +158,7 @@ export async function viewScreen() {
     rfb.resizeSession = false;
     rfb.focusOnClick = true;
     rfb.viewOnly = x.access !== "input";        // wjtestd drops a watcher's input anyway
+    arrowCursor(rfb);
     gone = false;
     let up = false;
     viewNote(x.access === "input" ? "live" : "view only", notes[x.access]);

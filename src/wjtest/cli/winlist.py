@@ -7,7 +7,6 @@ on labwc doesn't tell them.
 
 from __future__ import annotations
 
-import argparse
 import base64
 import json
 import shlex
@@ -196,7 +195,11 @@ def _of_windows(vm, ref: str, ssh) -> dict:
 
 
 def windows(ref: str, layout: config.Layout) -> dict:
-    """{"desktop", "windows": [{title, app, x, y, width, height, active, minimized}]}"""
+    """{"desktop", "windows": [{title, app, x, y, width, height, active, minimized}]}; an
+    Android device's activities (devicecmds.py)."""
+    from . import devicecmds
+    if devicecmds.at(ref, layout):
+        return devicecmds.windows(ref, layout)
     return of_container(ref.removeprefix("container:")) if ref.startswith("container:") else of_vm(ref, layout)
 
 
@@ -207,7 +210,7 @@ def line(w: dict) -> str:
 
 
 def command(argv: list[str], layout: config.Layout) -> int:
-    p = argparse.ArgumentParser(prog="wjtest windows", description="The windows on a VM's or container's desktop: where each is "
+    p = util.Parser(prog="wjtest windows", description="The windows on a VM's or container's desktop: where each is "
                                 "(x,y and size, as in the picture `wjtest shot` takes), its app and its title.")
     p.add_argument("ref", help="a VM (<machine>/<name>), or container:<name>")
     a = p.parse_args(argv)

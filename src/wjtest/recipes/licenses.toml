@@ -1,0 +1,18 @@
+# Licences a toolset can't be installed without (a toolset's `accept = "<id>"` in toolsets.toml).
+# A person accepts one once on a computer: when a run, lease or environment first needs it (asked
+# in a terminal, or in the UI), or ahead of time with `wjtest licenses accept <id>`. It's kept in
+# config.toml's [licenses]. An AI agent is never let accept one.
+#
+#   [<id>]
+#   label = "..."        what it's called
+#   url = "https://..."  where it's read in full
+#   summary = "..."      a line on what it covers, shown when it's asked for
+#   version = "1"        its terms' version. Raised (by hand) when the terms change: whoever
+#                        accepted an earlier one is warned until they accept again, and nothing
+#                        they build stops. A record with no version is version "1".
+
+[android-sdk]
+label = "Google's Android SDK licence"
+url = "https://developer.android.com/studio/terms"
+summary = "Google's terms for the Android SDK, its emulator and its system images, which the android-sdk and android-emulator toolsets install."
+version = "1"

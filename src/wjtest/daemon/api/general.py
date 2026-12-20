@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import socket
 
@@ -76,8 +77,10 @@ class Routes:
 
     async def info(self, request):
         c = caller(request)
-        out = {"version": __version__, "api": API_VERSION, "min_client": MIN_CLIENT, "node": socket.gethostname(),
-               "name": self.d.node_name, "user": self.d.user, "capacity_mb": self.d.capacity_mb, "used_mb": self.d.leases.used_mb(),
+        from ...sharing import nodeupdate
+        code = await asyncio.to_thread(nodeupdate.code_id)     # a stat of each file; hashed when one changed
+        out = {"version": __version__, "code": code, "api": API_VERSION, "min_client": MIN_CLIENT, "node": socket.gethostname(),
+               "name": self.d.node_name, "user": self.d.user, **self.d.memory(),
                "started": self.d.started, "fingerprint": self.d.identity.fingerprint, "you": c.user, "admin": c.admin,
                # What this caller may do here; the node's own user: everything.
                "test": self.d.paired.by_fp(c.fp).get("test", False) if c.remote and self.d.paired.by_fp(c.fp) else True,
@@ -90,7 +93,9 @@ class Routes:
                # Its own system (os-release's distro): the UI's icon beside its name.
                "system": hostos.system(),
                # What it's used for ([host] features): the UI leaves out the pages of the rest.
-               "features": sorted(config.features())}
+               "features": sorted(config.features()),
+               # Android devices on it (Physical's Devices switch): on, local or off.
+               "devices": config.engine_mode("devices")}
         from ..leases import CLIENT
         if agent := CLIENT.get().get("agent"):
             out["agent"] = agent             # an AI agent's (its own UI session: held to its rules)

@@ -1,7 +1,7 @@
 # Reports
 
 Every run ends with a report in one standard shape. That covers `test`, `check`,
-`run` and `task`, whatever the project brings to it. wjtest owns the frame: what ran, where and
+`run` and `task`, regardless of what the project contributes to it. wjtest owns the frame: what ran, where and
 when, the verdict, the environment, the network, the screenshots and the output. The project
 fills sections in: its checks' results, its test results and notes of its own. A project that
 knows nothing about wjtest still gets a complete report, from its exit status, its output and
@@ -149,7 +149,7 @@ report again in it.
 
 ## The PDF
 
-The PDF is printed from the HTML by whatever this computer has, best first:
+The PDF is printed from the HTML by the first of these that this computer has:
 
 1. **WeasyPrint**, as a Python module (`pip install 'wjtest[pdf]'`) or as the `weasyprint`
    command (the distribution's package). It's the best at pages: page numbers, running titles

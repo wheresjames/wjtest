@@ -138,6 +138,7 @@ export function mergePlan(rows, lab) {
     const ts = tryState(row);
     if (ts) tries += 1;
     if (ts === "on") tried += 1;
+    if (r.install && ts === "on" && !out.install) out.install = r.install;     // what its Try it installs ([install])
     if (r.try && ts === "on" && !out.try) out.try = r.try;
     else if (r.try && ts === "on") left.push(`${row.title}: its Try it (the first row's is used)`);
     if (r.submodules) out.submodules = true;

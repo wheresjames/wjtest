@@ -20,7 +20,6 @@
 
 from __future__ import annotations
 
-import argparse
 import datetime
 
 
@@ -34,7 +33,7 @@ def tools(argv: list[str]) -> int:
     from ..catalog import aliases
     from ..containers import envs
     from ..providers import container as cp
-    p = argparse.ArgumentParser(prog="wjtest container tools", description=TOOLS_USAGE)
+    p = util.Parser(prog="wjtest container tools", description=TOOLS_USAGE)
     p.add_argument("name", nargs="?", default="")
     p.add_argument("toolsets", nargs="*")
     p.add_argument("--packages", default="", help="other packages, by the image's family's names")
@@ -115,7 +114,7 @@ def vm_tools(argv: list[str], local: bool = False) -> int:
     from ..sharing import nodes
     from .. import project
     from ..catalog import vmenvs
-    p = argparse.ArgumentParser(prog="wjtest vm tools")
+    p = util.Parser(prog="wjtest vm tools")
     p.add_argument("name", nargs="?", default="", help="<env>@vm:<machine>, an alias of one, or a machine")
     p.add_argument("toolsets", nargs="*")
     p.add_argument("--packages", default="", help="other packages, by the machine's family's names")
@@ -183,7 +182,7 @@ def vm_tools(argv: list[str], local: bool = False) -> int:
 
 def save(argv: list[str]) -> int:
     from ..containers import envs
-    p = argparse.ArgumentParser(prog="wjtest container save", description="a container saved as a layer (a tweak)")
+    p = util.Parser(prog="wjtest container save", description="a container saved as a layer (a tweak)")
     p.add_argument("container")
     p.add_argument("--alias", default="")
     p.add_argument("--name", default="")
@@ -250,7 +249,7 @@ def env(argv: list[str]) -> int:
             print("no environments on this computer")
         return 0
     if sub == "set":
-        p = argparse.ArgumentParser(prog="wjtest env set", usage=ENV_USAGE)
+        p = util.Parser(prog="wjtest env set", usage=ENV_USAGE)
         p.add_argument("name")
         p.add_argument("toolsets", nargs="*")
         p.add_argument("--packages", default="")

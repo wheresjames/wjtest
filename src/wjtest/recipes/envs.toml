@@ -88,3 +88,13 @@ toolsets = ["c", "cmake", "deb", "rpm"]
 [installer-windows]
 description = "Windows installers: NSIS and Inno Setup, with PowerShell 7"
 toolsets = ["nsis", "inno", "powershell"]
+
+# ---- Android ------------------------------------------------------------------------------------
+
+[android]
+description = "Building Android apps: Git, a JDK and the Android SDK (Gradle through a project's wrapper)"
+toolsets = ["git", "java", "android-sdk"]
+
+[android-emulator]
+description = "Running Android devices: the SDK and the emulator with a device of Android 15, or another version (+android-emulator=34)"
+toolsets = ["android-sdk", "android-emulator"]

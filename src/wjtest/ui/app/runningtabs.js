@@ -1,9 +1,10 @@
 // wjtest's web UI: Running's tabs (viewRunning): a machine's page stays alive while another is shown. (ui/app.js loads the modules.)
 import { $main, API, authHeaders, state } from "./core.js";
 import { api, esc, pageTasks, toast } from "./helpers.js";
-import { holdBtn, left } from "./screentools.js";
+import { holdBtn } from "./screentools.js";
 import { layoutStage, setTerms, showTab, terms } from "./activity.js";
 import { route } from "./routing.js";
+import { TermText } from "./termtext.js";
 
 // ---- Running's tabs (viewRunning): a machine's page stays alive while another is shown ----
 // A tab's page draws into an element of its own (state.pageEl) and has its own cleanups, timers,
@@ -100,10 +101,12 @@ export async function streamLog(jid, pre) {
   return streamText(`${API}${state.base}/jobs/${jid}/log?follow=1`, pre);
 }
 
-// Text that keeps coming (a job's or a run's log) into a <pre>: without the terminal's
-// control sequences; a line redrawn with \r keeps its last state; scrolled along while at the end.
+// A log as it's written, into a <pre>: as a terminal shows it (termtext.js), so progress
+// lines redrawn in place (\r, a cursor moved up) show their last state; kept at the end while
+// it's scrolled there.
 export async function streamText(url, pre) {
   pre.textContent = "";
+  const term = new TermText();
   const r = await fetch(url, { credentials: "same-origin", headers: authHeaders() });
   if (!r.ok) { pre.textContent = await r.text(); return; }
   const reader = r.body.getReader();
@@ -116,10 +119,8 @@ export async function streamText(url, pre) {
     const { value, done } = chunk;
     if (done) break;
     const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
-    pre.textContent = (pre.textContent + dec.decode(value, { stream: true }).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, "")
-      .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "").replace(/\x1b[@-_]/g, "").replace(/\r\n/g, "\n"))
-      .replace(/[^\n]*\r(?!\n)/g, "");
-    if (pre.textContent.length > 2000000) pre.textContent = pre.textContent.slice(-1500000);
+    term.feed(dec.decode(value, { stream: true }));
+    pre.textContent = term.text();
     if (atEnd) pre.scrollTop = pre.scrollHeight;
   }
 }

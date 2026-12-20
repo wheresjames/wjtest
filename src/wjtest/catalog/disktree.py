@@ -1,7 +1,7 @@
 """A machine's disks as a tree: what each image version was built from,
 its base and setup layers, the project layers on them and the instances on those, with the
 space each takes. The edges come from the qcow2 files themselves (each one's backing file),
-so the tree shows what really depends on what, older image versions included.
+so the tree shows the actual dependencies, older image versions included.
 """
 
 from __future__ import annotations

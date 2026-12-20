@@ -3,7 +3,6 @@ tray, daemon, service."""
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import json
 import os
@@ -20,6 +19,7 @@ from ..catalog import guests
 from ..sharing import nodes
 from .. import ui
 from ..client import Client, DaemonError
+from .. import util
 
 
 def fmt_left(lease: dict) -> str:
@@ -47,6 +47,28 @@ def touch(ref: str | None, layout: config.Layout) -> None:
         pass
 
 
+TOUCH_EVERY_S = 60
+
+
+@contextlib.contextmanager
+def touching(ref: str | None, layout: config.Layout, every_s: float = TOUCH_EVERY_S):
+    """The ref's lease touched now and every every_s while the block runs (a long ssh command
+    is activity all along, not only when it starts)."""
+    import threading
+    touch(ref, layout)
+    done = threading.Event()
+
+    def beat():
+        while not done.wait(every_s):
+            touch(ref, layout)
+    t = threading.Thread(target=beat, name="lease-touch", daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        done.set()
+
+
 def wait_lease(c: Client, lease: dict, at: str = "") -> int:
     """Waits for a lease's instance to start; at: /nodes/<node> for a lease there."""
     lid = lease["id"]
@@ -70,11 +92,12 @@ def wait_lease(c: Client, lease: dict, at: str = "") -> int:
 def lease_vm(c: Client, layout: config.Layout, guest: str, *, display: str | None = None, idle: int | None = None,
              no_prepare: bool = False, on: str | None = None, emulated: bool = False, node: str | None = None,
              auto: bool | None = None, reuse: str | None = None, wait: bool = True,
-             share: str | None = None, share_rw: bool = False) -> tuple[int, str, dict, str]:
+             share: str | None = None, share_rw: bool = False, memory_mb: int = 0) -> tuple[int, str, dict, str]:
     """A fresh instance of a machine, or of an environment on one (built first when missing):
     `wjtest lease`, and `wjtest term` on a VM. (rc, its ref, the lease, at: /nodes/<node> for
     one there). With wait, once it has started (rc: its start job's), its session applied.
-    share: a folder of this computer mapped in (virtiofs; share_rw: writable)."""
+    share: a folder of this computer mapped in (virtiofs; share_rw: writable). memory_mb: at
+    least this much memory for it (an Android emulator's VM)."""
     from ..catalog import placement
     from .. import project
     from ..catalog import targets, vmenvs
@@ -112,6 +135,7 @@ def lease_vm(c: Client, layout: config.Layout, guest: str, *, display: str | Non
                                                    "env": dict(os.environ), "layer": layer,
                                                    "idle_s": idle * 60 if idle else None,
                                                    "emulated": emulated,
+                                                   **({"memory_mb": memory_mb} if memory_mb else {}),
                                                    **({"share": share, "share_rw": share_rw} if share else {})})
     except DaemonError as e:
         ui.die(e.args[0])
@@ -243,13 +267,20 @@ def run(argv: list[str], layout: config.Layout) -> int:
         if not rest:
             ui.die("wjtest relay <ref>")
         return c.ensure().relay(rest[0])
+    if cmd == "relay-run":
+        # A run's command on a node's computer (run/nodehost.py): its terminal, its exit code.
+        if len(rest) != 3:
+            ui.die("wjtest relay-run <node> <work> <token>")
+        from .termcmd import host_session
+        node, wid, token = rest
+        return host_session(c.ensure(), f"/nodes/{node}/hostwork/{wid}/exec", {"token": token}, node, no_exit=ui.ERROR)
 
     # wjtestd for what needs it: lease starts it once its arguments parse (its --help, or a
     # usage error, started one for nothing). The rest take no options to ask help of.
     if cmd != "lease":
         c.ensure()
     if cmd == "lease":
-        p = argparse.ArgumentParser(prog="wjtest lease")
+        p = util.Parser(prog="wjtest lease")
         p.add_argument("guest")
         p.add_argument("--display", choices=["gtk", "sdl", "egl-headless", "none"],
                        help="default: headless, watched in the UI")
@@ -269,6 +300,11 @@ def run(argv: list[str], layout: config.Layout) -> int:
         p.add_argument("--reuse", choices=["exact", "more"],
                        help="more: an environment's layer that has more than it asks for is fine")
         a = p.parse_args(rest)
+        if "@host" in a.guest:                    # an Android device on a computer (devicecmds.py)
+            from . import devicecmds
+            done = devicecmds.lease(a.guest if not a.node or a.node == "local" else f"{a.node}/{a.guest}", layout)
+            if done is not None:
+                return done
         c.ensure()
         rc, ref, lease, at = lease_vm(c, layout, a.guest, display=a.display, idle=a.idle, no_prepare=a.no_prepare,
                                       on=a.on, emulated=a.emulated, node=a.node, auto=a.auto, reuse=a.reuse,
@@ -319,6 +355,11 @@ def run(argv: list[str], layout: config.Layout) -> int:
     if cmd in ("release", "extend"):
         if not rest:
             ui.die(f"wjtest {cmd} <lease|ref>")
+        if cmd == "release":
+            from . import devicecmds
+            done = devicecmds.release(rest[0], layout)
+            if done is not None:
+                return done
         at, lease = find_lease(c, rest[0], layout)
         try:
             if cmd == "extend":
@@ -581,7 +622,7 @@ def dev(rest: list[str], layout: config.Layout) -> int:
     if rest[:1] == ["lab"]:
         from ..sharing import lab
         return lab.run(rest[1:], layout)
-    p = argparse.ArgumentParser(prog="wjtest dev", description=dev.__doc__)
+    p = util.Parser(prog="wjtest dev", description=dev.__doc__)
     p.add_argument("what", choices=["reload"])
     p.add_argument("--no-reinstall", action="store_true", help="don't reinstall the wjtest command")
     p.add_argument("--no-tray", action="store_true", help="leave the tray alone")

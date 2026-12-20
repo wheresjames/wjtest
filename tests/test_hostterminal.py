@@ -1,6 +1,7 @@
 """A terminal on the computer itself (GET /host/terminal): for its own UI and its admins."""
 
 import asyncio
+import os
 
 from wjtest import config
 
@@ -157,3 +158,149 @@ def test_an_agent_needs_the_screen_permission_for_a_nodes_terminal_too(tmp_path,
         with pytest.raises(agents.NotAllowed, match="screen"):
             agents.check_request("GET", path, layout, "claude:1", lambda k: True)
     agents.check_request("GET", "/nodes/pi/leases", layout, "claude:1", lambda k: True)
+
+
+def _source_tar(files: dict[str, str]) -> bytes:
+    import io
+    import tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        for name, text in files.items():
+            data = text.encode()
+            info = tarfile.TarInfo(f"src/{name}")
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+async def _read_until(ws, marker: bytes) -> bytes:
+    out = b""
+    for _ in range(50):
+        try:
+            msg = await asyncio.wait_for(ws.receive(), 2)
+        except TimeoutError:
+            break
+        if msg.data and isinstance(msg.data, bytes):
+            out += msg.data
+        if marker in out:
+            break
+    return out
+
+
+def test_a_copied_folder_is_the_terminals_while_it_lasts(daemon, monkeypatch):  # noqa: F811
+    """wjtest term --on <node> --copy: the folder unpacked there, the shell started in it, and
+    gone when the connection that brought it ends."""
+    import json
+    from pathlib import Path
+    monkeypatch.setenv("SHELL", "/bin/sh")
+
+    async def go():
+        c, h = await client_for(daemon)
+        try:
+            info = await (await c.get("/api/v1/host/terminal/info", headers=h)).json()
+            assert info["folder"]
+            up = await (await c.post("/api/v1/uploads?name=source.tar", data=_source_tar({"hello.txt": "from-here"}),
+                                     headers=h)).json()
+            folder = await c.ws_connect(f"/api/v1/host/terminal/folder?name=notes&upload={up['id']}", headers=h)
+            said = json.loads((await asyncio.wait_for(folder.receive(), 10)).data)
+            path = Path(said["path"])
+            assert (path / "hello.txt").read_text() == "from-here" and path.parent.name.startswith("notes-")
+            ws = await c.ws_connect(f"/api/v1/host/terminal?cwd={path}", headers=h)
+            await ws.send_bytes(b"cat hello.txt; echo; echo marker-$((6*7))\n")
+            out = await _read_until(ws, b"marker-42")
+            assert b"from-here" in out
+            await ws.close()
+            await folder.close()
+            for _ in range(50):
+                if not path.parent.exists():
+                    break
+                await asyncio.sleep(0.1)
+            assert not path.parent.exists(), sorted(str(x.relative_to(path.parent)) for x in path.parent.rglob("*"))
+            # A terminal only starts in a folder brought this way.
+            assert (await c.get("/api/v1/host/terminal?cwd=/etc", headers=h)).status == 400
+        finally:
+            await c.close()
+    asyncio.run(go())
+
+
+def test_mapping_without_sshfs_says_what_to_do(daemon, monkeypatch):  # noqa: F811
+    import json
+    from wjtest.daemon.api import terminal
+    monkeypatch.setattr(terminal.shutil, "which", lambda name: None)
+
+    async def go():
+        c, h = await client_for(daemon)
+        try:
+            folder = await c.ws_connect("/api/v1/host/terminal/folder?name=notes", headers=h)
+            said = json.loads((await asyncio.wait_for(folder.receive(), 10)).data)
+            assert "sshfs" in said["error"] and "--copy" in said["error"]
+            await folder.close()
+        finally:
+            await c.close()
+    asyncio.run(go())
+
+
+def test_its_wjtest_is_the_daemons_own_ahead_of_an_older_one(daemon, monkeypatch, tmp_path):  # noqa: F811
+    """The user's profile puts another wjtest first (an older one installed for them): in the
+    terminal, `wjtest` is still this wjtestd's, run by its own interpreter."""
+    import sys
+    from pathlib import Path
+    old = tmp_path / "old-bin"
+    old.mkdir()
+    (old / "wjtest").write_text("#!/bin/sh\necho old\n")
+    (old / "wjtest").chmod(0o755)
+    home = Path.home()
+    profile = home / ".profile"
+    had = profile.read_text() if profile.exists() else None
+    profile.write_text(f'PATH="{old}:$PATH"\n')
+    monkeypatch.setenv("SHELL", "/bin/sh")
+
+    async def go():
+        c, h = await client_for(daemon)
+        try:
+            for q in ("cmd=echo+at:$(command+-v+wjtest);+echo+marker-$((6*7))&exit=1", ""):
+                ws = await c.ws_connect(f"/api/v1/host/terminal?{q}", headers=h)
+                if not q:
+                    await ws.send_bytes(b"echo at:$(command -v wjtest); echo marker-$((6*7))\n")
+                out = (await _read_until(ws, b"marker-42")).decode()
+                await ws.close()
+                at = out.split("at:")[-1].split()[0]
+                assert at == str(daemon.layout.state / "term-bin" / "wjtest"), out
+                assert sys.executable in Path(at).read_text()
+        finally:
+            await c.close()
+    try:
+        asyncio.run(go())
+    finally:
+        if had is None:
+            profile.unlink()
+        else:
+            profile.write_text(had)
+
+
+def test_mapping_says_why_it_failed(daemon, monkeypatch, tmp_path):  # noqa: F811
+    """sshfs that can't mount: its own words come back; a wjtestd without new privileges (its
+    service's NoNewPrivileges) says so before trying, and points at --copy."""
+    import json
+    from wjtest.daemon.api import terminal
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "sshfs").write_text("#!/bin/sh\necho 'fusermount3: mount failed: Operation not permitted' >&2\nexit 1\n")
+    (fake / "sshfs").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
+    monkeypatch.setattr(terminal, "no_new_privileges", lambda: False)
+
+    async def said():
+        c, h = await client_for(daemon)
+        try:
+            folder = await c.ws_connect("/api/v1/host/terminal/folder?name=notes", headers=h)
+            msg = await asyncio.wait_for(folder.receive(), 15)
+            await folder.close()
+            return json.loads(msg.data)
+        finally:
+            await c.close()
+    got = asyncio.run(said())
+    assert "Operation not permitted" in got["error"] and "sshfs didn't mount it" in got["error"]
+    monkeypatch.setattr(terminal, "no_new_privileges", lambda: True)
+    got = asyncio.run(said())
+    assert "NoNewPrivileges" in got["error"] and "--copy" in got["error"]

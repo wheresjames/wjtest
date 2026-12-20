@@ -32,47 +32,77 @@ the CLI / browser ──► local wjtestd ══ TLS, both ends authenticated �
 
 ## Sharing machines
 
-In the UI: **Settings** › **Access** › **Allow remote access**. Or:
+The **Lab** shows the computers of the lab: above, the computers that use this one, with what
+each may do; below, the nodes it uses; and requests to pair waiting for an answer, with their
+6-digit codes ([The web UI](web-ui.md#lab)).
+
+![The Lab: the computers using this one, this computer, and its nodes](images/lab.png)
+
+In the UI: **Lab** › **Allow remote access**. Or:
 
 ```sh
-wjtest share on             # listen on port 7311 for paired computers, and 7312 for pairing
+wjtest share on             # listen on port 7311 for paired computers
 wjtest share status
 wjtest share off            # nobody else can connect; paired computers keep their access for later
 ```
 
-This sets `listen` in `[node]` of `config.toml`. Other computers can then pair with this one.
+This sets `listen` in `[node]` of `config.toml`. Computers paired with this one connect from
+then on. To pair a new one, make this computer visible first.
 
 ### Pairing
 
-Pairing works like Bluetooth: the computer that wants to use a node asks, the node allows it.
+Pairing works like Bluetooth: the computer to be used is made **visible** for a while, the
+computer that wants to use it finds it and asks, and it's allowed there once both show the same
+6-digit code.
 
 ```
-  this computer                                        the node
-  ─────────────                                        ────────
-  wjtest pair lab1.local ───── request (port 7312) ──► wjtest paired
-     code: 482 913                                       code: 482 913   ◄─ compare them
-                                                       wjtest paired allow <id>
-  node added ◄──────────────── allowed ─────────────── (test, or --control)
+  this computer                                           the node
+  ─────────────                                           ────────
+                                                          wjtest share visible   (10 minutes)
+  wjtest scan ─────────── who's visible? (UDP 7312) ───►  ◄─ answers while visible
+  wjtest pair lab1.local ─ request (TLS, port 7312) ───►  wjtest paired
+     code: 482 913                                          code: 482 913   ◄─ compare them
+                                                          wjtest paired allow <id>
+  node added ◄─────────────────── allowed ─────────────── (test, or --control); not visible any more
   from now on: TLS on port 7311, both certificates checked
 ```
 
 ```sh
-# on this computer (or Settings › Remote computers › Add a computer)
-wjtest pair lab1.local           # shows a 6-digit verification code
+# on the node (or its Lab › Make visible; or from a computer with control of it: --node N)
+wjtest share visible             # for 10 minutes; wjtest share visible 30m, or off
 
-# on the node (or its Settings › Access, which shows the request at the top)
+# on this computer (or Lab › Add a computer, which lists the visible computers)
+wjtest scan                      # the computers visible on this network
+wjtest pair lab1.local           # asks it; shows a 6-digit verification code
+
+# on the node (or its Lab, which shows the request at the top, or a prompt on any page)
 wjtest paired                    # requests waiting, each with its code
 wjtest paired allow <id>         # after comparing the code: it may test
 wjtest paired allow <id> --control   # it may manage the node too
 wjtest paired deny <id>
 ```
 
-Both sides show the same code, made from both certificates' fingerprints: something in
-between would make them differ. The local daemon adds the node when it hears the answer. A request
-waits 30 minutes; the node takes them whenever its remote access is on.
+- **Visible** turns remote access on if it's off. It ends by itself (10 minutes by default, an
+  hour at most), when it's stopped, or once a computer is paired. Only while it lasts does the
+  node take requests to pair; its pairing port (7312) is open only while something needs it:
+  visible, a pairing code not yet used, or an answer not yet collected. Computers paired
+  already connect whether it's visible or not.
+- **A scan** asks over UDP on port 7312: a broadcast, and each address of the networks this
+  computer is on (up to a /22) one by one, so that a firewall here (ufw, Windows Firewall) lets
+  the answers in and a network that drops broadcasts is covered. Only a visible computer
+  answers, with its name, addresses, ports, version and certificate's fingerprint; a node
+  behind a firewall of its own needs UDP 7312 let in. A computer on another subnet or behind a
+  VPN is paired by its address instead. Picked from a scan, the request goes only to a pairing
+  port presenting the certificate the scan heard.
+- **The code**: both sides show the same code, made from both certificates' fingerprints;
+  something in between would make them differ, and so would a forged answer to a scan. The local
+  daemon adds the node when it hears the answer. A request waits 30 minutes.
+- **Paired there already** (the node removed on this computer only): asking again adds it back
+  at once, without a new answer there; its first connection, over mutual TLS, shows this
+  computer still holds the certificate it paired with.
 
 For a computer that can't wait for an answer, or for scripts, the node can make a **pairing
-code** instead, which pairs at once:
+code** instead, which pairs at once, visible or not:
 
 ```sh
 wjtest paired code [--control]   # on the node: a one-time code, valid 15 minutes
@@ -107,24 +137,24 @@ wjtest paired rename mac1 studio-mac
 wjtest paired unpair mac1                # cut off at once, open connections too
 ```
 
-In the UI, Settings › Access lists the paired computers with a Test and a Control switch each.
-A computer with control of a node can do all of this from its own UI (pick the node in the
-Settings sidebar), or with `--node N` on `paired`. It's asked first before taking its own
+In the UI, the Lab lists the paired computers with a Test and a Control switch each.
+A computer with control of a node can do all of this from its own UI (the node's card in the
+Lab, or **Its lab**), or with `--node N` on `paired`. It's asked first before taking its own
 control away. Its AI agents also go by its allowances on the node (see
 [A whole lab](agents.md#a-whole-lab)).
 
 Each paired computer may have up to 3 leased VMs at once, and, without control, 3 kept VMs and
 50 GiB of kept VMs and saved layers. Settings › System › Limits sets these defaults; **Limits…**
-on a computer's row in Settings › Access (or `wjtest paired set mac1 --vms 6`, `--kept`,
+on a computer's row in the Lab (or `wjtest paired set mac1 --vms 6`, `--kept`,
 `--kept-gb`, `default` to clear) gives one computer its own. This computer's own user has no
 VM count limit: memory and slots decide.
 
 An engine can also be kept off the network altogether: its **Remote access** switch, beside the
 title of its page on Machines (or `[engines]` in config.toml), leaves it to this computer's
-own user, whatever access a paired computer has.
+own user, regardless of the access a paired computer has.
 
 A computer is paired under its own name (its `[node] name`, or its host name), so leases and
-VMs it makes on the node carry that name. Settings › Remote computers shows, for each node,
+VMs it makes on the node carry that name. The Lab shows, for each node,
 what it lets this computer do.
 
 ## Using other nodes
@@ -141,7 +171,7 @@ wjtest leases                    # this computer's leases, here and there
   up|down|kill|reset|discard|create|update|rm`.
 - A project's `[targets]` can name node machines, so `wjtest test` covers them.
 - In the UI, the node has its own group in the Machines sidebar, and Running, Start, Activity and Errors include it.
-- In Settings › Remote computers, a node this computer has control of has **Restart wjtest…** in its
+- In the Lab, a node this computer has control of has **Restart wjtest…** in its
   menu: its wjtestd starts again with the code installed there (after an update), and its tray
   and desktop widget too ([The daemon](daemon.md#restarting-it)).
 - Containers run where the CLI is; they aren't leased on other nodes.
@@ -308,8 +338,17 @@ wjtest node update <node>          # sent, checked there, switched to when nothi
 wjtest node update <node> --now    # switched to at once, stopping what runs there
 ```
 
-In the UI, a node's menu in Settings › Remote computers has **Update wjtest…**. A node whose
-version isn't this computer's is marked there.
+In the UI, a node's menu in the Lab has **Update wjtest…**. A node whose
+code isn't this computer's is marked there: **not 1.3.0** for another version, **other code**
+for the same version with other files (a development checkout's version stays the same while
+its files change). **Update all** at the top of the page, shown while any node this computer
+has control of is out of date, sends this computer's wjtest to each of them; each row follows
+its own update.
+
+The code is told by its code id, in `GET /info` as `code`: 12 hex digits of a sha256 of the
+package's files an update carries (their paths and contents, without compiled files) and the
+PROJECT.txt the install reads. It's the code on disk, not what a running daemon loaded: a node
+edited since its daemon last started has the new code's id.
 
 What happens:
 
@@ -377,6 +416,9 @@ a `pf` rule so it's reachable only through wjtestd.
 wjtest term --on pi                      # a shell on the computer pi itself
 wjtest term --on pi -- uptime            # a command there; its exit code is wjtest's
 wjtest term --on node:pi                 # the node, said outright
+cd ~/code/notes
+wjtest term --on pi --map                # with this folder, mapped there
+wjtest term --on pi --copy               # with a copy of it, removed after
 ```
 
 If a node has the name of something on this computer (a Docker target, a machine, an alias),
@@ -386,7 +428,19 @@ VM's environment), `docker:` for a target or an alias of one (or of a container 
 
 It's the terminal the node's UI opens, relayed by the local wjtestd: a login shell as the node's
 wjtestd user, in its home, with no SSH or key. It's for computers with control of the node, and off for everyone
-with `[node] host_terminal = "off"` there. Nothing is leased and no folder goes along. It
+with `[node] host_terminal = "off"` there. Nothing is leased.
+
+No folder goes along unless asked. With `--map`, the shell starts in this folder, mapped
+on the node: what changes there changes here. sshfs on the node mounts it in passive mode,
+its SFTP carried by the terminal's own wjtestd connection and served here by wjtest
+(that folder only), so no port opens on either computer. The node needs sshfs (`sudo apt
+install sshfs`, or its package manager's); without it, wjtest says so. A node installed as a
+service (`wjtest node install`) runs wjtestd without new privileges (`NoNewPrivileges=yes`), and
+FUSE's setuid `fusermount` can't mount there: on such a node `--map` says so, and `--copy` is
+the way. `--copy` copies
+the folder instead (git's files, as a run sends them), and the copy is removed when the shell
+ends. Either way, paths the project's `[project] exclude` names (a signing key) aren't there at
+all. It
 doesn't open on this computer itself, and running a command needs the node's wjtestd to be as
 new as this computer's (`wjtest node update`). AI agents need the `screen` permission for it, as for the
 host's screen.
@@ -402,11 +456,11 @@ wjtest pair                      # a one-time QR code, valid 10 minutes
 wjtest lan status | off
 ```
 
-Or **Settings** › **Paired devices**. Scan the code with the device: it opens the UI and
-pairs. The code is in the link's fragment, which browsers never send over the network; the
-page claims it, and the device gets its own token in a secure, HttpOnly cookie. The browser
-asks once per device whether to trust the daemon's certificate.
+Or **Lab** › **Browsers** › **Pair a browser…**. Scan the code with the phone: it opens the UI
+and pairs. The code is in the link's fragment, which browsers never send over the network; the
+page claims it, and the browser gets its own token in a secure, HttpOnly cookie. Each browser
+asks once whether to trust the daemon's certificate.
 
-Each paired device is listed with its name, when it paired and was last seen, and from where,
-and can be revoked. A request without a paired device's cookie gets only the page, which
+Each paired browser is listed with its name, when it paired and was last seen, and from where,
+and can be revoked. A request without a paired browser's cookie gets only the page, which
 explains how to pair.

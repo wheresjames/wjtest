@@ -315,7 +315,7 @@ def run(argv: list[str], layout: config.Layout) -> int:
     if sub in ("", "-h", "--help", "help"):
         print(USAGE, end="")
         return 0
-    p = argparse.ArgumentParser(prog=f"wjtest physical {sub}")
+    p = util.Parser(prog=f"wjtest physical {sub}")
     if sub == "enable":
         p.add_argument("--name")
         p.add_argument("--ssh", action="store_true",

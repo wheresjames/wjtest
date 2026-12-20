@@ -7,176 +7,137 @@
 
 ## 1.1.0
 
-- `+` wjtest check/test --repeat N: N runs merged into one result per check,
-  flaky ones said (run/repeat.py)
-- `+` set_maximized and click in every driver; guest checks G10, G11
-- `!` $WJTEST_OUT is the guest's real home on macOS, so its files come back
-- `+` [targets] local = false: a project's checks only in VMs
-- `+` machine list --node N: a node's machines, read-only; other computers'
-  machines in agent-info and the MCP guide
-- `+` [prepare.macos] tcc (recipes/macos/tcc-grant.sh, macOS 27's container
-  TCC.db, client = "ssh") and session_hooks (LaunchAgent com.wjtest.session)
-- `+` sound = true for macOS machines (wjtest-vz --sound); not yet tried in a VM
-- `*` wjtest ssh on macOS: the command runs in /bin/sh, not the login shell (zsh,
-  which doesn't split an unquoted $VAR into words), so one command works on
-  Linux and macOS alike
-- `+` wjtest term: a folder still in use when the shell ends is unmounted by
-  force as before, and the programs that held it are named (lsof on macOS,
-  /proc on Linux)
-- `+` A VM's last stop is kept with it (instance.json's last_stop: when, and why:
-  wjtest vm down by whom, idle, the daemon restarting, the VM stopping by
-  itself), and said by a command that finds it stopped, vm list, and term
-  coming back to a named VM
-- `!` wjtest term on a Linux VM: sshfs without its own cache (dir_cache=no) and
-  the kernel's attributes asked each time (attr_timeout=0): a file changed
-  here read as it was for up to 20 s, files gone here were still listed, and a
-  read could be cut to the file's old size. The same for a Windows VM over SSH
-  (SSHFS-Win: dir_cache=no, FileInfoTimeout=0), where a header changed here
-  read cut or failed, and one new here wasn't found
-- `!` wjtest term on macOS: what the WebDAV client writes back never overwrites a
-  file changed here: an older version zero-padded (its memory-mapped pages) is
-  dropped; a write onto a file changed since it was read: `<file>.wjtest-conflict`
-- `+` wjtest term --map nfs|webdav|sync for macOS VMs, nfs the default: wjtest-remount in each;
-  sync: `~/sync/<name>` and wjtest-sync; nfs: an NFSv3 server (files/nfsserve.py):
-  a handle names a file (an old one reads the old file, kept open, never STALE),
-  reads never past the size the VM was told, times kept to the nanosecond;
-  files' attributes asked each open, folders' each second
-- `*` A macOS machine's Hardware tab/dialog: network access and Sound, not
-  QEMU's parts (`PATCH /machines/<name> {sound}`); "sound" on its card
-- `!` macOS drag starts a pixel at a time (G6); repeats wait for TextEdit to quit
-- `!` x11 driver: move()/resize() no longer use xdotool --sync, which waited
-  out its timeout and raised TimeoutExpired for a window already in place
-  (Mutter); they skip that case and otherwise wait up to 2 s, never raising.
-- `*` Checks on Linux, Windows and macOS guests keep run.py's output as
-  logs/checks.log (providers/checkrun.py); a run that writes no
-  results.json gets an ERROR result with its traceback and never passes.
-- `+` macOS: [check.macos] app is started in the session (deploy restarts it,
-  checks ensure it), with WJTEST_APP, WJTEST_APP_LOG and logs/app.log as on
-  Linux; agent/proc.py works there (ps, lsof, KERN_PROCARGS2).
-- `+` report.Results(driver=...): a failed check notes the focused window and
-  the windows that appeared while it ran.
-- `+` click(x, y) in the x11, kwin, gnome, win32 and macos drivers.
-- `+` Linux setup turns off update prompts (Ubuntu's update-notifier user
-  units, release upgrades, apport, unattended upgrades, GNOME Software,
-  Discover, snap refresh notices); Windows setup turns off Windows Update
-  restarts and toast banners.
-- `!` Mac nodes keep their display awake (pmset displaysleep 0 at install,
-  caffeinate -d while wjtestd runs): a sleeping display locked the
-  session, and a locked session stops macOS VMs saving and resuming.
+- `+` `wjtest check/test --repeat N`: N runs merged into one result, flaky checks named
+- `+` `set_maximized` and `click(x, y)` in every driver; guest checks G10, G11
+- `!` `$WJTEST_OUT` is the guest's real home on macOS, so its files come back
+- `+` `[targets] local = false`: a project's checks only in VMs
+- `+` `machine list --node N`; other computers' machines in agent-info and the MCP guide
+- `+` macOS: `[prepare.macos] tcc` and `session_hooks`; `sound = true` machines
+- `*` `wjtest ssh` on macOS runs the command in /bin/sh, as on Linux
+- `+` `wjtest term` names the programs holding a folder it unmounts by force
+- `+` A VM's last stop (when and why) is kept and shown
+- `!` `wjtest term` on Linux and Windows VMs: files changed or removed here are seen at once
+- `!` `wjtest term` on macOS: WebDAV write-backs never overwrite a file changed here
+- `+` `wjtest term --map nfs|webdav|sync` for macOS VMs (nfs by default)
+- `*` A macOS machine's Hardware tab: network access and sound
+- `!` macOS: drags start a pixel at a time (G6)
+- `!` X11 driver: move and resize no longer time out on a window already in place
+- `*` Checks keep their output in logs/checks.log; a run without results.json is an ERROR
+- `+` macOS: `[check.macos] app` is started in the session, with its log as on Linux
+- `+` A failed check notes the focused window and the windows that appeared
+- `+` Linux and Windows setup turn off update prompts and restart notices
+- `!` Mac nodes keep their display awake, so macOS VMs save and resume
 
 ## 1.1.1
 
-- `*` Mac tests do not block releases (github keeps failing to run them due to
-  runner scarcity).
-- `+` Documentation.
+- `*` Mac tests do not block releases (GitHub's Mac runners are scarce)
+- `+` Documentation
 
 ## 1.1.2
 
-- `!` An environment's vcpkg libraries on a base that has the compiler (e.g.
-  `base = "qt6-msvc"`, `toolsets = ["python", "vcpkg"]`): msvc2022, msvc2026 and
-  vcpkg from the layers below count, not only the environment's own toolsets
-  (toolsets.Plan.below and has()).
-- `!` The app wjtest starts (agent/app.py start(), a container's session) is
-  detached and leads its own process group: once it quits it is gone, not a
-  zombie that `kill -0` and /proc still see while the checks run
-- `!` --repeat in containers: the app is started again before each run when a
-  check of the run before quit it
-- `!` A stopped or killed `wjtest run` leaves no VM leased: SIGTERM stops it as
-  Ctrl+C does, and wjtestd ends a run's lease 30 s after its hold ends without
-  a release (lease info ends_with_hold; `--keep` unbinds it first)
-- `*` The homebrew toolset brings `c` on macOS (Apple's Command Line Tools,
-  which Homebrew needs to build, test, audit and style)
-- `!` An environment's Homebrew packages on a level whose Homebrew is a level
-  below: installed with that Homebrew and recorded, no longer left out;
-  MSYS2 packages there are refused (they go in the level that installs MSYS2)
-- `!` `wjtest vm down|kill|suspend` of a VM that isn't running: an AI agent's
-  is no longer a request to the user (it only says the VM isn't running)
-- `!` A run whose folder (.wjtest/) is removed while it runs: its record is
-  made again with a warning; a file missing there is a one-line error, not a
-  traceback
-- `!` A command whose output stops at a password prompt (sudo, ssh) is stopped
-  after 15 s, saying what it asked, instead of waiting until sudo gives up
+- `!` vcpkg libraries on a base that has the compiler (`base = "qt6-msvc"`)
+- `!` The app wjtest starts is detached: once it quits it's gone, not a zombie
+- `!` `--repeat` in containers starts the app again when a check quit it
+- `!` A stopped or killed `wjtest run` leaves no VM leased
+- `*` The homebrew toolset brings Apple's Command Line Tools on macOS
+- `!` Homebrew packages on a level above Homebrew's own are installed; MSYS2's there are refused
+- `!` `wjtest vm down` of a stopped VM no longer asks the user when an agent runs it
+- `!` A run whose `.wjtest/` folder is removed while it runs goes on, with a warning
+- `!` A command waiting at a password prompt is stopped after 15 s, saying what it asked
 
 ## 1.2.0
 
-- `!` Windows run logs keep their line breaks: ConPTY's cursor moves (its blank
-  lines, the start of the next line) are turned into line breaks
-  (record.ConPTYText), and its screen clear and title no longer reach the
-  terminal
-- `+` click(x, y, button="right"|"middle") in every driver (GNOME: the
-  extension's PressButton); toolkit test windows note the buttons pressed in
-  them (testwindows.clicks); guest check G12
-- `*` wjtest test: a target that never started (refused for an AI agent, its
-  computer not reachable) is skipped with the reason; errors say why in the
-  summary; exit 77 when nothing failed but a target needs the user's
-  permission
-- `+` wjtest run --sudo (recipe `sudo = true`): passwordless sudo for the run's
-  user in containers
-- `+` wjtest task --lease (or `lease = true` in [tasks.<name>]): on a fresh
-  lease of the machine (also node/machine), on the project's layer, deployed
-  first (`deploy = false` leaves that out), released after; an AI agent needs
-  no permission for it
-- `+` Layer builds: a step quiet for 3 minutes says every 2 what the machine is
-  busy with (catalog/busy.py), in the log and the UI
-- `+` Building a merged environment (a+b) on a VM where one of them has a layer
-  of its own: a warning with how long that one took and the stack (b@a) that
-  would build only the rest on it
-- `*` wjtest leases --all says when and why each ended lease ended; a command
-  on a lease's VM that's gone says when and why its lease ended, and to lease
-  another
-- `+` wjtest run --check-formula Formula/x.rb (recipe `check_formula`): on
-  macOS targets, a Homebrew formula checked on the run's source in a tap of its
-  own (install --build-from-source, test, linkage --test, style, audit
-  --strict, uninstall); `--formula-source` for an archive the run built
+- `!` Windows run logs keep their line breaks
+- `+` Right and middle clicks in every driver; guest check G12
+- `*` `wjtest test` skips a target that never started, with the reason; exit 77 when one needs permission
+- `+` `wjtest run --sudo` (`sudo = true`): passwordless sudo in containers
+- `+` `wjtest task --lease`: a task on a fresh lease of a machine, deployed first
+- `+` Layer builds say what a quiet machine is busy with
+- `+` Merged environments: a warning when a stacked build would be quicker
+- `*` `wjtest leases --all`, and commands on an ended lease, say when and why it ended
+- `+` `wjtest run --check-formula`: a Homebrew formula checked on macOS targets
 - `+` docs: OpenGL in macOS VMs is Apple's software renderer
-- `*` sound = true for macOS machines tried in a VM (mac1, macOS 27): the
-  card is the default output, afplay plays and a Core Audio process tap
-  records it; leases still resume from saved states
+- `*` Sound in macOS VMs: playback and recording work
 
 ## 1.2.1
 
-- `!` wjtest task --lease takes a target as wjtest test does: a [targets] name
-  of the project's (windows11), env@machine, a machine or node/machine, leased
-  on its environment's layer and the project's
-- `+` Docker page: Remove on an older setup or a tools layer takes everything
-  built on it (tools layers, project images, the containers made from them);
-  "one that's gone" gets Remove for all that was on a removed setup
-  (`DELETE /containers/<target>/gone`, `DELETE /docker/layers/<id>?with_above=1`,
-  providers/container.remove_branch); refused while an alias or a saved layer
-  keeps part of it
-- `!` A page that draws itself again (on wjtestd's events: Machines, Docker…;
-  on a timer: the lab dashboard, Activity, Running) waits while one of its
-  menus is open, instead of closing it under the pointer
-- `!` X11 driver: drag returns half a second after the button comes up, once the
-  window manager has finished the move or resize; a pointer parked at once
-  (park_pointer) took the window into GNOME Shell's hot corner on Ubuntu, which
-  opened the Activities overview
-- `!` PyPI's page: the README's links to the docs, the screenshots and LICENSE
-  work there, made absolute at the release's tag on GitHub when the package is
-  built (hatch_build.py); README.md keeps them relative for GitHub
-- `+` AI agents page: Activity and Permissions in tabs of their own (what agents
-  ask to be allowed above both); each agent says whether it's active now (or when it was
-  last), its project and the command it's running; what it has running links
-  to its pages; what it did lately, and its record (by day) with the wjtest
-  commands it ran and what it was refused, beside its screens and input
-  (daemon/agentlog.py: note(), refused())
-- `+` AI agents page: where each agent runs (the folder its program was started
-  in, its pid and since when, its terminal) and whether its session is still
-  open or has ended; each command's folder in its record. The CLI sends the
-  agent program's process and the command's folder (X-Wjtest-Agent-Process,
-  X-Wjtest-Cwd); wjtestd reads the rest itself, for this computer's agents only;
-  wjtest's own helpers a command starts (relay, guest-progress) aren't listed
-  as an agent's commands, nor shown from records made before; the same command
-  several times in a row shows once, with how many
-- `+` AI agents page: sessions not at work fold into one line each under
-  Earlier, grouped by day (older days folded, remembered); an agent's record
-  loads 100 entries at a time (Show earlier; `GET /agents/log/<agent>?before=`)
-- `*` Pages show sooner: wjtestd keeps the Docker listing (`/containers`, a
-  second or more of `docker image inspect`s) until something changes (Docker's
-  events about wjtest's images and containers, leases, holds, jobs, a request
-  that changes something); older than 15 s it's still answered with at once
-  and made again meanwhile (up to 5 minutes); Machines' dashboard and Running draw
-  this computer's part first and add each paired computer's as it answers
-  ("asking…" before its first answer; drawn again, its last one until the new
-  one comes); Start asks every computer at once; a page taking more
-  than 0.2 s shows a bar along the top, and "Loading…" while it's empty
+- `!` `wjtest task --lease` takes a target as `wjtest test` does
+- `+` Docker page: Remove on an older setup or a tools layer takes everything built on it
+- `!` A page that redraws itself no longer closes an open menu
+- `!` X11 driver: drags wait for the window manager; the pointer stays out of GNOME's hot corner
+- `!` PyPI page: the links to the docs, screenshots and LICENSE work
+- `+` AI agents page: Activity and Permissions tabs; each agent's state, project, folder, command and record by day
+- `+` AI agents page: idle sessions folded under Earlier, by day; records load 100 at a time
+- `*` Pages show sooner: the Docker listing is cached, nodes are added as they answer, a loading bar
+
+## 1.3.0
+
+- `+` Android emulator devices, Android 13 to 16: in a VM (`android-35@vm:<machine>`) or on a computer
+  itself (`android-35@host`; Linux with KVM, Apple silicon); several at once, as memory allows
+- `+` Device profiles (phone, small-phone, tablet, foldable): built in, the lab's or a computer's own
+- `+` Real phones and tablets, over USB or the network: `wjtest android seen | add | set | remove | pair`
+- `+` Kept devices (`--kept NAME`): a device whose state is saved between starts
+- `+` `wjtest android`: lease, up, down, shot, tap, swipe, text, key, elements, find, install, start,
+  stop, log, adb, list, kept; on a node's devices too
+- `+` Devices are leases: they wait for memory, have one holder and stop when idle
+- `+` The screen commands and MCP tools work on devices (`host/<serial>`, `<node>/host/<serial>`)
+- `+` Android in projects: the try stage and install check (I1-I5), `[deploy.android]`,
+  `[check.android]` (instrumented tests), devices as `[targets]`, `--try-on`, `wjtest test --node N`
+- `+` Examples fossify-calculator, android-todo and kmp-app-template
+- `+` Start: an APK (a path, a link or a dropped file) installed and opened, or checked, on a device of
+  any computer; a run's kept device has Rebuild & reinstall
+- `+` Start's Suggest reads Gradle projects
+- `+` A device's page: its live screen with touch, keys and sound; Logcat, Apps, Elements, Crashes,
+  Details, Terminal, Emulator controls and a file browser
+- `+` Physical and Running show each computer's devices and phones
+- `+` The Devices switch (`[engines] devices`): who may use a computer's emulators and phones
+- `+` Licences a toolset needs (the Android SDK's): accepted once by a person, never by an agent
+  (`wjtest licenses`)
+- `+` AI agents and Android: an agent uses its own devices freely; phones need `screen`, joining them
+  `admin`, kept devices `keep`; its devices count with its VMs
+- `+` `agent-info` and `wjtest_guide` list Android here and on each node; the MCP tool `wjtest_app`
+- `+` tools/android-check, docs/mobile.md and docs/android.md
+- `+` Environments on a computer, from conda-forge: `wjtest hostenv list | build | run | rm | gc | keep`
+- `+` `--on <env>@host` and `wjtest term --on <env>@host`: a run or shell with only an environment's tools
+- `+` `--on <node>/host` and `<node>/<env>@host`: runs on a node's own computer, recorded on both
+- `+` Physical: each computer's environments and devices as a tree; Add an environment; an
+  environment's files, packages and log
+- `+` A toolset's version beside an environment (`c-cmake+cmake=3.31.*`); toolsets list their versions
+- `+` A computer's own toolsets: `wjtest toolset list | show | add | review | remove`
+- `+` Library: Blueprints, Environments and Toolsets under one tab; the Toolsets page
+- `+` Environments have the basic utilities (wc, tee, diff, ...)
+- `*` The java toolset's JDK is 21
+- `*` The Lab replaces Settings › Remote computers and Access: the computers that use this one, its
+  nodes, requests to pair, Access, Policies, Screen and Browsers; it scales to dozens of computers
+- `*` Pairing as Bluetooth: a computer is made visible for 10 minutes and found by a scan
+  (`wjtest share visible`, `wjtest scan`)
+- `+` Nodes running other code are marked; Update all
+- `+` `wjtest term --on <node>`, with this folder mapped or copied; `wjtest term --no-map`
+- `*` A node that can't be reached is reported at once until it answers again
+- `*` The header: Machines, Library, Lab, Running, Activity, and a Start button
+- `*` UI text trimmed: explanations in ⓘ popovers, no command lines on pages
+- `*` Add a machine, Add an image and New Docker blueprint are in steps, as Start is
+- `+` Memory bars on every machines page; a lease also waits for the computer's free memory
+- `+` Copy command in a run's and a VM's ⋯ menu
+- `+` A physical machine wjtest can't reach says why
+- `*` An engine that's turned off keeps its page
+- `+` File browser: images previewed, audio and video played
+- `*` Options are written out in full: a shortened one is refused
+- `*` An AI agent's `wjtest term` brings this folder only with `--map` or `--copy`
+- `+` `POST /leases` takes `memory_mb`
+- `+` UI tests in a headless browser (tests/test_ui_browser.py); docs/tests.md
+- `!` The UI names this computer by its `[node] name`
+- `!` Pairing codes made with `--address` and no port name the port
+- `!` A node's wjtestd restarts alone, leaving its VMs running
+- `!` A node's dashboard shows the runs it does for a paired computer
+- `!` The lab's dashboard no longer says idle for every computer
+- `!` Dashboards show runs on a computer itself (`--on host`)
+- `!` A node that doesn't answer: "no answer within 15 s", not an empty reason
+- `!` Logs show what a terminal would (lines redrawn by Gradle)
+- `!` The Screen page shows a pointer for macOS, which sends none
+- `!` Uploads from the UI send the sign-in token
+- `!` Environments: one a run built shows where it is
+- `!` Start: a Plan row's install check reaches the run
+- `!` `wjtest ssh` and `wjtest cp` keep their lease alive while they run
+- `!` `wjtest test` without a `[checks]` folder says so first
+- `!` Detecting a build system in a missing folder finds nothing, not an error

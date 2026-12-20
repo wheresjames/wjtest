@@ -237,7 +237,7 @@ class ConPTYText:
     BREAKS = re.compile(rb"[\r\n]*\n[\r\n]*")
 
     def __init__(self, rows: int = 0):
-        self.rows = rows or shutil.get_terminal_size((120, 40)).lines   # its screen: our pty's
+        self.rows = rows or shutil.get_terminal_size((120, 40)).lines   # its screen: this process's pty
         self.row = 1
         self.held = 0                      # line breaks not passed on yet
         self.rest = b""

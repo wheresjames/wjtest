@@ -148,6 +148,13 @@ class Runs:
         if alive:
             self._alive(run)
         run.update({k: v for k, v in fields.items() if k in FIELDS})
+        kept = fields.get("kept") or {}
+        if kept.get("device") and kept.get("ref"):
+            # A device is one run's: the newest that tried on it (Rebuild & reinstall's runs).
+            for other in self.store.runs(300):
+                if other["id"] != rid and (other.get("kept") or {}).get("ref") == kept["ref"]:
+                    other["kept"] = None
+                    self._save(other, "update")
         if run["state"] not in ACTIVE + ENDED:
             run["state"] = was
         if run["state"] == "running" and not run.get("started"):

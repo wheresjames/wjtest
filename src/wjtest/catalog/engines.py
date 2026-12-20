@@ -62,6 +62,8 @@ def of_guest(g) -> str:
 
 def off_text(eid: str) -> str:
     label = config.ENGINE_LABELS.get(eid, eid)
+    if eid == "devices":
+        return "Devices are turned off on this computer (Machines › Physical, Devices; or wjtest settings engines.devices on)"
     return f"{label} is turned off on this computer (the switch beside Machines › {label}'s title, " \
            f"or wjtest settings engines.{eid} on)"
 

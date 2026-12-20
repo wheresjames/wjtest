@@ -240,8 +240,9 @@ def moved(a, b, cell: int = 16) -> float:
     a clock is a cell or a few. Another size: all of it."""
     if a is None or (a.width, a.height) != (b.width, b.height):
         return 1.0
-    step, n, hit = cell * 3, 0, 0
-    row = a.width * 3
+    bpp = getattr(a, "bpp", 3)                  # bytes a pixel: 3 (RGB), 4 (a phone's RGBA)
+    step, n, hit = cell * bpp, 0, 0
+    row = a.width * bpp
     for y in range(0, a.height, cell):
         # One line of two in each cell: quick, and nothing that moves is one line high.
         lines = [(a.data[o:o + row], b.data[o:o + row]) for o in range(y * row, min(y + cell, a.height) * row, row * 2)]
@@ -282,7 +283,12 @@ def wait_for(kind: str, where, password: str | None, still: float, seconds: floa
 # ---- the commands ----------------------------------------------------------------------------------
 
 def where(ref: str, layout: config.Layout) -> str:
-    """The request path of a ref's screen: container:<name>, or a VM here or on a node."""
+    """The request path of a ref's screen: container:<name>, an Android device (devicecmds.py),
+    or a VM here or on a node."""
+    from . import devicecmds
+    device = devicecmds.at(ref, layout)
+    if device:
+        return device
     if ref.startswith("container:"):
         return f"/docker/containers/{quote(ref.removeprefix('container:'))}"
     from ..catalog import aliases, guests
@@ -410,7 +416,7 @@ def compare(a_png: bytes, b_png: bytes, out: Path | None = None, cell: int = 16)
 
 
 def compare_command(argv: list[str]) -> int:
-    p = argparse.ArgumentParser(prog="wjtest compare", description="How two pictures (wjtest shot's) differ, and where.")
+    p = util.Parser(prog="wjtest compare", description="How two pictures (wjtest shot's) differ, and where.")
     p.add_argument("a", help="a picture (PNG)")
     p.add_argument("b", help="another of the same size")
     p.add_argument("--out", metavar="FILE", help="write the second, with what changed outlined in red")
@@ -453,7 +459,7 @@ def size(f: Path) -> dict:
 def command(argv: list[str], layout: config.Layout) -> int:
     from ..client import Client, DaemonError
     cmd, rest = argv[0], argv[1:]
-    p = argparse.ArgumentParser(prog=f"wjtest {cmd}", description={
+    p = util.Parser(prog=f"wjtest {cmd}", description={
         "shot": "A picture of a VM's or container's screen.", "click": "Click on a VM's or container's screen.",
         "type": "Type text into a VM or container.", "key": "Press a key, or a combination, in a VM or container."}[cmd])
     p.add_argument("ref", help="a VM (<machine>/<name>), or container:<name>")

@@ -1,7 +1,7 @@
 // wjtest's web UI: Machines › Dashboard (this computer's and the lab's), and one engine's machines. (ui/app.js loads the modules.)
 import { $main, link, state } from "./core.js";
 import { api, esc, menuOpen, toast } from "./helpers.js";
-import { badge, btn, dur, left, onNode, pageHead, updateHoldBtn, whereLink } from "./screentools.js";
+import { badge, btn, dur, left, memBar, memInfo, memMeter, onNode, pageHead, updateHoldBtn, whereLink } from "./screentools.js";
 import { guestRows, leftoverMachinesCard, progHtml, stableOrder, wireFolds } from "./views.js";
 import { followBuilds, physicalCards, wirePhysical } from "./hardware.js";
 import { compIco, ENGINE_STATE, engineHidden, engineOf, engineSwitches, HUB, hubComputers, hubMark, hubUnavailable, machIco, sico } from "./machines.js";
@@ -10,7 +10,7 @@ import { wireDocker } from "./dockerparts.js";
 import { runDur } from "./start.js";
 import { actHm } from "./activity.js";
 import { knowAdmin } from "./containers.js";
-import { labNote } from "./labactivity.js";
+import { labNote, labSeen } from "./labactivity.js";
 import { routeLeft, routeNow } from "./routing.js";
 import { refreshSoon } from "./theme.js";
 import { hostScreenUseful } from "./hostscreen.js";
@@ -39,7 +39,7 @@ function updateAllBtn(lab = false) {
   const each = dashOutdated.filter((x) => !x.by_hand), hand = dashOutdated.filter((x) => x.by_hand);
   const n = each.length;
   if (!n) return "";
-  const nm = (x) => (lab ? `${x.name} (${x.w || state.info?.node || "this computer"})` : x.name);
+  const nm = (x) => (lab ? `${x.name} (${x.w || state.info?.name || "this computer"})` : x.name);
   return updateHoldBtn(`Update all (${n})`, { updall: "1",
     title: `Bring what's outdated up to date: ${each.map(nm).join(", ")}. Each is queued as a build job, as its own Update button does; ` +
       "running VMs and containers keep theirs until reset." +
@@ -61,11 +61,14 @@ export async function viewDashboard(t, engs) {
   state.targets = t;
   const me = routeNow();
   const [c, runs, st] = await Promise.all([api("/containers").catch(() => null), api("/runs?limit=300").catch(() => []), api("/status").catch(() => null), knowAdmin()]);
+  // Android devices running on the computer itself: its Physical card, its environments' tree
+  // with them (as on Physical).
+  const hostEnvs = st?.devices?.length ? await api("/hostenvs").catch(() => null) : null;
   if (routeLeft(me)) return;            // another page was asked for meanwhile
   const cmds = (st?.activity || []).map((a) => `${esc(a.label)}${a.user ? ` (${esc(a.user)})` : ""}, since ${actHm(a.since)}`).join(" · ");
   const vms = t.vms.filter((g) => !g.physical && (g.instances.some((i) => i.running) || g.busy.length || (g.queued || []).length));
   const dock = c ? dockerCards(c, true) : { html: "", shown: [] };
-  const phys = physicalCards(t, runs, true);
+  const phys = physicalCards(t, runs, true, hostEnvs, (st?.devices || []).length);
   dashOutdated = outdatedOf(t, c, engs).map((x) => ({ w: state.where, ...x }));
   const macs = t.vms.some((g) => engineOf(g) === "applevirt") && engs.applevirt?.state === "ok";
   const where = state.where || "this computer";
@@ -94,7 +97,6 @@ export async function viewDashboard(t, engs) {
 // columns on every line, so they read down: its name, CPU, the memory its VMs and containers
 // take (of what wjtest may use there), its macOS VM slots, whether something's in use, links.
 // o: {where, cpu, t (its /targets: memory, machines), n (in use), down, error, links}.
-const gibTxt = (mb) => { const g = (mb || 0) / 1024; return g >= 10 || g === 0 ? String(Math.round(g)) : g.toFixed(1); };
 export function labHead(o) {
   const w = o.where, t = o.t;
   const meter = (label, pct, text, tip, cls) => `<span class="lh-meter ${cls}" title="${esc(tip)}"><span class="lh-label">${label}</span>
@@ -102,11 +104,10 @@ export function labHead(o) {
   const macs = t && (t.vms || []).some((g) => engineOf(g) === "applevirt");
   const status = o.down ? badge("unreachable", "bad") : o.n ? badge(`${o.n} in use`, "live") : badge("idle", "");
   return `<div class="labhead" data-rhead="${esc(w)}">
-    <span class="lh-name">${compIco(w)}<strong>${esc(w || state.info?.node || "this computer")}</strong>${w ? "" : '<span class="lh-here">this computer</span>'}</span>
+    <span class="lh-name">${compIco(w)}<strong>${esc(w || state.info?.name || "this computer")}</strong>${w ? "" : '<span class="lh-here">this computer</span>'}</span>
     ${o.down ? `<span class="lh-err muted">${esc(o.error || "it doesn't answer")}</span>`
       : `${meter("CPU", o.cpu ?? 0, o.cpu != null ? `${Math.round(o.cpu)}%` : "–", "The computer's CPU use", "lh-cpu")}
-        ${meter("VM memory", t?.capacity_mb ? (100 * t.used_mb) / t.capacity_mb : 0, t?.capacity_mb ? `${gibTxt(t.used_mb)} / ${gibTxt(t.capacity_mb)} GiB` : "–",
-          "Memory taken by running VMs and containers, of what wjtest may use there", "lh-mem")}
+        <span class="lh-meter lh-mem"><span class="lh-label">Memory</span>${memBar(t)}<span class="lh-val">${esc(memInfo(t).short)}</span></span>
         <span class="lh-extra" title="${macs ? "Apple's licence: two macOS VMs at once on a Mac" : ""}">${macs ? `macOS ${slotsText(t, o.applevirt)}` : ""}</span>`}
     <span class="lh-state">${status}</span><span class="lh-br"></span>
     <span class="lh-links">${o.links || ""}</span></div>`;
@@ -128,7 +129,7 @@ export async function viewLabDashboard() {
   const draw = async () => {
     st = await api("/status?lab=1", { local: true }).catch(() => null);
     labNote(st);
-    rows = { "": { ok: true, ...(st?.resources || {}), tests: st?.tests || [], items: { builds: st?.builds || [] } } };
+    rows = { "": { ok: true, ...(st?.resources || {}), tests: st?.tests || [], devices: st?.devices || [], items: { builds: st?.builds || [] } } };
     for (const r of st?.lab || []) if (r.kind === "node") rows[r.name] = r;
     const comps = hubComputers();
     // Each computer on its own: the page drawn as soon as this computer has answered, the others
@@ -172,7 +173,7 @@ export async function viewLabDashboard() {
     const line = (badgeHtml, what, href, facts, ico = "") => `<div class="ldrow">${ico}${badgeHtml}${href ? `<a href="${href}"><strong>${what}</strong></a>` : `<strong>${what}</strong>`}<span class="muted">${facts}</span></div>`;
     const section = ({ w, t, c, e, down, waiting }) => {
       const row = rows[w] || {};
-      const name = w || `${state.info?.node || "this computer"} (this computer)`;
+      const name = w || `${state.info?.name || "this computer"} (this computer)`;
       if (waiting) return `<section class="rcomp ldcomp idle"><div class="rchead"><strong>${esc(name)}</strong><span class="muted asmall"> asking…</span></div></section>`;
       const head = (n) => labHead({ where: w, cpu: row.cpu, t, applevirt: e?.applevirt, n, down: down || !t, error: row.error, links: labLinks(w, "machines") });
       if (down || !t) return `<section class="rcomp ldcomp idle">${head(0)}</section>`;
@@ -222,11 +223,22 @@ export async function viewLabDashboard() {
       }
       const vmRefs = new Set((t.vms || []).flatMap((g) => (g.instances || []).filter((i) => i.running).map((i) => i.ref)));
       for (const x of (row.tests || []).filter((y) => !vmRefs.has(y.ref) && !ctrTargets.has(y.ref))) {
-        out.push(line(badge("testing", "run"), esc(x.ref), x.run ? whereLink(w, `run/${encodeURIComponent(x.run)}`) : "", [esc(x.label || ""), x.user ? esc(x.user) : "", x.progress != null || x.status ? progHtml({ progress: x.progress, status: x.status }) : ""].filter(Boolean).join(" · "), sico("check")));
+        // A run on the computer itself (kind host): "for" the paired computer whose it is.
+        out.push(line(badge(x.kind === "host" ? "running" : "testing", "run"), esc(x.ref), x.run ? whereLink(w, `run/${encodeURIComponent(x.run)}`) : "",
+          [esc(x.label || ""), x.for ? `for ${esc(x.for)}` : x.user ? esc(x.user) : "", x.progress != null || x.status ? progHtml({ progress: x.progress, status: x.status }) : ""].filter(Boolean).join(" · "),
+          sico(x.kind === "host" ? "physical" : "check")));
       }
-      // Nothing in use: a line that says so (the box isn't a mystery while it's empty).
+      // Its Android devices (on the computer itself): each to its screen on Running.
+      for (const d of row.devices || []) {
+        out.push(line(badge("running", "live"), esc(`${d.kept || d.device} ${d.serial}`), whereLink(w, `running/device/${encodeURIComponent(d.serial)}`),
+          [d.kept ? `kept as ${esc(d.kept)}` : "", d.holder ? esc(d.holder) : "", d.started ? `up ${dur(Date.now() / 1000 - d.started)}` : "", d.window ? "with a window" : "headless"]
+            .filter(Boolean).join(" · "), sico("mobile")));
+      }
+      // Nothing in use: a line that says so (the box isn't a mystery while it's empty), below.
+      // In use: the count every badge shows (its sidebar's), else its lines.
+      const busy = out.length ? labSeen.per[w] || out.length : 0;
       if (!out.length) out.push(idleLine());
-      return `<section class="rcomp ldcomp">${head(0)}${out.join("")}</section>`;
+      return `<section class="rcomp ldcomp">${head(busy)}${out.join("")}</section>`;
     };
     const physHtml = phys.length ? `<section class="rcomp ldcomp"><div class="rchead"><strong>Physical machines</strong></div>
       ${phys.map((p) => ((p.tests || []).length ? p.tests.map((x) => line(badge("testing", "run"), esc(p.name), "", [esc(x.label || ""), x.user ? esc(x.user) : "", x.progress != null || x.status ? progHtml({ progress: x.progress, status: x.status }) : ""].filter(Boolean).join(" · "), sico("physical"))).join("")
@@ -243,11 +255,6 @@ export async function viewLabDashboard() {
 // Machines › QEMU and Apple Virt: the machines of one engine, each a card with its disk tree.
 // An engine that can't run here (engines.py) shows its panel first (hubUnavailable); machines
 // defined anyway (a macOS one on a Linux computer) are listed under it.
-function memMeter(t) {
-  const pct = Math.min(100, Math.round((100 * t.used_mb) / t.capacity_mb));
-  return `<span class="muted" style="font-size:13px" title="Memory taken by running VMs and containers">Memory ${Math.round(t.used_mb / 1024)} / ${Math.round(t.capacity_mb / 1024)} GiB</span>
-      <div class="bar" style="min-width:120px"><div style="width:${pct}%"></div></div>`;
-}
 // Apple Virt's slots: macOS VMs running of the most a Mac runs at once.
 function slotsText(t, e) {
   const n = t.vms.filter((g) => engineOf(g) === "applevirt").reduce((s, g) => s + g.instances.filter((i) => i.running).length, 0);
@@ -282,8 +289,7 @@ export function layerPins(tools) {
   const vc = tools.vcpkg ? (tools.vcpkg.manifest ? `vcpkg: a manifest, baseline ${esc(String(tools.vcpkg.manifest["builtin-baseline"] || "").slice(0, 10))}`
     : `vcpkg: baseline ${esc(String(tools.vcpkg.baseline).slice(0, 10))}`) : "";
   if (!all.length && !vc) return "";
-  return `<tr><th>Versions asked for</th><td>${all.map((x) => `<code>${esc(x)}</code>`).join(" ")}${vc ? ` <span class="muted">${vc}</span>` : ""}
-    <br><span class="muted asmall">Each as written; what it got is in Packages. A wildcard (4.4.*) was resolved when the layer was built.</span></td></tr>`;
+  return `<tr><th>Versions asked for</th><td>${all.map((x) => `<code>${esc(x)}</code>`).join(" ")}${vc ? ` <span class="muted">${vc}</span>` : ""}</td></tr>`;
 }
 // The vcpkg libraries a tools layer's request asks for, by name (a manifest's dependencies).
 export const vcpkgAsked = (tools) => (tools?.vcpkg?.manifest?.dependencies || tools?.vcpkg?.packages || [])

@@ -36,7 +36,7 @@ $account = $env:USERNAME
 function Without-Ours([string]$file) {
   if (Test-Path $file) { @(Get-Content $file | Where-Object { $_ -notmatch " $Mark`$" }) } else { @() }
 }
-# sshd_config without our block (from our begin mark to our end mark).
+# sshd_config without wjtest's block (from its begin mark to its end mark).
 function Config-Without-Ours {
   $out = @(); $skip = $false
   foreach ($l in (Get-Content $config)) {
@@ -97,7 +97,7 @@ Set-Content -Encoding ascii $userKeys ((Without-Ours $userKeys) + "$opts $($part
 # sshd reads a key file only when nobody else may write it: this account and SYSTEM.
 icacls.exe $userKeys /inheritance:r /grant "${account}:F" /grant 'SYSTEM:F' | Out-Null
 
-# This administrator reads its own file. Our block goes before the first Match (the
+# This administrator reads its own file. wjtest's block goes before the first Match (the
 # administrators' one): sshd takes the first value it finds for each setting.
 $lines = @(Config-Without-Ours)
 $block = @("# $Mark begin: wjtest physical enable, for $account (disable removes it)",

@@ -129,8 +129,8 @@ async function containerNetwork(target, on) {
     <span><strong>${label}</strong><br><small class="muted">${hint}</small></span></label>`;
   const f = await dialog(`Network access of ${target}`, `<div class="opts">
     ${opt("on", "Allowed", "its containers reach the internet and the local network, as usual")}
-    ${opt("off", "Blocked", "its containers start with no network at all: test runs, wjtest run, Start here")}</div>
-    <p class="muted">From the next container started; running ones keep what they have. Its images are built with the network either way.</p>`,
+    ${opt("off", "Blocked", "its containers start with no network at all")}</div>
+    <p class="muted">From the next container started. ${infoTip("Running ones keep what they have. Its images are built with the network either way.")}</p>`,
   { submit: "Save" });
   if (!f) return;
   try {

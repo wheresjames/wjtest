@@ -3,6 +3,7 @@
 import { api, esc, toast } from "./helpers.js";
 import { copyText } from "./errors.js";
 import { dialog } from "./workbench.js";
+import { infoTip } from "./screentools.js";
 
 // A password field with Show, for a dialog's body.
 export const passwordField = (name, value = "", label = "Password") => `<label class="fld"><span>${esc(label)}</span>
@@ -54,7 +55,7 @@ export async function signinDialog(name) {
       ${opt("random", "Random", "made for this machine, kept")}
       ${opt("own", "Its own", "")}
       <div class="pwown"${info.mode === "own" ? "" : " hidden"}>${passwordField("password", info.mode === "own" ? info.next : "")}</div></div>
-    <p class="muted asmall">From its next setup (Update setup). It keeps people at its screen or on its network out; whoever can run wjtest here gets in with wjtest's SSH key anyway.</p>`;
+    <p class="muted asmall">From its next setup (Update setup). ${infoTip("It keeps people at its screen or on its network out; anyone who can run wjtest here can still log in, with wjtest's SSH key.")}</p>`;
   const r = await dialog(`${name}: sign-in`, body, {
     submit: "Save", cls: "pwdlg",
     onOpen: (dlg) => {

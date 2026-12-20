@@ -30,6 +30,7 @@ import threading
 from pathlib import Path
 
 from .. import __version__
+from .. import util
 
 MAX_SIZE = 1280            # a picture's longest side, unless a call asks otherwise (0: as the screen is)
 ASK_WAIT = 120             # seconds a call waits for the user to answer its request
@@ -44,10 +45,13 @@ exit, data, output, error}); status refused (exit 77) means ask the user, don't 
 busy (75) means try later; a refusal asks the user and waits a while for their answer. Pictures
 come back smaller: X and Y are always pixels of the last picture of that screen. Find a button
 with wjtest_find (or click it with on: "Save") before guessing from a picture. Long commands:
-detach: true, then wjtest_wait with the id. Stop and delete only what the session made; when finished,
+detach: true, then wjtest_wait with the id. An Android device: wjtest_lease android-35@host, the screen
+tools on its ref, wjtest_app for its apps. Stop and delete only what the session made; when finished,
 run wjtest_cleanup."""
 
-_REF = {"type": "string", "description": "a VM's ref (<machine>/<lease>, from wjtest_lease) or container:<name>"}
+_REF = {"type": "string", "description": "a VM's ref (<machine>/<lease>, from wjtest_lease), container:<name>, an "
+        "Android device's (host/<serial>, from wjtest_lease android-35@host), or a phone's joined to a computer "
+        "(host/<name>: real hardware, the user's to allow)"}
 _SHOT = {"type": "boolean", "description": "a picture of the screen after it, given back as an image"}
 _DETACH = {"type": "boolean", "description": "start it in the background and give back its id at once (then wjtest_wait)"}
 _VIEW = {"region": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4,
@@ -72,16 +76,21 @@ TOOLS = [
           {"target": {"type": "string"}, "command": {"type": "string", "description": "a shell command"},
            "no_src": {"type": "boolean"}, "timeout": {"type": "string", "description": "a time limit: 10m, 1h"},
            "detach": _DETACH}, ["target", "command"]),
-    _tool("wjtest_lease", "A fresh VM of a machine, held until released (or its time is up). Gives back its ref.",
+    _tool("wjtest_lease", "A fresh VM of a machine, held until released (or its time is up); android-35@host (or "
+          "<computer>/android-35@host): an Android device on that computer. Gives back its ref.",
           {"machine": {"type": "string"}, "detach": _DETACH}, ["machine"]),
-    _tool("wjtest_release", "Release a VM leased before (it ends).", {"ref": _REF}, ["ref"]),
-    _tool("wjtest_ssh", "Run a command in a VM.", {"ref": _REF, "command": {"type": "string"}}, ["ref", "command"]),
+    _tool("wjtest_release", "Release a VM or Android device leased before (it ends).", {"ref": _REF}, ["ref"]),
+    _tool("wjtest_ssh", "Run a command in a VM (an Android device: adb shell, as its shell user).", {"ref": _REF, "command": {"type": "string"}}, ["ref", "command"]),
     _tool("wjtest_cp", "Copy a file (or with recursive, a folder) in or out: <ref>:<path> on one side.",
           {"source": {"type": "string"}, "dest": {"type": "string"}, "recursive": {"type": "boolean"}}, ["source", "dest"]),
     _tool("wjtest_desktop", "A container's desktop with an app running on it: gives back its ref (container:<name>) "
           "for wjtest_shot, wjtest_click and the rest. Stop it with wjtest_command [\"container\", \"stop\", <name>].",
           {"target": {"type": "string", "description": "a container with a desktop (wjtest_guide: containers)"},
-           "command": {"type": "string", "description": "the app to start, e.g. xterm, or ./build/myapp (the current folder is in it)"}},
+           "command": {"type": "string", "description": "the app to start, e.g. xterm, or ./build/myapp (with folder)"},
+           "folder": {"type": "string", "enum": ["none", "copy", "map"],
+                      "description": "the current folder in the container: none (the default), copy (a copy: "
+                                     "nothing comes back), map (the folder itself: what the app changes, changes "
+                                     "the user's files). Only when the app comes from it; prefer copy"}},
           ["target", "command"]),
     _tool("wjtest_shot", "A picture of a screen, given back as an image (made smaller: X and Y elsewhere are its pixels).",
           {"ref": _REF, **_VIEW}, ["ref"], read_only=True),
@@ -98,9 +107,11 @@ TOOLS = [
           "and any character, on a container or a Linux VM).",
           {"ref": _REF, "text": {"type": "string"}, "enter": {"type": "boolean"}, "in_session": {"type": "boolean"},
            "shot": _SHOT}, ["ref", "text"]),
-    _tool("wjtest_key", "Press keys on a screen: return, ctrl+s, alt+f4.",
+    _tool("wjtest_key", "Press keys on a screen: return, ctrl+s, alt+f4; an Android device's: back, home, "
+          "app_switch, menu, power, volume_up, volume_down.",
           {"ref": _REF, "keys": {"type": "array", "items": {"type": "string"}, "minItems": 1}, "shot": _SHOT}, ["ref", "keys"]),
-    _tool("wjtest_windows", "The open windows on a screen: title, app, position and size.", {"ref": _REF}, ["ref"],
+    _tool("wjtest_windows", "The open windows on a screen: title, app, position and size (an Android device: its "
+          "activities, the one in front first).", {"ref": _REF}, ["ref"],
           read_only=True),
     _tool("wjtest_find", "Where some text is on a screen: a button, field or label with it in its name (the "
           "accessibility tree), else read off the picture. Cheaper than a picture. Gives back x, y as the last picture's pixels.",
@@ -117,6 +128,13 @@ TOOLS = [
           {"ref": _REF, "id": {"type": "string", "description": "b-..., j-... or r-..."},
            "still": {"type": "number", "description": "seconds with nothing moving"}, "change": {"type": "boolean"},
            "window": {"type": "string"}, "gone": {"type": "string"}, "timeout": {"type": "number"}, "shot": _SHOT}, []),
+    _tool("wjtest_app", "An app on an Android device: install an APK (a file on this computer: gives back the "
+          "packages it added), start or stop a package, or read the device's log (logcat; with package, the app's own).",
+          {"ref": _REF, "action": {"type": "string", "enum": ["install", "start", "stop", "log"]},
+           "apk": {"type": "string", "description": "install: the APK's path"},
+           "package": {"type": "string", "description": "start and stop (and log): the app's package, e.g. com.example.app"},
+           "activity": {"type": "string", "description": "start: this activity (.MainActivity) instead of its launcher's"},
+           "lines": {"type": "integer", "description": "log: its last lines at most (default 200)"}}, ["ref", "action"]),
     _tool("wjtest_jobs", "What runs in the background: background commands and wjtestd's jobs.", {}, [], read_only=True),
     _tool("wjtest_cancel", "Stop a background command or a job (one it started).", {"id": {"type": "string"}}, ["id"]),
     _tool("wjtest_cleanup", "End what this agent has running: VMs, containers, kept runs, background commands. "
@@ -154,7 +172,8 @@ def argv_for(name: str, a: dict, shot: str, last: dict | None = None) -> list[st
         return ["agent-info"]
     if name == "wjtest_desktop":
         app = f"{a['command']} >/tmp/wjtest-app.log 2>&1 &"
-        return ["term", "--on", a["target"], "--desktop", "--keep", "--", app]
+        folder = {"copy": ["--copy"], "map": ["--map"]}.get(str(a.get("folder") or "none"), ["--no-map"])
+        return ["term", "--on", a["target"], "--desktop", "--keep", *folder, "--", app]
     if name == "wjtest_run":
         return ["run", "--on", a["target"], *flag("no_src", "--no-src"),
                 *(["--timeout", str(a["timeout"])] if a.get("timeout") else []), *detach, "--", a["command"]]
@@ -203,6 +222,8 @@ def argv_for(name: str, a: dict, shot: str, last: dict | None = None) -> list[st
         what = (["--still", f"{a['still']:g}"] if a.get("still") else ["--change"] if a.get("change") else
                 ["--window", a["window"]] if a.get("window") else ["--gone", a["gone"]] if a.get("gone") else ["--still"])
         return ["wait", a["ref"], *what, *(["--timeout", f"{a['timeout']:g}"] if a.get("timeout") else []), *after]
+    if name == "wjtest_app":
+        return app_words(a)
     if name == "wjtest_jobs":
         return ["jobs"]
     if name == "wjtest_cancel":
@@ -215,6 +236,23 @@ def argv_for(name: str, a: dict, shot: str, last: dict | None = None) -> list[st
             raise ValueError("a command's words, without --json (and not mcp)")
         return words
     raise ValueError(f"no tool {name}")
+
+
+def app_words(a: dict) -> list[str]:
+    """wjtest_app's call as `wjtest android` words."""
+    act, ref = str(a.get("action") or ""), a["ref"]
+    if act == "install":
+        if not a.get("apk"):
+            raise ValueError("install: apk, the APK's path")
+        return ["android", "install", ref, str(Path(str(a["apk"])).expanduser())]
+    if act == "log":
+        return ["android", "log", ref, *([str(a["package"])] if a.get("package") else []),
+                *(["--lines", str(int(a["lines"]))] if a.get("lines") else [])]
+    if act not in ("start", "stop"):
+        raise ValueError("action: install, start, stop or log")
+    if not a.get("package"):
+        raise ValueError(f"{act}: package, the app's (com.example.app)")
+    return ["android", act, ref, str(a["package"]), *([str(a["activity"])] if act == "start" and a.get("activity") else [])]
 
 
 def screen_xy(x, y, last: dict | None) -> tuple[int, int]:
@@ -558,7 +596,7 @@ def trimmed(res: dict, picture: bool) -> dict:
 
 def guide_data(d: dict) -> dict:
     """agent-info's lists, shorter: containers by name, built or not (and those whose desktop has
-    no screen), environments as their tools, machines without what's empty."""
+    no screen), environments as their tools, machines and Android without what's empty."""
     out = dict(d)
     cs = d.get("containers") or []
     out["containers"] = {"built": [c["name"] for c in cs if c.get("built")],
@@ -567,15 +605,15 @@ def guide_data(d: dict) -> dict:
     out["environments"] = {e["name"]: " ".join(e.get("tools") or []) + (f" (on {', '.join(x['target'] for x in e['on'])})" if e.get("on") else "")
                            for e in d.get("environments") or []}
     out["machines"] = [{k: v for k, v in m.items() if v not in ([], None, "") and k != "physical"} for m in d.get("machines") or []]
-    for k in ("made", "elsewhere"):
+    out["android"] = {k: v for k, v in (d.get("android") or {}).items() if v}
+    for k in ("made", "elsewhere", "android"):
         if not out.get(k):
             out.pop(k, None)
     return out
 
 
 def main(argv: list[str]) -> int:
-    import argparse
-    argparse.ArgumentParser(prog="wjtest mcp", description="wjtest as an MCP server on stdin and stdout, for AI agents "
+    util.Parser(prog="wjtest mcp", description="wjtest as an MCP server on stdin and stdout, for AI agents "
                             "(docs/agents.md). Add it to the agent: claude mcp add wjtest -- wjtest mcp").parse_args(argv)
     Server().serve(sys.stdin)
     return 0

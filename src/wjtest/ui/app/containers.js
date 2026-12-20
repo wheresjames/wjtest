@@ -1,7 +1,7 @@
 // wjtest's web UI: Containers: started from an image, watched (Docker page). (ui/app.js loads the modules.)
 import { API, wsUrl, link, state } from "./core.js";
 import { api, esc, layoutCtl, toast } from "./helpers.js";
-import { badge, btn, holdBtn, restoreTab, screenTools } from "./screentools.js";
+import { badge, btn, holdBtn, infoTip, restoreTab, screenTools } from "./screentools.js";
 import { pageRedraw, pageRoot, streamText } from "./runningtabs.js";
 import { ago, kindTag, menuSep } from "./views.js";
 import { chainLine, menu } from "./hardware.js";
@@ -37,7 +37,6 @@ export async function startContainer(ref, wjtest) {
   const opt = (v, label, hint, checked) => `<label class="opt"><input type="radio" name="cmd" value="${v}"${checked ? " checked" : ""}>
     <span><strong>${label}</strong><br><small class="muted">${hint}</small></span></label>`;
   const f = await dialog(`Start a container from ${ref}`, `
-    <p class="muted">A new container: the image stays as it is; what the container writes is its own.</p>
     ${field("Name", '<input name="name" placeholder="left empty: one is made up" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,100}" autocomplete="off">')}
     ${wjtest ? `<label class="opt"><input type="checkbox" name="desktop" checked><span><strong>With its desktop</strong><br><small class="muted">${headless ? "GNOME runs without a screen here, so there's none to look at; a terminal works either way"
           : "its screen on the container's page, to look at and use; a terminal works either way"}</small></span></label>`
@@ -103,11 +102,11 @@ export async function imageDetails(ref) {
   const settings = t && "network" in x ? `<div class="dset">
       <div class="fld"><span>Network</span><div class="seg">${[["on", "Allowed"], ["off", "Blocked"]].map(([v, l]) =>
         `<label><input type="radio" name="inet" value="${v}"${(v === "on") === x.network ? " checked" : ""}>${l}</label>`).join("")}</div>
-        <small class="muted">For every container of ${esc(t)}, whichever of its images it starts from: Docker's setting is the target's. Blocked: they start with no network at all (test runs, wjtest run, Start here). Its images are built with the network either way.</small></div>
+        <small class="muted">${infoTip(`For every container of ${esc(t)}, whichever of its images it starts from. Blocked: they start with no network at all. Its images are built with the network either way.`)}</small></div>
       ${"aliases" in x ? `<div class="fld"><span>Aliases</span><input name="ialiases" class="text" value="${esc((x.aliases || []).join(" "))}" placeholder="e.g. xfce" autocomplete="off">
-        <small class="muted">Nicknames for ${esc(t)}, accepted wherever it's named (wjtest test, run, term): space or comma between them.</small></div>` : ""}
+        <small class="muted">Space or comma between them.</small></div>` : ""}
       ${"theme" in x ? `${appearanceFields(x.theme, x.background, "it", false)}
-        <small class="muted">Its containers' desktop: a window manager only, so the background is the screen behind the windows; dark is GTK's and libadwaita's.${t === "debian-13-kde-wayland" ? " KWin on its own draws no background here." : ""}</small>` : ""}</div>
+        <small class="muted">${infoTip(`A window manager only, so the background is the screen behind the windows; dark is GTK's and libadwaita's.${t === "debian-13-kde-wayland" ? " KWin on its own draws no background here." : ""}`)}</small>` : ""}</div>
     <div class="dfoot"><span class="muted">From the next container started; running ones keep what they have.</span><div class="spacer"></div><button type="button" class="primary" data-dsave="1">Save settings</button></div>` : "";
 
   const pk = [x.packages.length ? `<div><strong>wjtest's packages</strong> <span class="muted">(${x.packages.length})</span><pre class="log">${esc(x.packages.join("\n"))}</pre></div>` : "",

@@ -1,14 +1,14 @@
 // wjtest's web UI: Start: test something, there. (ui/app.js loads the modules.)
 import { $main, API, authHeaders, link, state } from "./core.js";
-import { api, esc, ORIGIN, toast } from "./helpers.js";
-import { badge, btn, guardBtn, holdBtn, infoTip, left, pageHead, problemTip, stopBtn, whereLink } from "./screentools.js";
-import { act } from "./runningtabs.js";
+import { api, esc, ORIGIN, toast, uploadTo } from "./helpers.js";
+import { badge, btn, guardBtn, holdBtn, infoTip, pageHead, problemTip, stopBtn, whereLink } from "./screentools.js";
 import { byRecent, kindTag, progHtml } from "./views.js";
 import { menu } from "./hardware.js";
 import { hubComputers, sico } from "./machines.js";
 import { acardHtml, afld, dimCard } from "./addmachine.js";
 import { listOf, shq } from "./dockerparts.js";
-import { ARCHIVE_ACTIONS, ARCHIVE_RE, INSTALLER_RE, RUN_ARCHIVE, RUN_ARTIFACT_RE, CHECKABLE_RE, fileKind, openLabel, ilink, INSTALLER_OS, iw, iwhere, machinePage, openJobInfo, runFormData, START_ACTIONS, START_KINDS, START_LABEL, startDetect, startGitOf, startSide, startState } from "./startinput.js";
+import { apkEvent, apkGo, apkLicences, apkLoad, apkPicked, apkWhereHtml } from "./startapk.js";
+import { APK_RE, ARCHIVE_ACTIONS, ARCHIVE_RE, INSTALLER_RE, RUN_ARCHIVE, RUN_ARTIFACT_RE, CHECKABLE_RE, fileKind, openLabel, ilink, INSTALLER_OS, iw, iwhere, machinePage, openJobInfo, runFormData, START_ACTIONS, START_KINDS, START_LABEL, startDetect, startGitOf, startSide, startState } from "./startinput.js";
 import { combineDialog, compName, envChecks, envFits, envLabel, envsOn, isCombined, makeBlueprints, pickKey, pickNameHtml, pickOf, pickSpec, pickWhy, pickWork, placeFamily, placeTarget, START_STEPS, startComputer, startData } from "./startwhere.js";
 import { actLoad } from "./activity.js";
 import { loadExamples } from "./examples.js";
@@ -20,6 +20,7 @@ import { routeLeft, routeNow } from "./routing.js";
 import { dialog, field } from "./workbench.js";
 import { browseFiles, diffFrame, renderDiff, sizeTxt } from "./disks.js";
 import { setCode } from "./highlight.js";
+import { licenceBtns } from "./licences.js";
 import { cliExtras, formFields, OSES, readSteps, recipeKeys, RUN_OPT_SECS, runOptionsHtml, runOptSums } from "./startopts.js";
 import { isPrep, mergePlan, ownRow, planSystems, rowOf, rowParts, rowSystems, suggestMachines, SYSTEM_LABEL, systemOf, tryMakers, tryState } from "./startplan.js";
 
@@ -95,7 +96,7 @@ export async function viewStart(mode, arg) {
       action = rec.mode === "run" ? "build" : q.action || "";
       writable = !!q.writable;
       if (rec.mode === "run") Object.assign(data.from, { git: q.git || "", ref: q.ref || "", command: q.command || "", packages: q.packages || "",
-        artifacts: q.artifacts || "", setup: q.setup || "", env: q.env || "", after: q.after || "", timeout: q.timeout || "", keep_failed: !!q.keep_failed,
+        artifacts: q.artifacts || "", setup: q.setup || "", env: q.env || "", after: q.after || "", timeout: q.timeout || "", keep: !!q.keep, keep_failed: !!q.keep_failed,
         setup_windows: q.setup_windows || "", command_windows: q.command_windows || "" });
       on = (q.on || []).filter((s) => String(s).startsWith("image:"));
       note = rec.state === "failed" ? `It didn't start: <span class="bad">${stagedErrHtml(rec.error)}</span>` : "It's still being made ready.";
@@ -103,7 +104,7 @@ export async function viewStart(mode, arg) {
     } else note = "That start isn't known any more.";
   } else if (mode === "path") {
     input = arg;
-    note = "From a run's artifacts: try it on a machine.";
+    note = APK_RE.test(arg) ? "From a run's artifacts: try it on an Android device." : "From a run's artifacts: try it on a machine.";
     // An installer, or an archive of a run's: installed (or unpacked) and started, then its screen.
     if (INSTALLER_RE.test(arg) || (ARCHIVE_RE.test(arg) && RUN_ARTIFACT_RE.test(arg))) action = "run";
   } else if (manualRecipe) {
@@ -115,7 +116,7 @@ export async function viewStart(mode, arg) {
     show = manualRecipe.show || "";
     note = `${esc(manualRecipe.description || "")} <span class="muted">(${esc(manualRecipe.from || "")})</span>`;
   }
-  Object.assign(startState, { kind: startDetect(input), kindSet: false, action, upload: null, file: null, tab: "have", busy: null,
+  Object.assign(startState, { kind: startDetect(input), kindSet: false, action, upload: null, file: null, tab: "have", busy: null, apk: null,
     opts: { ...data.from, ...formFields(data.from), writable, show }, extraEnv: {}, make: null, specText: "", osTab: {}, files: {} });
   // A pack's files (its folder's: Options › Files), and those added here before it's saved.
   const packFiles = () => [...new Set([...(data.from.files || []), ...Object.keys(startState.files)])].sort();
@@ -163,7 +164,7 @@ export async function viewStart(mode, arg) {
         <div class="stbar" id="st-bar"></div></div>
       <div class="stmsgline"><span class="stchips" id="st-chips"></span><span class="muted st-msg"></span><span class="stnav" id="st-nav"></span></div>
       <div class="stpane" data-stpane="source">
-      ${acardHtml(1, "What to test", "A link, a path on this computer, or a file dropped here", `<div class="startbox" id="st-box">
+      ${acardHtml(1, "What to test", "", `<div class="startbox" id="st-box">
         <div class="startinrow"><input id="st-in" value="${esc(input)}" autocomplete="off" spellcheck="false" aria-label="What to test"
             placeholder="https://github.com/org/project, a web page, an installer's link, or ~/a/folder">
           <select id="st-kind" title="What it is: detected from the input; change it if the detection is wrong">
@@ -182,11 +183,15 @@ export async function viewStart(mode, arg) {
     </div>`;
   // The steps (tabs): Source; for Build and test its Plan; Machines; Review.
   // One shown at a time; a new start or an example at Source, a recipe or a run to edit at Review.
-  const stepsShown = () => (startState.seq ? ["source", "review"] : startState.action === "build" ? ["source", "plan", "where", "review"] : ["source", "where", "review"]);
+  const stepsShown = () => (startState.seq ? ["source", "review"] : startState.kind === "apk" ? ["source", "where"]
+    : startState.action === "build" ? ["source", "plan", "where", "review"] : ["source", "where", "review"]);
+  // An Android app's step 2 is its device (startapk.js), not machines.
+  const stepLabel = (k) => (k === "where" && startState.kind === "apk" ? "Device" : STEP_LABEL[k]);
+  const apkRedraw = () => { if (startState.kind === "apk" && !startState.busy) { drawWhere(); drawFoot(); } };
   const stepNum = (k) => Math.max(1, stepsShown().indexOf(k) + 1);
   const drawTabs = () => {
     document.getElementById("st-tabs").innerHTML = stepsShown().map((k, i) => `<button type="button" role="tab" data-sttab="${k}" class="${k === startState.step ? "on" : ""}" aria-selected="${k === startState.step}">
-      <span class="anum">${i + 1}</span><span>${STEP_LABEL[k]}</span></button>`).join("");
+      <span class="anum">${i + 1}</span><span>${stepLabel(k)}</span></button>`).join("");
   };
   const showStep = (k) => {
     if (!stepsShown().includes(k)) k = "source";
@@ -207,7 +212,7 @@ export async function viewStart(mode, arg) {
     drawFoot();
   };
   // A run's artifact (its run page's Try it › another machine): the machine to pick next.
-  startState.step = ["recipe", "edit"].includes(mode) && input ? "review" : mode === "path" && action === "run" ? "where" : "source";
+  startState.step = ["recipe", "edit"].includes(mode) && input ? "review" : mode === "path" && (action === "run" || APK_RE.test(arg)) ? "where" : "source";
   const inEl = document.getElementById("st-in"), kindEl = document.getElementById("st-kind"), refEl = document.getElementById("st-ref");
   const upEl = document.getElementById("st-up");
   let optsFor = null;           // which options card is drawn: build | manual:<action> | ""
@@ -239,8 +244,12 @@ export async function viewStart(mode, arg) {
   // Where (2, with what to do): the picks, then the machines there are or one to make.
   const drawWhere = () => {
     const el = document.getElementById("st-where");
+    if (startState.kind === "apk") {
+      el.innerHTML = apkWhereHtml(stepNum("where"));
+      apkLoad((w) => startData.lab.find((x) => x.w === w)?.vms || null, () => { if (!routeLeft(me)) apkRedraw(); });
+      return;
+    }
     if (!startState.action) { el.innerHTML = dimCard(stepNum("where"), "Machines", "The machines it runs on"); return; }
-    const build = startState.action === "build";
     const picked = startState.picks.map((p, i) => {
       const why = pickWhy(p, startData.lab.find((x) => x.w === p.where)?.vms.find((v) => v.guest === p.machine));
       const work = pickWork(p);
@@ -258,7 +267,7 @@ export async function viewStart(mode, arg) {
     const ltab = (v, label, n, picked) => `<label><input type="radio" name="st-tab" value="${v}"${tab === v ? " checked" : ""}>${label}${n != null ? ` <span class="stcount">${n}</span>` : ""}${picked ? ` <span class="stpickn" title="${picked} picked">${picked}</span>` : ""}</label>`;
     const keep = el.querySelector(".stlist")?.scrollTop || 0;
     startState.otherOpen ??= false;
-    const full = acardHtml("", "All machines", "Any machine here, one by its name, or one to make", `
+    const full = acardHtml("", "All machines", "", `
       <div class="stpicked">${picked || '<span class="muted">Nothing picked yet: pick below, or type its name.</span>'}</div>
       <div class="stlisthead"><div class="seg stlisttabs">${ltab("vm", "VMs", counts.vm, npick("vm"))}${ltab("docker", "Docker", counts.docker, npick("docker"))}${ltab("make", "Make one", null, startState.picks.filter((p) => p.make).length)}</div>
         <div class="stspec"><input id="st-spec" class="text mono" list="st-specs" value="${esc(startState.specText || "")}" autocomplete="off" spellcheck="false"
@@ -408,7 +417,6 @@ export async function viewStart(mode, arg) {
         <span class="tick"></span>${p.where ? nodeDot(p.where) : ""}${pickTag(p)}<span class="stpname">${pickNameHtml(p)}</span>${p.where ? `<span class="muted">on ${esc(p.where)}</span>` : ""}</button>`).join("");
     const chips = [all.filter((p) => p.kind !== "docker"), all.filter((p) => p.kind === "docker")].filter((l) => l.length)
       .map((l) => `<div class="sgchips">${chipsOf(l)}</div>`).join("");
-    const n = startState.picks.length;
     const act = startState.action;
     return acardHtml(stepNum("where"), act === "build" ? "Suggested machines" : "Machines", act === "build" ? ""
       : act === "check" ? "A fresh VM on each, released when its check ends" : "A fresh VM or container on each: held until released, or until idle", `
@@ -532,7 +540,7 @@ export async function viewStart(mode, arg) {
         ${farDocker ? `<p class="muted asmall stfar">Docker on ${esc(w)} (${ds.length}): a run from here uses this computer's Docker; for ${esc(w)}'s, use <a href="${whereLink(w, "start")}">its own Start page</a>.</p>`
           : ds.map((x) => dockRow(w, x)).join("")}</div>`;
     }).join("");
-    return sections || `<p class="muted stnone">${only === "docker" ? "No Docker targets built yet" : "No VMs yet"}: make one (Make one, above), or add one on the <a href="${link("")}">Machines</a> page.</p>`;
+    return sections || `<p class="muted stnone">${only === "docker" ? "No Docker targets yet." : "No VMs yet."}</p>`;
   };
   // Make one: a VM machine from a blueprint (found there when it's had already), or a Docker
   // target built; optionally with an environment.
@@ -740,7 +748,7 @@ export async function viewStart(mode, arg) {
             <button type="button" class="linkish" data-plstepadd="${i}">+ another step</button></div>` : partsHtml ? "" : `<div class="muted plsum">${esc(sum)}</div>`}</li>`;
     }).join("");
     const empty = !P.rows.length;
-    el.innerHTML = acardHtml(stepNum("plan"), "Plan", "What runs on each machine: the steps ticked, in this order", `
+    el.innerHTML = acardHtml(stepNum("plan"), "Plan", "", `
       ${empty && !P.looked && !P.busy ? `<div class="plempty"><p>Wjtest can look through the project for what it can build and test: its <code>wjtest.toml</code>, its CI workflows, its build files.</p>
           <button type="button" class="primary" data-plook="1">Look at the project</button>
           <button type="button" class="linkish" data-pladd="1">or write a custom command</button></div>` : ""}
@@ -796,6 +804,9 @@ export async function viewStart(mode, arg) {
     const vals = { toolsets: f.toolsets, toolsets_linux: f.toolsets_linux, toolsets_macos: f.toolsets_macos, toolsets_windows: f.toolsets_windows,
       packages: pkt, artifacts: (r.artifacts || []).join(", "), timeout: r.timeout || "", env: Object.entries(r.env || {}).map(([k, v]) => `${k}=${v}`).join("\n"),
       params: f.params, try_app_linux: f.try_app_linux, try_app_macos: f.try_app_macos, try_app_windows: f.try_app_windows,
+      // The install check the Plan leaves in ([install], [try]): what it installs, how long it waits.
+      install_linux: f.install_linux, install_macos: f.install_macos, install_windows: f.install_windows, install_android: f.install_android,
+      install_args_windows: f.install_args_windows, try_wait: f.try_wait, try_window: f.try_window, try_args: f.try_args,
       setup_windows: r.on_os?.windows?.setup || "", dir: r.dir || "", lfs: !!r.lfs };
     for (const [k, v] of Object.entries(vals)) {
       const was = o[k] ?? "";
@@ -918,9 +929,9 @@ export async function viewStart(mode, arg) {
     if (seqEl) seqEl.innerHTML = "";
     if (startState.seq && seqEl) {
       const sq = startState.seq, el = seqEl;
-      el.innerHTML = acardHtml(stepNum("review"), "Review", "A sequence: its runs one after another, each on its own machines", `
+      el.innerHTML = acardHtml(stepNum("review"), "Review", "", `
         <ol class="stseq">${sq.sequence.map((x, i) => `<li><strong>${esc(x.name || x.run || `run ${i + 1}`)}</strong> <span class="muted">${esc(x.run ? `the recipe ${x.run}` : [x.on || []].flat().join(", "))}</span></li>`).join("")}</ol>
-        <p class="muted asmall">Each starts when the one before passes. Change it in its file: <code>${esc(sq.from || "")}</code></p>`);
+        <p class="muted asmall"><code>${esc(sq.from || "")}</code> ${infoTip("Each starts when the one before passes. Changed in this file.")}</p>`);
       return;
     }
     if (!el || startState.action !== "build") return;
@@ -965,17 +976,20 @@ export async function viewStart(mode, arg) {
     const kind = (START_KINDS.find(([k]) => k === startState.kind) || ["", ""])[1];
     const names = startState.picks.map((p) => p.machine || pickSpec(p));
     const chipsEl = document.getElementById("st-chips");
+    const ap = startState.kind === "apk" ? apkPicked() : [];
+    const apNames = ap.map((c) => c.spec);
     if (chipsEl) chipsEl.innerHTML = [kind && chip("source", kind, inEl.value.trim()), act && chip("source", START_LABEL[act] || act),
+      ap.length && chip("where", ap.length <= 2 ? apNames.join(", ") : `${ap.length} devices`, apNames.join(", ")),
       act === "build" && nsteps && chip("plan", `${nsteps} step${nsteps === 1 ? "" : "s"}`),
       n && chip("where", n <= 2 ? names.join(", ") : `${n} machines`, names.join(", "))].filter(Boolean).join("");
     // Back and Next: the steps in order; Next stands out once this step has what it needs.
     const navEl = document.getElementById("st-nav");
     if (navEl) {
       const ks = stepsShown(), i = ks.indexOf(startState.step);
-      const ok = { source: !!(inEl.value.trim() || startState.upload) && !!act, plan: nsteps > 0,
+      const ok = { source: !!(inEl.value.trim() || startState.upload) && !!act, plan: nsteps > 0, ...(startState.kind === "apk" ? { where: ap.length > 0 } : {}),
         where: n > 0 && !startState.picks.some((p) => pickWhy(p, startData.lab.find((x) => x.w === p.where)?.vms.find((v) => v.guest === p.machine))) }[startState.step];
       navEl.innerHTML = `<button type="button" data-sttab="${ks[i - 1] || ""}"${i > 0 ? "" : " disabled"}>← Back</button>
-        ${i < ks.length - 1 ? `<button type="button" data-sttab="${ks[i + 1]}"${ok ? ' class="primary"' : ""} title="${esc(STEP_LABEL[ks[i + 1]])}">Next →</button>` : ""}`;
+        ${i < ks.length - 1 ? `<button type="button" data-sttab="${ks[i + 1]}"${ok ? ' class="primary"' : ""} title="${esc(stepLabel(ks[i + 1]))}">Next →</button>` : ""}`;
     }
     const msgEl = document.querySelector(".st-msg");
     // Nothing to do yet: the bar as it will be, disabled (it takes its room from the start).
@@ -983,6 +997,14 @@ export async function viewStart(mode, arg) {
       if (msgEl) msgEl.textContent = "";
       el.innerHTML = `<input name="st-save" class="text" placeholder="Recipe name" disabled aria-label="Recipe name">
         <button type="button" disabled>Save recipe</button><button type="button" class="primary" disabled>Start</button>`;
+      return;
+    }
+    if (startState.kind === "apk") {
+      const todo = ap.filter((c) => c.todo).length;
+      if (msgEl) msgEl.textContent = !ap.length ? `Pick a device (${stepNum("where")})` : `${ap.length} device${ap.length === 1 ? "" : "s"}${todo ? ` · ${todo} with something built first` : ""}`;
+      el.innerHTML = `<input name="st-save" class="text" placeholder="Recipe name" disabled aria-label="Recipe name">
+        <button type="button" disabled title="Not for an Android app">Save recipe</button>
+        <button type="button" class="primary" data-ststart="1"${ap.length ? "" : " disabled"} title="${esc(ap.length ? `${START_LABEL[act]} on ${apNames.join(", ")}` : "Pick a device first")}">${esc(START_LABEL[act] || "Start")}</button>`;
       return;
     }
     const work = startState.picks.map(pickWork).filter(Boolean).length;
@@ -1016,7 +1038,7 @@ export async function viewStart(mode, arg) {
     listOf(o.images).forEach((x) => on.push(`image:${x}`));
     return { kind: isDir ? "dir" : "git", git: isDir ? "" : g.git, ref: isDir ? "" : refEl.value.trim() || g.ref, source: isDir ? inEl.value.trim() : "",
       on, command: (o.command || "").trim(), packages: (o.packages || "").trim(), artifacts: (o.artifacts || "").trim(), setup: (o.setup || "").trim(),
-      env: o.env || "", after: (o.after || "").trim(), timeout: (o.timeout || "").trim(), keep_failed: !!o.keep_failed, save: (document.querySelector("input[name=st-save]")?.value || "").trim(),
+      env: o.env || "", after: (o.after || "").trim(), timeout: (o.timeout || "").trim(), keep: !!o.keep, keep_failed: !!o.keep_failed, save: (document.querySelector("input[name=st-save]")?.value || "").trim(),
       setup_windows: (o.setup_windows || "").trim(), command_windows: o.steps?.length ? "" : (o.command_windows || "").trim(),
       ...(o.steps?.length ? { command: "" } : {}), ...recipeKeys(o, data.from),
       // The install check left out in the Plan: --no-try. [try] and [install] still go with the
@@ -1027,6 +1049,7 @@ export async function viewStart(mode, arg) {
   // Start it: the picks ready already straight to their computers (or the run); else staged here.
   const go = async () => {
     keepOpts();
+    if (startState.kind === "apk") return goApk();
     if (startState.seq) {
       // A sequence recipe: its runs, by its name, one after another.
       try {
@@ -1099,6 +1122,33 @@ export async function viewStart(mode, arg) {
       }
     } catch (e) { msg(e.message); return; }
     startGo(done, act);
+  };
+  // An Android app: sent to the device's computer (as a start's file is), then its job there.
+  const goApk = async () => {
+    const picks = apkPicked();
+    if (!picks.length) return;
+    const req = startRequest(inEl.value, refEl.value);
+    const name = startState.upload?.name || (req.url || req.path || "").split(/[?#]/)[0].split(/[/\\]/).pop();
+    // What each computer takes: a link as it is; a file sent there once (as a start's is).
+    const sent = new Map();
+    const srcOf = (w) => {
+      if (req.url) return { url: req.url };
+      if (!w) return startState.upload ? { upload: startState.upload.id } : { path: req.path };
+      if (!sent.has(w)) {
+        sent.set(w, (startState.upload ? uploadFile(startState.file, () => {}, w) : api("/uploads/forward", { method: "POST", local: true, body: { path: req.path, node: w } }))
+          .then((r) => ({ upload: r.id })));
+      }
+      return sent.get(w);
+    };
+    const licenses = picks.some((c) => c.w) ? await apkLicences() : {};
+    startState.busy = "apk";
+    document.querySelector(".startpage")?.classList.add("stbusy");
+    apkGo(me, { srcOf, picks, check: startState.action === "apkcheck", name, licenses }, document.getElementById("st-foot"), () => {
+      startState.busy = null;
+      document.querySelector(".startpage")?.classList.remove("stbusy");
+      document.getElementById("st-foot").innerHTML = "";
+      draw();
+    });
   };
   // Staged: this computer makes what's missing, then starts; the page shows how it goes.
   const stagedGo = async (body) => {
@@ -1177,6 +1227,7 @@ export async function viewStart(mode, arg) {
   const page = $main.querySelector(".startpage");
   page.addEventListener("click", async (ev) => {
     const t = ev.target;
+    if (startState.kind === "apk" && apkEvent(ev, apkRedraw)) return;
     const step = t.closest("[data-sttab]");
     if (step) { keepOpts(); showStep(step.dataset.sttab); return; }
     // The ref's list: filled as it opens (the menu opens itself); a ref picked from it.
@@ -1313,6 +1364,7 @@ export async function viewStart(mode, arg) {
   });
   page.addEventListener("change", (ev) => {
     const t = ev.target;
+    if (apkEvent(ev, apkRedraw)) return;
     if (t.dataset.pick) {
       startState.plan.picksTouched = true;
       const p = JSON.parse(t.dataset.pick), k = pickKey(p);
@@ -1498,12 +1550,13 @@ export async function viewStart(mode, arg) {
 // Start's steps, its tabs: [number, title].
 const STEP_LABEL = { source: "Source", plan: "Plan", where: "Machines", review: "Review" };
 // What to do's buttons: each action's icon (the sidebar's).
-const START_SICO = { build: "build", terminal: "terminal", browser: "browser", install: "install", run: "install", check: "check", copy: "copy", openfile: "copy", map: "map" };
+const START_SICO = { apkopen: "install", apkcheck: "check", build: "build", terminal: "terminal", browser: "browser", install: "install", run: "install", check: "check", copy: "copy", openfile: "copy", map: "map" };
 
 // A staged start's error, escaped, each "job j-… [on <node>]" in it a link to that job's log
-// (Activity's page of it, on its computer).
+// (Activity's page of it, on its computer); a licence it names, its Review licence… button.
 const stagedErrHtml = (text) => esc(text || "").replace(/\bjob (j-[0-9a-f]+)( on ([\w.-]+))?/g,
-  (m, id, on, w) => `<a href="${whereLink(w || "", `job/${encodeURIComponent(id)}`)}" title="Its log, in Activity">job ${id}</a>${on || ""}`);
+  (m, id, on, w) => `<a href="${whereLink(w || "", `job/${encodeURIComponent(id)}`)}" title="Its log, in Activity">job ${id}</a>${on || ""}`)
+  + (licenceBtns(text) ? ` ${licenceBtns(text)}` : "");
 // A staged start as it goes: each pick, what it's doing (its job's progress), then done.
 function stagedHtml(rec, progs) {
   const st = { waiting: ["waiting", ""], working: ["working", "run"], ready: ["ready", "ok"], failed: ["failed", "bad"] };
@@ -1544,19 +1597,7 @@ function startRequest(text, refText) {
 }
 
 // The upload (POST /uploads) to a computer (this one by default), with its progress: {id, name, bytes}.
-function uploadFile(file, progress, where = "") {
-  return new Promise((ok, bad) => {
-    const x = new XMLHttpRequest();
-    x.open("POST", `${API}${apiBase(where)}/uploads?name=${encodeURIComponent(file.name)}`);
-    x.withCredentials = true;
-    x.setRequestHeader("Content-Type", "application/octet-stream");
-    x.setRequestHeader("X-Wjtest-Origin", ORIGIN);
-    x.upload.onprogress = (e) => { if (e.lengthComputable) progress(Math.round((100 * e.loaded) / e.total)); };
-    x.onload = () => (x.status === 200 ? ok(JSON.parse(x.responseText)) : bad(new Error(x.responseText || x.statusText)));
-    x.onerror = () => bad(new Error("the connection failed"));
-    x.send(file);
-  });
-}
+const uploadFile = (file, progress, where = "") => uploadTo(apiBase(where), file, progress);
 
 // What the input names, for the machines that can take it: {name, os, isDir}.
 export function startTarget(text) {

@@ -11,12 +11,12 @@ wait again.
 
 from __future__ import annotations
 
-import argparse
 import re
 import time
 
 from . import background
 from .. import config, ui
+from .. import util
 
 IDS = re.compile(r"[bjr]-[0-9a-f]+")
 
@@ -26,7 +26,7 @@ def not_yet(what: str, seconds: float) -> ui.Busy:
 
 
 def command(argv: list[str], layout: config.Layout) -> int:
-    p = argparse.ArgumentParser(prog="wjtest wait", description="Wait for a background command, a job or a run to end, or "
+    p = util.Parser(prog="wjtest wait", description="Wait for a background command, a job or a run to end, or "
                                 "for a VM's or container's screen.")
     p.add_argument("what", help="b-..., j-... or r-... (wjtest jobs, wjtest runs), or a VM or container:<name>")
     p.add_argument("--timeout", type=float, default=90, metavar="S", help="give up after this many seconds (default 90): "

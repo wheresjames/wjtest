@@ -18,14 +18,14 @@ from pathlib import Path
 KINDS = {".deb": ("linux", "deb"), ".rpm": ("linux", "rpm"), ".appimage": ("linux", "appimage"),
          ".flatpak": ("linux", "flatpak"), ".flatpakref": ("linux", "flatpak"), ".snap": ("linux", "snap"),
          ".msi": ("windows", "msi"), ".exe": ("windows", "exe"),
-         ".pkg": ("macos", "pkg"), ".dmg": ("macos", "dmg"),
+         ".pkg": ("macos", "pkg"), ".dmg": ("macos", "dmg"), ".apk": ("android", "apk"),
          ".tar.gz": ("", "tar"), ".tgz": ("", "tar"), ".tar.xz": ("", "tar"), ".tar.bz2": ("", "tar"),
          ".tar.zst": ("", "tar"), ".zip": ("", "zip")}
 SILENT = {"inno": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-", "nsis": "/S"}
 # What each system's installers are, in the order a build's artifacts are picked when [install]
 # doesn't say which.
 PREFERRED = {"linux": ("appimage", "deb", "rpm", "flatpak", "snap", "tar", "zip"),
-             "windows": ("exe", "msi", "zip"), "macos": ("dmg", "pkg", "zip")}
+             "windows": ("exe", "msi", "zip"), "macos": ("dmg", "pkg", "zip"), "android": ("apk",)}
 
 
 def ext_of(name: str) -> str:

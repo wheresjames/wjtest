@@ -83,3 +83,27 @@ def test_openssh_sftp_works_with_it(tree, tmp_path):
     assert not (tmp_path / "escaped.txt").exists()
     assert (root / "sub" / "moved.txt").read_text() == "from here"
     assert (root / "made").is_dir() and not (root / "a.txt").exists()
+
+
+def test_hidden_paths_are_not_there_at_all(tree):
+    """[project] exclude (a signing key): not listed, not found, not made, not reached by a link."""
+    root, _ = tree
+    (root / "keys").mkdir()
+    (root / "keys" / "release.keystore").write_text("key")
+    (root / "notes.txt").write_text("notes")
+    os.symlink("keys/release.keystore", root / "keylink")
+    from wjtest.run.reports import matches
+    srv = f.Server(str(root), io.BytesIO(), io.BytesIO(), hidden=lambda rel: matches(rel, ["/keys/", "notes.txt"]))
+    assert status(srv, f.STAT, "/keys") == f.NO_SUCH_FILE
+    assert status(srv, f.STAT, "/keys/release.keystore") == f.NO_SUCH_FILE
+    assert status(srv, f.OPEN, "/keys/release.keystore", f.F_READ, 0) == f.NO_SUCH_FILE
+    assert status(srv, f.OPEN, "/keylink", f.F_READ, 0) == f.NO_SUCH_FILE          # a link to it
+    assert status(srv, f.OPEN, "/keys/new", f.F_WRITE | f.F_CREAT, 0) == f.NO_SUCH_FILE
+    assert status(srv, f.STAT, "/notes.txt") == f.NO_SUCH_FILE
+    assert status(srv, f.RENAME, "/a.txt", "/keys/a.txt") == f.NO_SUCH_FILE
+    assert (root / "a.txt").exists() and not (root / "keys" / "new").exists()
+    t, body = ask(srv, f.OPENDIR, "/")
+    assert t == f.HANDLE
+    listing = srv.handles[body[4:]][2]
+    assert "keys" not in listing and "notes.txt" not in listing and "a.txt" in listing and "sub" in listing
+    assert ask(srv, f.STAT, "/a.txt")[0] == f.ATTRS

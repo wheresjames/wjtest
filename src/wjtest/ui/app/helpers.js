@@ -130,3 +130,23 @@ export function layoutCtl(memo, ctl) {
   state.show.push(() => apply(mode));
   apply(mode);
 }
+
+// A file sent to POST /uploads of a computer (base: "" here, /nodes/<name> a node's), its
+// progress(percent) told as it goes, until signal (an AbortSignal) says stop: {id, name}.
+export function uploadTo(base, file, progress = () => {}, signal = null) {
+  return new Promise((ok, bad) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", `${API}${base}/uploads?name=${encodeURIComponent(file.name)}`);
+    x.withCredentials = true;
+    x.setRequestHeader("Content-Type", "application/octet-stream");
+    x.setRequestHeader("X-Wjtest-Origin", ORIGIN);
+    Object.entries(authHeaders()).forEach(([k, v]) => x.setRequestHeader(k, v));
+    x.upload.onprogress = (e) => { if (e.lengthComputable) progress(Math.round((100 * e.loaded) / e.total)); };
+    x.onload = () => (x.status === 200 ? ok(JSON.parse(x.responseText)) : bad(new Error(x.responseText || x.statusText)));
+    x.onerror = () => bad(new Error("the connection failed"));
+    x.onabort = () => bad(new Error("cancelled"));
+    if (signal?.aborted) { bad(new Error("cancelled")); return; }
+    signal?.addEventListener("abort", () => x.abort());
+    x.send(file);
+  });
+}

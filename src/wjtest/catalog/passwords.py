@@ -13,8 +13,8 @@ once and kept). The passwords themselves are in <config>/guest-passwords.toml (0
 config.toml or a machine's definition. A machine's setup layer records the one it got
 (<image>/password, 0600), so the machine page shows what the running machine has.
 
-It keeps people at the screen or on the network out; whoever can run wjtest gets in with
-wjtest's SSH key anyway. Containers have no password; physical machines are the user's own.
+It keeps people at the screen or on the network out; anyone who can run wjtest can still log in,
+with wjtest's SSH key. Containers have no password; physical machines are the user's own.
 """
 
 from __future__ import annotations

@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from aiohttp import WSMsgType, web
@@ -52,14 +53,15 @@ def with_ctty(argv: list[str]) -> list[str]:
 
 
 async def run_pty(ws: web.WebSocketResponse, argv: list[str], env: dict[str, str], cwd: str | None = None,
-                  exit_frame: bool = False) -> None:
+                  exit_frame: bool = False, on_output: Callable[[bytes], None] | None = None,
+                  stop: asyncio.Event | None = None) -> int | None:
     """A command on a pseudo-terminal, its bytes to and from the WebSocket (binary frames; a
     text frame {"resize": [cols, rows]} resizes), until either side ends. exit_frame: when the
     command ends, a last text frame {"exit": its code} (for wjtest term, not xterm.js, which
-    would show it)."""
+    would show it). on_output: each chunk of its output, as it's sent. stop: when set, the
+    command is ended (its process group). Its exit code, None when it didn't end by itself."""
     if hostos.WINDOWS:
-        await run_conpty(ws, argv, env, cwd, exit_frame)
-        return
+        return await run_conpty(ws, argv, env, cwd, exit_frame, on_output, stop)
     import fcntl
     import pty
     import struct
@@ -73,7 +75,7 @@ async def run_pty(ws: web.WebSocketResponse, argv: list[str], env: dict[str, str
         os.close(slave)
         await ws.send_bytes(f"{argv[0]}: {e}\r\n".encode())
         await ws.close()
-        return
+        return None
     os.close(slave)
     os.set_blocking(master, False)
     loop = asyncio.get_running_loop()
@@ -91,7 +93,15 @@ async def run_pty(ws: web.WebSocketResponse, argv: list[str], env: dict[str, str
 
     async def to_browser() -> None:
         while (data := await out.get()) is not None:
+            if on_output:
+                on_output(data)
             await ws.send_bytes(data)
+
+    async def stopper() -> None:
+        import signal
+        await stop.wait()
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGTERM)
 
     async def from_browser() -> None:
         async for msg in ws:
@@ -104,15 +114,19 @@ async def run_pty(ws: web.WebSocketResponse, argv: list[str], env: dict[str, str
             else:
                 break
     tasks = [asyncio.ensure_future(to_browser()), asyncio.ensure_future(from_browser())]
+    stopping = asyncio.ensure_future(stopper()) if stop else None
+    code = None
     try:
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        if exit_frame and tasks[0].done() and not ws.closed:
+        if tasks[0].done():
             # Its output ended: the command did (or closed its terminal), so its code is near.
             with contextlib.suppress(asyncio.TimeoutError):
-                code = await asyncio.wait_for(proc.wait(), 5)
-                await ws.send_str(json.dumps({"exit": code if code >= 0 else 128 - code}))
+                rc = await asyncio.wait_for(proc.wait(), 5)
+                code = rc if rc >= 0 else 128 - rc
+                if exit_frame and not ws.closed:
+                    await ws.send_str(json.dumps({"exit": code}))
     finally:
-        for t in tasks:
+        for t in [*tasks, *([stopping] if stopping else [])]:
             t.cancel()
         loop.remove_reader(master)
         with contextlib.suppress(ProcessLookupError):
@@ -122,10 +136,12 @@ async def run_pty(ws: web.WebSocketResponse, argv: list[str], env: dict[str, str
         os.close(master)
         with contextlib.suppress(Exception):
             await asyncio.shield(ws.close())
+    return code
 
 
 async def run_conpty(ws: web.WebSocketResponse, argv: list[str], env: dict[str, str], cwd: str | None,
-                     exit_frame: bool = False) -> None:
+                     exit_frame: bool = False, on_output: Callable[[bytes], None] | None = None,
+                     stop: asyncio.Event | None = None) -> int | None:
     """run_pty on Windows: the command on a pseudo console (conpty.py), read by a thread (its
     reads block), the browser's keys and sizes into it."""
     import threading
@@ -136,7 +152,7 @@ async def run_conpty(ws: web.WebSocketResponse, argv: list[str], env: dict[str, 
     except OSError as e:
         await ws.send_bytes(f"{argv[0]}: {e}\r\n".encode())
         await ws.close()
-        return
+        return None
     loop = asyncio.get_running_loop()
     out: asyncio.Queue[bytes | None] = asyncio.Queue()
 
@@ -153,7 +169,13 @@ async def run_conpty(ws: web.WebSocketResponse, argv: list[str], env: dict[str, 
 
     async def to_browser() -> None:
         while (data := await out.get()) is not None:
+            if on_output:
+                on_output(data)
             await ws.send_bytes(data)
+
+    async def stopper() -> None:
+        await stop.wait()
+        await loop.run_in_executor(None, t.close)
 
     async def from_browser() -> None:
         async for msg in ws:
@@ -166,19 +188,22 @@ async def run_conpty(ws: web.WebSocketResponse, argv: list[str], env: dict[str, 
             else:
                 break
     tasks = [asyncio.ensure_future(to_browser()), asyncio.ensure_future(from_browser())]
+    stopping = asyncio.ensure_future(stopper()) if stop else None
+    code = None
     try:
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        if exit_frame and tasks[0].done() and not ws.closed:
+        if tasks[0].done():
             def code_of() -> int | None:
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     return t.wait(5)
                 return None
             code = await loop.run_in_executor(None, code_of)
-            if code is not None:
+            if exit_frame and code is not None and not ws.closed:
                 await ws.send_str(json.dumps({"exit": code}))
     finally:
-        for task in tasks:
+        for task in [*tasks, *([stopping] if stopping else [])]:
             task.cancel()
         await loop.run_in_executor(None, t.close)
         with contextlib.suppress(Exception):
             await asyncio.shield(ws.close())
+    return code

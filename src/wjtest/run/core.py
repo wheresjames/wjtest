@@ -132,7 +132,7 @@ def _fmt_s(s: float) -> str:
 # ---- options --------------------------------------------------------------------------------------
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="wjtest run", add_help=False)
+    p = util.Parser(prog="wjtest run", add_help=False)
     p.add_argument("recipe", nargs="?")
     p.add_argument("-h", "--help", action="store_true")
     p.add_argument("--on", action="append", default=[])
@@ -842,6 +842,13 @@ class TargetRun(threading.Thread):
         f = Path(c.o.trying["file"])
         c.reporter.update(status="trying")
         c.sink.note(f"try: {f.name} from {c.o.trying.get('built_on') or 'the build'}")
+        from .targets import NodeAndroid
+        if isinstance(c.target, NodeAndroid):
+            return self._command(c.target.try_command(c))      # tried by the node's own wjtest
+        if c.target.os == "android":
+            from ..checks import androidtry
+            return androidtry.check(c.target.dev, str(f), f.name, c.out, c.target.device,
+                                    c.o.trying["try"], log=c.sink.note)
         return installcheck.check(c.target.vm, c.layout, str(f), f.name, f"~/Downloads/{f.name}", c.out,
                                   c.o.trying["try"], log=c.sink.note)
 
@@ -1065,9 +1072,13 @@ def run_set(o: Opts, layout: config.Layout) -> int:
         reuse = (o.reuse or (proj.section("targets").get("reuse") if proj else None) or "exact") == "more"
         targets = [resolve(t, layout, reuse=reuse, project=proj) for t in dict.fromkeys(o.on)]
         for t in targets:
-            if t.kind in ("host", "container"):
+            if t.kind == "android":
+                ui.die(f"{t.spec}: an Android device runs an app a build made, it doesn't build one: build on a "
+                       f"Linux target and try it there ([stages] try = [\"{t.spec}\"], or --try-on {t.spec})", code=ui.USAGE)
+            if t.kind in ("host", "container") and not getattr(t, "node", None):     # this computer's
                 projmod.refuse_local(proj, f"--on {t.spec}" if getattr(t, "spec", None) else f"a {t.kind} target")
-        if src.root and any(t.kind != "host" for t in targets) and not (o.mount and all(t.kind == "container"
+        # The source is copied (a node's computer too: sent there).
+        if src.root and any(t.kind != "host" or getattr(t, "node", None) for t in targets) and not (o.mount and all(t.kind == "container"
                                                                                        for t in targets)):
             src.check_size(o.yes)
         if o.mount and src.kind == "dir":
@@ -1105,6 +1116,7 @@ def run_set(o: Opts, layout: config.Layout) -> int:
             ctx = Ctx(o, layout, client, src, t, out, rid, set_id, terminal, all_stop, hard)
             ctx.target = with_tools(t, ctx, layout, proj)
             runs.append(TargetRun(ctx, sem, interactive=len(targets) == 1))
+        licences_first(o, runs, layout, proj)
         ui.log(f"run {set_id}: {src.name} on {', '.join(t.name for t in targets)}"
                + (f" ({src.info['commit']}{'+changes' if src.info.get('dirty') else ''})" if src.info.get("commit")
                   else ""))
@@ -1210,17 +1222,68 @@ def try_spec(o: Opts, os_: str, values: dict[str, str]):
         install_args=products.install_spec(o.install, os_).get("args", ""))
 
 
+def licences_first(o: Opts, runs: list, layout, project) -> None:
+    """The licences the run's targets and its try machines need (their environments' toolsets),
+    asked for at the terminal before anything starts (licenses.ask_ahead), not by one target
+    halfway while the others go on."""
+    from .. import licenses, toolsets
+    from .targets import VM, AndroidHost, Container, Host, NodeHost, resolve
+    want: list[str] = []
+
+    def add(t) -> None:
+        reqs = []
+        if isinstance(t, (NodeHost, AndroidHost)):
+            want.extend(t.licences())           # (a node uses this computer's acceptances)
+            return
+        if isinstance(t, Host):
+            try:
+                req = t.request()
+            except ui.Fatal:
+                req = None                        # its start says why
+            if req:
+                from .. import hostenvs
+                want.extend(hostenvs.licences_needed(req, layout))
+            return
+        if isinstance(t, VM) and t.named:
+            reqs = [t.named.request or {}, *t.named.below]
+        elif isinstance(t, Container) and getattr(t, "resolved", None):
+            reqs = [t.resolved.request or {}, *[lv.get("request") or {} for lv in t.resolved.levels or []]]
+        ids = [x for r in reqs for x in (r.get("toolsets") or [])]
+        want.extend(toolsets.needs_licences(ids, t.os if t.os in toolsets.SYSTEMS else ""))
+    for r in runs:
+        add(r.ctx.target)
+    if (o.try_ or o.install or o.try_on) and not o.no_try:
+        for spec in dict.fromkeys(list(o.try_on) or list((o.stages or {}).get("try") or [])):
+            try:
+                add(resolve(spec, layout, project=project))
+            except ui.Fatal:
+                pass                      # plan_tries says why, when it comes to it
+    if want:
+        licenses.ask_ahead(want)
+
+
 def plan_tries(o: Opts, runs: list, layout, project) -> list[tuple]:
     """(target, file, Try, built on) for each try machine: --try-on, else [stages] try, else
     the plain machines the build ran on (fresh, without its toolsets: proving the installer
     brings what the app needs is the point). Each gets what a build on its system made
-    ([stages] from = { windows = "linux" }: a cross-build's), picked by [install]."""
+    ([stages] from = { windows = "linux" }: a cross-build's), picked by [install]. An Android
+    device (android-35@vm:<machine>, android-35@host) takes an APK any of the builds made
+    ([install] android)."""
     from ..checks import products
-    from .targets import VM, resolve
+    from .targets import VM, AndroidHost, NodeAndroid, resolve
     specs = list(o.try_on) or list((o.stages or {}).get("try") or [])
     if not specs:
+        apk = bool((o.install or {}).get("android"))
         for r in runs:
             t = r.ctx.target
+            if apk:
+                # An APK ([install] android): on a device of the computer it was built on, the
+                # build and the device together (a node's build: that node's device).
+                from ..mobile import android
+                device = f"android-{android.DEFAULT_API}@host"
+                specs.append(f"{t.node}/{device}" if getattr(t, "node", None) else device)
+            if apk and not set(o.install) - {"android"}:
+                continue                                  # nothing else to install anywhere
             if isinstance(t, VM) and not t.physical and not t.instance:
                 specs.append(f"vm:{t.node + '/' if t.node else ''}{t.machine}")
             else:
@@ -1246,11 +1309,12 @@ def plan_tries(o: Opts, runs: list, layout, project) -> list[tuple]:
         except ui.Fatal as e:
             ui.warn(f"try on {spec}: {e}")
             continue
-        if not isinstance(t, VM) or t.physical:
+        if not isinstance(t, (AndroidHost, NodeAndroid)) and (not isinstance(t, VM) or t.physical):
             ui.warn(f"try on {spec}: tries go on machines wjtest leases fresh (not {t.kind}s)")
             continue
-        built = frm.get(t.os, t.os)
-        if built not in built_for:
+        # An APK is the same whatever built it: an Android device takes any system's build.
+        oses = [frm.get(t.os, t.os)] if t.os != "android" or "android" in frm else sorted(built_for)
+        if not set(oses) & built_for:
             not_built(spec, t.os)
             continue
         values = specmod.target_values(specmod.for_os(o.doc(), t.os), specmod.builtins(t.os, t.arch, t.name, o.name or ""),
@@ -1258,14 +1322,14 @@ def plan_tries(o: Opts, runs: list, layout, project) -> list[tuple]:
         pattern = specmod.expand(products.install_spec(o.install, t.os).get("file", ""), values)
         got = None
         for r in runs:
-            if r.state != "done" or r.ctx.target.os != built:
+            if r.state != "done" or r.ctx.target.os not in oses:
                 continue
             rel = products.pick([a["path"] for a in getattr(r, "artifacts", []) or []], t.os, pattern)
             if rel:
                 got = (r.ctx.out / "artifacts" / rel, r.ctx.target.name)
                 break
         if not got:
-            ui.warn(f"try on {t.name}: nothing a {built} build made fits"
+            ui.warn(f"try on {t.name}: nothing a {'/'.join(oses)} build made fits"
                     + (f" [install] {t.os} = {pattern!r}" if pattern else f" ({', '.join(products.PREFERRED[t.os])})"))
             continue
         out.append((t, got[0], try_spec(o, t.os, values), got[1]))

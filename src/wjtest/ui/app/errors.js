@@ -1,13 +1,12 @@
 // wjtest's web UI: Errors: what went wrong in wjtest itself. (ui/app.js loads the modules.)
 import { $main, API, link, state } from "./core.js";
 import { api, esc, toast } from "./helpers.js";
-import { badge, btn, gb, guardBtn, holdBtn, left, onNode, pageHead, whereLink } from "./screentools.js";
+import { badge, btn, gb, guardBtn, help, holdBtn, memBar, onNode, pageHead, whereLink } from "./screentools.js";
 import { ago } from "./views.js";
-import { menu } from "./hardware.js";
 import { hubComputers } from "./machines.js";
 import { compName } from "./startwhere.js";
 import { originLabel, runDur } from "./start.js";
-import { loadNodes, NODE_COLORS, nodeDot, nodeOpHtml } from "./settings.js";
+import { nodeDot } from "./settings.js";
 import { route } from "./routing.js";
 import { dialog, field } from "./workbench.js";
 import { fitNav, n0, sizeTxt, when2 } from "./disks.js";
@@ -125,7 +124,7 @@ export async function viewErrors() {
   const lab = (state.nodes || []).length > 0;
   const groups = errGroups(list);
   const kind = { request: ["request", "warn"], job: ["job", "bad"], ui: ["UI", "run"] };
-  const whereTag = (w) => (lab ? `<span class="errwhere">${nodeDot(w)}${esc(w || state.info?.node || "this computer")}</span>` : "");
+  const whereTag = (w) => (lab ? `<span class="errwhere">${nodeDot(w)}${esc(w || state.info?.name || "this computer")}</span>` : "");
   const card = (g) => {
     const e = g.items[0], n = g.items.length;
     const span = n > 1 ? `${ago(e.time)} · first ${ago(g.items[n - 1].time)}` : ago(e.time);
@@ -276,7 +275,7 @@ export async function viewDownloads() {
       `<tr><td><code>${esc(x.name)}</code>${x.partial ? " " + badge("being written", "run") : ""}</td><td class="num">${sizeTxt(x.bytes)}</td>
         <td class="muted">${when2(x.made)}</td><td class="acts"><div class="row">${x.partial ? "" : `<a href="${API}${state.base}/exports/${encodeURIComponent(x.name)}">Download</a>`}
         ${x.partial ? "" : holdBtn("Delete", { act: `DELETE /exports/${encodeURIComponent(x.name)}`, label: `delete ${x.name}`, confirm: `Delete the export ${x.name}?`, reload: "1" })}</div></td></tr>`).join("")}</tbody></table>`
-      : '<div class="empty">None yet. Export a disk from its details on the Machines page (QEMU).</div>'}</div>`;
+      : '<div class="empty">None yet.</div>'}</div>`;
   // While something downloads: its bar, every second (the page itself when one ends).
   if ((dl.active || []).length) {
     const tick = async () => {
@@ -296,27 +295,16 @@ function dlActiveHtml(list) {
 }
 
 // System: this machine, or the node picked at the top: its memory, disk and where wjtest's files go.
-const systemHead = (info) => pageHead("System", { small: `${esc(info.node)} · wjtestd ${esc(info.version)}` });
+const systemHead = (info) => pageHead("System", { small: `${esc(info.name || info.node)} · wjtestd ${esc(info.version)}` });
 
-// Sharing: the computers this one uses, who uses this one (or the node picked), and the phones
-// paired with this one. One program everywhere: sharing is a switch, not a kind of install.
-// The head of a sharing page of Settings: Remote computers, Access, Paired devices.
-export function sharingTabs(tab, acts = "") {
+// What paired browsers are (Lab › Browsers): the browsers paired with this computer (or the node picked).
+export function browsersInfo() {
   const where = state.where;
   const X = where ? esc(where) : "this computer";
-  const info = {
-    "": `<p>Other wjtest installations this computer is paired with, such as a lab server or a Mac for macOS testing. Add one by its address: it allows the request once both screens show the same code, and decides what this computer may do there (test, control).</p>
-       <p>Each one has a group in the Machines and Settings sidebars, and Running, Start, Activity and Errors include it. Click a computer's dot to change its color.</p>`,
-    people: `<p>The computers paired with ${X}, and what each may do: <strong>test</strong> (lease and use its VMs, containers and screens) and <strong>control</strong> (manage it). Over mutual TLS, paired computers' certificates only.</p>
-      <p>A computer asks to pair by ${X}'s address, and is allowed here after comparing a 6-digit code${where ? `; from here too. The remote access switch is changed on ${X} itself` : ""}.</p>
-      ${where ? "" : "<p>Unattended operation (a dedicated service user, started at boot): <code>sudo wjtest node install</code>.</p>"}`,
-    devices: `${where ? `<p>Browsers on ${X}'s local network that may open its UI.</p><p>A device paired with this computer reaches ${X} through it.</p>`
-      : `<p>Browsers on the local network (a phone, another computer) that may open this UI, after pairing once with a QR code. Nothing is installed on the device.</p>
-         <p>HTTPS with this computer's own certificate: each browser asks once to trust it. A device paired here also reaches the remote computers this computer uses.</p>`}
-      <p>Devices paired with ${X} act as ${where ? "its own user" : "this computer's user"}, and always have control of its screen, whoever else may.</p>`,
-  }[tab];
-  const title = { "": "Remote computers", people: "Access", devices: "Paired devices" }[tab] || "Remote computers";
-  return pageHead(esc(title), { small: tab ? onNode() : "", acts, info });
+  return `${where ? `<p>Browsers on ${X}'s local network that may open its UI.</p><p>A browser paired with this computer reaches ${X} through it.</p>`
+      : `<p>Browsers on the local network (a phone, another computer) that may open this UI, after pairing once with a QR code. Nothing is installed there.</p>
+         <p>HTTPS with this computer's own certificate: each browser asks once to trust it. A browser paired here also reaches the remote computers this computer uses.</p>`}
+      <p>Browsers paired with ${X} act as ${where ? "its own user" : "this computer's user"}, and always have control of its screen, whoever else may.</p>`;
 }
 
 const sumOf = (o) => Object.values(o || {}).reduce((x, y) => x + y, 0);
@@ -374,7 +362,6 @@ export async function viewNode(tab = "") {
   }
   const home = sumOf(st.parts);
   const usedPct = Math.round(100 * (1 - st.free / st.total));
-  const memPct = info.capacity_mb ? Math.round((100 * info.used_mb) / info.capacity_mb) : 0;
   const meter = (pct, cls = "") => `<div class="bar sysbar${cls}"><div style="width:${Math.min(100, pct)}%"></div></div>`;
   // wjtest's share of the disk, by kind: the big ones, the rest together.
   const kinds = Object.entries(st.parts).sort((a, b) => b[1] - a[1]);
@@ -391,8 +378,8 @@ export async function viewNode(tab = "") {
     state.where ? `<dt>This computer</dt><dd>paired as ${esc(info.you)}: may ${info.control ?? info.admin ? "test and control" : info.test === false ? "nothing (paused)" : "test"}</dd>` : ""].join("");
   $main.innerHTML = `${head}
     <div class="panel systop">
-      <div class="sysstat"><div class="k">Memory for VMs</div>
-        <div class="v">${Math.round(info.used_mb / 1024)} GiB <span class="muted">in use of ${Math.round(info.capacity_mb / 1024)} GiB</span></div>${meter(memPct)}</div>
+      <div class="sysstat"><div class="k">Memory for machines</div>
+        <div class="v">${Math.round(info.used_mb / 1024)} GiB <span class="muted">in use of ${Math.round(info.capacity_mb / 1024)} GiB${info.free_mb != null ? ` · ${Math.round(info.free_mb / 1024)} GiB free on the computer` : ""}</span></div>${memBar(info)}</div>
       <div class="sysstat"><div class="k">Disk</div>
         <div class="v">${gb(st.free)} <span class="muted">free of ${gb(st.total)}</span></div>${meter(usedPct, usedPct > 90 ? " warn" : "")}</div>
       <div class="sysstat"><div class="k">wjtest's files <a class="asmall" href="${link("settings/system/disk")}">details</a></div>
@@ -455,7 +442,7 @@ export function screenSharingHtml(x, sharing = true) {
         <form id="spw" class="row" style="display:inline-flex;gap:6px;margin-left:8px"><input class="text" type="password" name="pw" placeholder="the server's VNC password" autocomplete="new-password">
         <button>${x.password ? "Change" : "Set"}</button>${x.password ? guardBtn("Remove", { spwclear: "1", tip: "wjtest can't connect to this screen if its server asks for the password." }) : ""}</form></dd>` : "";
   const intro = ro || sharing ? "" : `<p class="asmall" style="margin:0 2px 10px">${badge("remote access off", "warn")}
-      no one can connect until it's on (<a href="${link("settings/access")}">Settings › Access</a>).</p>`;
+      no one can connect until it's on (<a href="${whereLink("", "lab")}">the Lab</a>).</p>`;
   return `${intro}
     <div class="panel"><dl class="facts">
       <dt>VNC server</dt><dd>${server}${x.problem ? `<div class="asmall" style="margin-top:4px">${badge("no picture", "bad")} ${esc(x.problem)}</div>` : ""}</dd>
@@ -514,28 +501,29 @@ function storageHtml(st) {
         <tbody>${kindRows}</tbody><tfoot><tr class="total"><td>Total</td>${cell(home, homeFiles)}<td></td></tr></tfoot></table></div></div>`;
 }
 
-export async function viewDevices() {
+// Lab › Browsers, drawn in el: the local network UI and the browsers paired with this computer, or
+// (read-only) with the node picked.
+export async function browsersPart(el) {
   if (state.where) {
     const x = await api("/lan", { quiet: true }).catch((e) => e);     // refused unless this user is its admin: said here
-    if (x instanceof Error) { $main.innerHTML = `${sharingTabs("devices")}${remoteDenied(x, `${state.where}'s paired devices`)}`; return; }
+    if (!el.isConnected) return;
+    if (x instanceof Error) { el.innerHTML = remoteDenied(x, `${state.where}'s paired browsers`); return; }
     const rows = (x.devices || []).map((dv) => `<tr><td><strong>${esc(dv.name)}</strong></td>
         <td class="muted">${esc((dv.paired || "").replace("T", " "))}</td><td class="muted">${esc((dv.last_seen || "").replace("T", " "))}</td>
         <td class="mono muted">${esc(dv.ip || "")}</td></tr>`).join("");
-    $main.innerHTML = `${sharingTabs("devices")}
-      <div class="panel sharepanel"><label class="switch"><input type="checkbox" disabled ${x.running ? "checked" : ""}><span class="track"></span>
+    el.innerHTML = `<div class="panel sharepanel"><label class="switch"><input type="checkbox" disabled ${x.running ? "checked" : ""}><span class="track"></span>
         <span><strong>Web UI on the local network</strong> ${roBadge()}<span class="muted asmall">${x.running
           ? `On: ${x.urls.slice(0, 2).map((u) => `<code>${esc(u)}</code>`).join(" · ")}` : `Off: ${esc(state.where)}'s UI is available on ${esc(state.where)} only.`}</span></span></label></div>
-      <div class="phead" style="margin:18px 0 8px"><h2 style="margin:0">Devices</h2></div>
-      <div class="panel${x.running ? "" : " dimmed"}">${rows ? `<table class="lantable"><thead><tr><th>Device</th><th>Paired</th><th>Last seen</th><th>From</th></tr></thead><tbody>${rows}</tbody></table>`
-        : `<div class="empty">No paired devices.</div>`}</div>`;
+      <div class="phead" style="margin:18px 0 8px"><h2 style="margin:0">Paired browsers</h2></div>
+      <div class="panel${x.running ? "" : " dimmed"}">${rows ? `<table class="lantable"><thead><tr><th>Browser</th><th>Paired</th><th>Last seen</th><th>From</th></tr></thead><tbody>${rows}</tbody></table>`
+        : `<div class="empty">No paired browsers.</div>`}</div>`;
     return;
   }
-  $main.innerHTML = `${sharingTabs("devices")}<div id="lanpanel"></div>`;
-  lanPanel(document.getElementById("lanpanel"));
+  lanPanel(el);
 }
 
 // Phones and other devices on the local network (lan.py): the web UI there on or off, pairing
-// with a QR code, the paired devices (each can be removed). Seen from a paired device itself: its
+// with a QR code, the paired browsers (each can be removed). Seen from a paired browser itself: its
 // list only (turning it on or off and pairing are for this machine's own UI).
 async function lanPanel(el) {
   let x, you = "";
@@ -544,22 +532,22 @@ async function lanPanel(el) {
     else x = await api("/lan", { local: true });
   } catch (e) { el.innerHTML = ""; return; }
   if (!el.isConnected) return;
-  const rows = (x.devices || []).map((dv) => `<tr><td><strong>${esc(dv.name)}</strong>${dv.id === you ? ` ${badge("this device", "ok")}` : ""}</td>
+  const rows = (x.devices || []).map((dv) => `<tr><td><strong>${esc(dv.name)}</strong>${dv.id === you ? ` ${badge("this browser", "ok")}` : ""}</td>
       <td class="muted">${esc((dv.paired || "").replace("T", " "))}</td><td class="muted">${esc((dv.last_seen || "").replace("T", " "))}</td>
       <td class="mono muted">${esc(dv.ip || "")}</td>
       <td class="acts">${guardBtn("Remove", { lanrevoke: dv.id, confirm: `Remove ${dv.name}? It has to pair again to use wjtest.` })}</td></tr>`).join("");
-  const devices = rows ? `<table class="lantable"><thead><tr><th>Device</th><th>Paired</th><th>Last seen</th><th>From</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
-    : `<div class="empty">No paired devices.${x.running ? " Pair a device… shows a QR code for the device's camera." : " Turn on the local network UI to pair a device."}</div>`;
+  const devices = rows ? `<table class="lantable"><thead><tr><th>Browser</th><th>Paired</th><th>Last seen</th><th>From</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+    : `<div class="empty">No paired browsers.</div>`;
   const lanTitle = '<strong>Web UI on the local network</strong>';
-  el.innerHTML = x.remote ? `<div class="panel"><p class="muted" style="margin:0">This session runs on a paired device. Pairing devices and switching the local network UI
-      are done on the computer itself.</p></div><div class="phead" style="margin:18px 0 8px"><h2 style="margin:0">Devices</h2></div><div class="panel">${devices}</div>`
+  el.innerHTML = x.remote ? `<div class="panel"><p class="muted" style="margin:0">This session runs in a paired browser. Pairing browsers and switching the local network UI
+      are done on the computer itself.</p></div><div class="phead" style="margin:18px 0 8px"><h2 style="margin:0">Paired browsers</h2></div><div class="panel">${devices}</div>`
     : `<div class="panel sharepanel">
       <label class="switch"><input type="checkbox" id="lanswitch" ${x.running ? "checked" : ""}><span class="track"></span><span>${lanTitle}</span></label>
       ${x.running ? `<p class="asmall" style="margin-bottom:0">${badge("on", "ok")} Available at ${x.urls.slice(0, 2).map((u) => `<code>${esc(u)}</code>`).join(" · ")}${x.urls.length > 2 ? " …" : ""}</p>`
-        : `<p class="muted asmall" style="margin-bottom:0">Off: the UI is available on this computer only.${(x.devices || []).length ? " Paired devices remain paired." : ""}</p>`}</div>
-    <div class="phead" style="margin:18px 0 8px"><h2 style="margin:0">Devices</h2>
-      <div class="acts">${x.running ? btn("Pair a device…", { lanpair: "1" }, "primary") : ""}</div>
-      ${x.running || !(x.devices || []).length ? "" : '<div class="sub">Paired devices cannot connect while the local network UI is off.</div>'}</div>
+        : `<p class="muted asmall" style="margin-bottom:0">Off: the UI is available on this computer only.${(x.devices || []).length ? " Paired browsers stay paired." : ""}</p>`}</div>
+    <div class="phead" style="margin:18px 0 8px"><h2 style="margin:0">Paired browsers ${help(browsersInfo())}</h2>
+      <div class="acts">${x.running ? btn("Pair a browser…", { lanpair: "1" }, "primary") : ""}</div>
+      ${x.running || !(x.devices || []).length ? "" : '<div class="sub">Paired browsers cannot connect while the local network UI is off.</div>'}</div>
     <div class="panel${x.running ? "" : " dimmed"}">${devices}</div>`;
   el.querySelector("#lanswitch")?.addEventListener("change", async (ev) => {
     ev.target.disabled = true;
@@ -597,15 +585,15 @@ async function pairDialog() {
   };
   const before = (await api("/devices", { local: true })).devices.length;
   let timer = 0;
-  const f = dialog("Pair a device", `
+  const f = dialog("Pair a browser", `
     <div class="pairbox"><div class="pairqr"><div id="pairqr"></div>
         <label class="opt pairplain"><input type="checkbox" id="pairplainbox"><span class="asmall">Plain code <small class="muted">(if the camera won't read this one)</small></span></label></div>
       <div class="pairtext"><p style="margin-top:0">Scan this with the phone's camera (or the other computer's), and open the link.</p>
         ${p.urls.length > 1 ? `${field("Address", `<select id="pairurl">${p.urls.map((u) => `<option value="${esc(u)}">${esc(u.split("#")[0])}</option>`).join("")}</select>`,
-          "if the device can't reach the first one, another of this computer's")}` : ""}
+          "if the phone can't reach the first one, another of this computer's")}` : ""}
         <p class="muted asmall">Its browser then warns that the certificate isn't trusted: it's this computer's own, made by wjtest
-          (${esc((p.fingerprint || "").slice(0, 23))}…). Continue, and the device is paired.</p>
-        <p class="asmall" id="pairstate"><span class="pspin"></span> waiting for the device · <span id="pairleft">${Math.round(p.expires_in / 60)} min</span> left, works once</p>
+          (${esc((p.fingerprint || "").slice(0, 23))}…). Continue, and the browser is paired.</p>
+        <p class="asmall" id="pairstate"><span class="pspin"></span> waiting for the browser · <span id="pairleft">${Math.round(p.expires_in / 60)} min</span> left, works once</p>
         <details><summary class="muted asmall">The address, to type instead</summary><code class="pairlink" id="pairlink">${esc(p.urls[0])}</code></details></div></div>`,
   { submit: "", wide: true, onOpen: (dlg) => {
     const t0 = Date.now();
@@ -619,7 +607,7 @@ async function pairDialog() {
     timer = setInterval(async () => {
       const left = p.expires_in - (Date.now() - t0) / 1000;
       const st = dlg.querySelector("#pairstate");
-      if (left <= 0) { st.innerHTML = `${badge("expired", "warn")} make a new code to pair another device`; clearInterval(timer); return; }
+      if (left <= 0) { st.innerHTML = `${badge("expired", "warn")} make a new code to pair another browser`; clearInterval(timer); return; }
       dlg.querySelector("#pairleft").textContent = left > 90 ? `${Math.round(left / 60)} min` : `${Math.round(left)} s`;
       try {
         const now = (await api("/devices", { local: true })).devices;
@@ -634,77 +622,12 @@ async function pairDialog() {
   clearInterval(timer);
 }
 
-// Sharing, with a remote computer picked: its own settings, shown as they are there. What only
-// that computer may change (its remote computers, paired devices, switches) is read-only here.
+// A remote computer's own settings, shown as they are there: what only that computer may
+// change (its paired browsers, its remote access) is read-only here.
 export const roBadge = (why = `changed on ${state.where} itself`) => `<span class="badge ro" title="${esc(why)}">read-only</span>`;
 const remoteDenied = (e, what) => `<div class="panel"><div class="empty"><p style="margin-top:0"><strong>${esc(what)}</strong></p>
     <p class="muted">${e.status === 403 ? `Only computers with control of ${esc(state.where)} see this.`
       : esc(e.message)}</p></div></div>`;
-
-// A remote computer's own remote computers (the ones it uses), and its identity.
-async function viewRemoteNodes() {
-  const [ns, me] = await Promise.all([api("/nodes").catch((e) => e), api("/identity").catch(() => null)]);
-  const list = ns instanceof Error ? remoteDenied(ns, `${state.where}'s remote computers`)
-    : `<div class="panel scroll">${ns.length ? `<table class="nodes"><thead><tr><th>Computer</th><th>Its name there</th><th>Added</th></tr></thead><tbody>${ns.map((n) => `<tr>
-        <td><span class="nname">${esc(n.name)}</span><div class="muted asmall mono">${esc(n.address)}</div></td>
-        <td>${esc(n.user || "")}</td><td class="muted">${n.added ? esc(new Date(n.added * 1000).toLocaleDateString()) : ""}</td></tr>`).join("")}</tbody></table>`
-        : `<div class="empty">${esc(state.where)} doesn't use any other computers.</div>`}</div>`;
-  $main.innerHTML = `${sharingTabs("")}
-    <div class="ronote">${roBadge()}</div>
-    ${list}
-    ${me ? `<details class="ident"><summary class="muted">${esc(state.where)}'s identity <span class="asmall">(to check its fingerprint)</span></summary>
-      <div class="panel"><dl class="facts"><dt>Certificate</dt><dd><code>${esc(me.fingerprint)}</code></dd>
-        <dt>Token</dt><dd><pre class="log" style="margin:0">${esc(me.token)}</pre></dd></dl></div></details>` : ""}`;
-}
-
-// Remote computers this one uses, paired from "Add a computer…" by their
-// address (shown here until it's answered there) or a pairing code.
-export async function viewNodes() {
-  if (state.where) { await viewRemoteNodes(); return; }
-  const [ns, me, reqs] = await Promise.all([api("/nodes?status=1", { local: true }), api("/identity", { local: true }),
-    api("/nodes/requests", { local: true }).catch(() => [])]);
-  const mem = (n) => n.capacity_mb ? `<span class="nmem" title="${Math.round(n.used_mb / 1024)} of ${Math.round(n.capacity_mb / 1024)} GiB in use for VMs"><span class="bar"><span style="width:${Math.round((100 * n.used_mb) / n.capacity_mb)}%"></span></span>${Math.round(n.used_mb / 1024)}/${Math.round(n.capacity_mb / 1024)} GiB${n.wsl ? ` <span class="muted" title="Inside WSL2 on Windows: the memory of WSL's VM (memory= in .wslconfig), not the whole computer's">WSL</span>` : ""}</span>` : "";
-  // The list is always this machine's (a node's own connections are its own business: wjtestd
-  // serves them locally only); the node picked at the top stays picked, its row marked.
-  const colorPick = (n) => `<div class="menu left ncolor"><button class="ndotbtn" data-menu="1" title="${esc(n.name)}'s color: ${esc(n.color)} (the bar under the header while it's picked). Click to change" aria-label="change ${esc(n.name)}'s color">${nodeDot(n.name)}</button>
-      <div class="menuitems">${NODE_COLORS.map((c) => `<button data-setncolor="${c}" data-node="${esc(n.name)}" class="${c === n.color ? "on" : ""}"><span class="ndot" style="--nc:var(--n-${c})"></span>${c}</button>`).join("")}</div></div>`;
-  const rows = ns.map((n) => `<tr class="${n.name === state.where ? "current" : ""}"><td>${colorPick(n)}<a class="nname" href="#/@${esc(n.name)}/">${esc(n.name)}</a>${n.name === state.where ? ` ${badge("selected", "run")}` : ""}<div class="muted asmall mono">${esc(n.address)}</div></td>
-      <td>${!n.ok ? "" : n.control ? badge("test", "ok") + " " + badge("control", "run")
-        : n.test ? badge("test", "ok") : `<span class="badge warn" title="${esc(n.name)} has paused this computer's access (its Settings › Access)">paused</span>`}</td>
-      <td>${n.ok ? `${badge("online", "ok")} <span class="muted asmall">wjtest ${esc(n.version)}</span>${n.version && state.info?.version && n.version !== state.info.version
-        ? ` <span class="badge warn" title="This computer runs ${esc(state.info.version)}: Update wjtest… sends it">not ${esc(state.info.version)}</span>` : ""}` : `${badge("unreachable", "bad")} <span class="muted asmall">${esc(n.error)}</span>`}
-        <div data-nodeop="${esc(n.name)}">${nodeOpHtml(n.name)}</div></td>
-      <td>${n.ok ? mem(n) : ""}</td>
-      <td class="acts"><div class="row">
-        ${guardBtn("Remove", { rmnode: n.name, confirm: `Remove ${n.name} from this machine's list. Active leases there end after its grace period.` })}
-        ${n.control && n.ok ? menu([guardBtn("Update wjtest", { nupdate: n.name, title: `Send this computer's wjtest (${state.info?.version || ""}) to ${n.name}: it checks it, switches to it when nothing runs there, and starts again.` }),
-          guardBtn("Restart wjtest", { nrestart: n.name, title: `Start ${n.name}'s wjtestd again (with the code installed there now), and its tray and desktop widget if they run.` })]) : ""}</div></td></tr>`).join("");
-  // Requests still open (an approved one is a node in the list above by now).
-  const stateTxt = { pending: badge("waiting to be allowed there", "warn"), denied: badge("denied", "bad"), expired: badge("expired", "bad") };
-  const open = reqs.filter((r) => r.state !== "approved");
-  const rq = open.map((r) => `<tr class="reqrow"><td><span class="nname">${esc(r.name)}</span><div class="muted asmall mono">${esc(r.address)}</div></td>
-      <td></td>
-      <td colspan="2">${stateTxt[r.state] || esc(r.state)}${r.state === "pending" ? ` <span class="asmall">verification code:</span> <code class="vcode">${esc(r.code)}</code>` : ""}${r.error ? ` <span class="muted asmall">${esc(r.error)}</span>` : ""}</td>
-      <td class="acts">${btn(r.state === "pending" ? "Cancel" : "Clear", { ncancel: r.id })}</td></tr>`).join("");
-  const empty = `<div class="empty"><p style="margin-top:0"><strong>No remote computers.</strong></p>
-      <p class="muted">Other wjtest installations can share their machines with this one, for example a lab server or a Mac for macOS testing.
-        Pair with one by its address: it allows the request once the codes on both screens match.</p>${btn("Add a computer…", { addnodedlg: "1" }, "primary")}</div>`;
-  $main.innerHTML = `${sharingTabs("", btn("Add a computer…", { addnodedlg: "1" }, "primary"))}
-    <div class="panel scroll">${rows || rq ? `<table class="nodes"><thead><tr><th>Computer</th><th>May</th><th>State</th><th>Memory</th><th></th></tr></thead>
-      <tbody>${rows}${rq}</tbody></table>` : empty}</div>
-    <details class="ident"><summary class="muted">This computer's identity <span class="asmall">(the verification codes come from it)</span></summary>
-      <div class="panel"><dl class="facts"><dt>Certificate</dt><dd><code>${esc(me.fingerprint)}</code></dd></dl></div></details>`;
-  // A request waiting: its answer shows up here (wjtestd asks the node every few seconds).
-  if (reqs.some((r) => r.state === "pending")) {
-    const sig = JSON.stringify(reqs.map((r) => [r.id, r.state]));
-    state.timers.push(setInterval(async () => {
-      try {
-        const now = await api("/nodes/requests", { local: true });
-        if (JSON.stringify(now.map((r) => [r.id, r.state])) !== sig) { await loadNodes(); route(); }
-      } catch (_) { /* next time */ }
-    }, 3000));
-  }
-}
 
 // What runs once every module is loaded (ui/app.js calls it, in the modules' order).
 export function start() {

@@ -186,6 +186,12 @@ def test_remote_node_end_to_end(boxes):
 
 def test_pairing_by_request(boxes):
     node, dev, _ = boxes
+    # Not visible: refused, and saying how.
+    r = dev.run("pair", f"127.0.0.1:{node.listen_port}", "--name", "lab1", "--pair-port", str(node.enrol_port),
+                "--no-wait", check=False)
+    assert r.returncode != 0 and "visible" in r.stderr + r.stdout
+    out = node.run("share", "visible", "5m").stdout
+    assert re.search(r"visible as \S+ for [45]:\d\d", out), out
     r = dev.run("pair", f"127.0.0.1:{node.listen_port}", "--name", "lab1", "--pair-port", str(node.enrol_port),
                 "--no-wait")
     code = re.search(r"verification code:\s+(\d{3} \d{3})", r.stdout).group(1)

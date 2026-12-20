@@ -33,6 +33,13 @@ def _isolated_config(tmp_path, monkeypatch):
     def no_daemon(self, quiet=False):
         client.ui.die("wjtestd did not start (the tests don't start one)")
     monkeypatch.setattr(client.Client, "start_daemon", no_daemon)
+    # Nor ends this computer's own emulators: a device started in a test looks for leftovers of
+    # its AVD among the processes running (test_android_profiles.py checks that itself).
+    from wjtest.mobile import android
+    monkeypatch.setattr(android, "end_leftovers", lambda avd, layout, wait_s=0, within="": None)
+    # A phone on the network that didn't answer in another test is asked again here.
+    from wjtest.mobile import phones
+    monkeypatch.setattr(phones, "_unreached", {})
     # Guests run as on a KVM host, whatever this one is (an Apple Silicon Mac would emulate the
     # x86 test machines, and refuse their leases without --emulated).
     monkeypatch.setenv("WJTEST_ACCEL", "kvm")
@@ -47,6 +54,10 @@ def _isolated_config(tmp_path, monkeypatch):
     # No built-in environments (recipes/envs.toml) unless a test puts them there: lists stay its own.
     from wjtest.containers import envs
     monkeypatch.setattr(envs, "_builtin", {})
+    # An environment's devices pass their driver's check (a test's environments are stand-ins;
+    # test_usertoolsets.py checks the real one).
+    from wjtest import hostenvs
+    monkeypatch.setattr(hostenvs, "devices_usable", lambda he, tid, layout=None: (True, ""))
     (cfg / "machines").mkdir(parents=True)
     for f in MACHINES.glob("*.toml"):
         shutil.copy(f, cfg / "machines" / f.name)

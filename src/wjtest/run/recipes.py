@@ -7,6 +7,7 @@ none.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -272,6 +273,8 @@ def from_project(data: dict, root: Path) -> dict:
             on.append(f"{v['env']}@{v['blueprint']}" if v.get("env") else v["blueprint"])
     if t.get("physical"):
         notes.append("[targets] physical")
+    from ..mobile import projectapp
+    on = [x for x in on if not projectapp.looks_like(x)]       # Android devices: wjtest test's
     if on:
         r["on"] = list(dict.fromkeys(on))
     if isinstance(data.get("envs"), dict):
@@ -336,6 +339,8 @@ def from_project(data: dict, root: Path) -> dict:
             notes.append(f"[{k}]")
     if any(k == "container" for k in [*(data.get("prepare") or {}), *dep, *chk]):
         notes.append("the [*.container] sections")
+    if "android" in dep or "android" in chk:
+        notes.append("[deploy.android] and [check.android]")
     if notes:
         r["_notes"] = ["wjtest test's, not a run's: " + ", ".join(dict.fromkeys(notes))]
     return r
@@ -659,7 +664,8 @@ def _suggest_one(root: Path, url: str) -> dict:
             return {"recipe": {k: v for k, v in r.items() if not k.startswith("_")} if r.get("steps") or r.get("on") else None,
                     "why": "its wjtest.toml", "skipped": r.get("_notes") or [], "choices": choices}
     names = {p.name for p in root.iterdir()}
-    toolsets = workflows.toolsets_for(names)
+    android = gradle_kind(root, names) == "android"
+    toolsets = workflows.toolsets_for(names, android=android)
     best: dict = {}
     wf = root / ".github" / "workflows"
     for f in sorted(wf.glob("*.y*ml")) if wf.is_dir() else []:
@@ -673,6 +679,8 @@ def _suggest_one(root: Path, url: str) -> dict:
         r = {k: v for k, v in best.items() if not k.startswith("_")}
         if not r.get("toolsets") and not r.get("on_os") and toolsets:
             r["toolsets"] = toolsets
+        elif android:
+            with_sdk(r)
         if ".gitmodules" in names:
             r["submodules"] = True
         return {"recipe": r, "why": f".github/workflows/{best['_file']}", "skipped": best.get("_skipped") or [],
@@ -681,8 +689,9 @@ def _suggest_one(root: Path, url: str) -> dict:
     if not d:
         return {"recipe": {"toolsets": toolsets}, "why": "its build files"} if toolsets else {}
     r = {"command": d.get("command") or "", **({"toolsets": toolsets} if toolsets else {"packages": d.get("packages")})}
-    if d.get("reports"):
-        r["reports"] = d["reports"]
+    for k in ("reports", "artifacts"):
+        if d.get(k):
+            r[k] = d[k]
     return {"recipe": r, "why": d.get("why") or ""}
 
 
@@ -695,6 +704,7 @@ BUILD_FILES = [
     ("go.mod", "go test", "go build ./... && go test -json ./... > go-test.json; go test ./...", ["golang"]),
     ("pyproject.toml", "pytest", "python3 -m venv .v && .v/bin/pip install -q -e '.[test]' pytest && "
                                  ".v/bin/pytest --junitxml=junit.xml", ["python3", "python3-venv", "python3-pip"]),
+    ("gradle", "gradle", "", ["gradle", "default-jdk-headless"]),        # settings.gradle(.kts) or build.gradle(.kts)
     ("meson.build", "meson test", "meson setup build && meson test -C build", ["meson", "ninja-build", "g++"]),
     ("CMakeLists.txt", "cmake", "", ["cmake", "g++", "make"]),
     ("package.json", "npm", "", ["nodejs", "npm"]),
@@ -705,7 +715,44 @@ BUILD_FILES = [
 COMPOSE_FILES = ("docker-compose.yml", "docker-compose.yaml", "compose.yaml", "compose.yml")
 # The systems a build file's command runs on as it is (sh: make's on Windows is MSYS2's, not
 # this); None: every system (PowerShell runs these lines too).
-FILE_SYSTEMS = {"Makefile": ["linux", "macos"], "docker-compose": ["linux"]}
+FILE_SYSTEMS = {"Makefile": ["linux", "macos"], "docker-compose": ["linux"], "gradle": ["linux", "macos"]}
+GRADLE_FILES = ("settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle")
+# The Android Gradle plugin, as a project's top build file names it (plugins {} by id or by the
+# version catalog's alias, or an old buildscript's classpath).
+ANDROID_PLUGIN_RE = re.compile(r"com\.android\.(application|library|tools\.build:gradle)|plugins\.android\.(application|library)")
+# Gradle's JUnit XML, every module's (test, and an Android app's testDebugUnitTest).
+GRADLE_REPORTS = ["**/build/test-results/**/TEST-*.xml"]
+APK_DEBUG = "*/build/outputs/apk/**/debug/*.apk"          # a flavoured app's too (apk/<flavour>/debug)
+
+
+def gradle_kind(root: Path, names: set[str]) -> str | None:
+    """"android" (an Android Gradle project: its top build file uses the Android plugin), "jvm"
+    (another Gradle project), None (not one)."""
+    present = [f for f in GRADLE_FILES if f in names]
+    if not present:
+        return None
+    for f in present:
+        with contextlib.suppress(OSError):
+            if ANDROID_PLUGIN_RE.search((root / f).read_text(errors="replace")):
+                return "android"
+    return "jvm"
+
+
+def with_sdk(r: dict) -> dict:
+    """A CI job's recipe for an Android project, with the Android SDK (a CI runner has one
+    already; setup-java gives only its JDK): added to its toolsets, or to each of Linux's and
+    macOS's."""
+    if r.get("toolsets"):
+        r["toolsets"] = [*dict.fromkeys([*r["toolsets"], "android-sdk"])]
+    for o, x in (r.get("on_os") or {}).items():
+        if o in ("linux", "macos") and isinstance(x, dict) and x.get("toolsets"):
+            x["toolsets"] = [*dict.fromkeys([*x["toolsets"], "android-sdk"])]
+    return r
+
+
+def _gradle(root: Path, names: set[str]) -> str:
+    """How its build runs Gradle: its wrapper when it has one (the version it was written for)."""
+    return "chmod +x gradlew && ./gradlew --no-daemon" if "gradlew" in names else "gradle --no-daemon"
 
 
 def systems_of(r: dict) -> list[str] | None:
@@ -730,12 +777,30 @@ def _from_file(root: Path, names: set[str], file: str, title: str, command: str,
     """A build file's candidates: its command (npm: its test and each script; make: the build,
     then its check or test target)."""
     from . import workflows
-    ts = workflows.toolsets_for({file})
+    kind = gradle_kind(root, names) if file == "gradle" else None
+    ts = workflows.toolsets_for(names & set(GRADLE_FILES), android=kind == "android") if kind else workflows.toolsets_for({file})
     base = {"toolsets": ts} if ts else {"packages": packages}
+    src = next((f for f in GRADLE_FILES if f in names), file) if kind else file
+
+    # An Android project's rows: Linux (the SDK's toolset is in Linux machines and on a Mac's own
+    # host, not in a macOS VM: Start would pick one).
+    systems = ["linux"] if kind == "android" else FILE_SYSTEMS.get(file)
 
     def one(cid: str, t: str, cmd: str, about: str, **more) -> dict:
-        return {"id": cid, "kind": "file", "title": t, "about": about, "from": file,
-                "recipe": {"command": cmd, **base, **more}, "left": [], "systems": FILE_SYSTEMS.get(file)}
+        return {"id": cid, "kind": "file", "title": t, "about": about, "from": src,
+                "recipe": {"command": cmd, **base, **more}, "left": [], "systems": systems}
+    if kind == "android":
+        # The debug APK, installed and started on a device by the install check (on the build's
+        # computer unless the run names one: run/core.py plan_tries); the unit tests on the JVM.
+        gw = _gradle(root, names)
+        return [one("gradle:assembleDebug", "gradle assembleDebug", f"{gw} assembleDebug",
+                    "builds the app's debug APK; the install check tries it on an Android device",
+                    artifacts=[APK_DEBUG], install={"android": "*.apk"}, **{"try": {"wait": "15s"}}),
+                one("gradle:testDebugUnitTest", "gradle testDebugUnitTest", f"{gw} testDebugUnitTest",
+                    "its unit tests, on the JVM (no device)", reports=GRADLE_REPORTS)]
+    if kind == "jvm":
+        return [one("gradle:build", "gradle build", f"{_gradle(root, names)} build",
+                    "compiles, tests and assembles every module", reports=GRADLE_REPORTS)]
     if file == "CMakeLists.txt":
         text = (root / file).read_text(errors="replace")
         tests = bool(re.search(r"enable_testing|add_test", text, re.I))
@@ -814,6 +879,7 @@ def candidates(root: Path | None, url: str = "") -> list[dict]:
                             "from": "wjtest's examples", "example": n, "recipe": {}, "left": []})
     names = {p.name for p in root.iterdir()}
     ci: list[tuple] = []
+    android = gradle_kind(root, names) == "android"
     wf = root / ".github" / "workflows"
     for w in sorted(wf.glob("*.y*ml")) if wf.is_dir() else []:
         try:
@@ -825,8 +891,11 @@ def candidates(root: Path | None, url: str = "") -> list[dict]:
             if not r.get("steps"):
                 continue
             rec = {k: v for k, v in r.items() if not k.startswith("_")}
-            if not rec.get("toolsets") and not rec.get("on_os") and workflows.toolsets_for(names):
-                rec["toolsets"] = workflows.toolsets_for(names)
+            files_ts = workflows.toolsets_for(names, android=android)
+            if not rec.get("toolsets") and not rec.get("on_os") and files_ts:
+                rec["toolsets"] = files_ts
+            elif android:
+                with_sdk(rec)
             if ".gitmodules" in names:
                 rec["submodules"] = True
             oses = r.get("_oses") or []
@@ -836,7 +905,7 @@ def candidates(root: Path | None, url: str = "") -> list[dict]:
                                "systems": oses}))
     out += [c for _, c in sorted(ci, key=lambda x: x[0], reverse=True)]
     for file, title, command, packages in BUILD_FILES:
-        if file in names or (file == "Makefile" and "makefile" in names):
+        if file in names or (file == "Makefile" and "makefile" in names) or (file == "gradle" and gradle_kind(root, names)):
             if file == "setup.py" and "pyproject.toml" in names:
                 continue
             out += _from_file(root, names, file, title, command, packages)
@@ -852,8 +921,9 @@ def candidates(root: Path | None, url: str = "") -> list[dict]:
 # ---- detection --------------------------------------------------------------
 
 def detect(root: Path | None) -> dict | None:
-    """{command, packages, why} for the build system found at root; None when nothing is."""
-    if not root:
+    """{command, packages, why} for the build system found at root; None when nothing is (or
+    there's no such folder)."""
+    if not root or not root.is_dir():
         return None
     has = lambda n: (root / n).exists()  # noqa: E731
     if has("CMakeLists.txt"):
@@ -862,6 +932,14 @@ def detect(root: Path | None) -> dict | None:
             else ""
         return {"command": f"cmake -B build && cmake --build build{test}", "packages": ["cmake", "g++", "make"],
                 "why": "CMakeLists.txt"}
+    kind = gradle_kind(root, {p.name for p in root.iterdir()})
+    if kind:
+        names = {p.name for p in root.iterdir()}
+        if kind == "android":
+            return {"command": f"{_gradle(root, names)} assembleDebug", "packages": ["gradle", "default-jdk-headless"],
+                    "why": "an Android Gradle project", "artifacts": [APK_DEBUG]}
+        return {"command": f"{_gradle(root, names)} build", "packages": ["gradle", "default-jdk-headless"],
+                "why": "build.gradle", "reports": GRADLE_REPORTS}
     if has("meson.build"):
         return {"command": "meson setup build && meson test -C build", "packages": ["meson", "ninja-build", "g++"],
                 "why": "meson.build"}

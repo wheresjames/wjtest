@@ -1,7 +1,7 @@
 """The web UI on the local network (opt-in): a phone or another computer on the same network
 opens it in a browser, nothing installed there.
 
-- Off until turned on (Sharing › Paired devices, or `wjtest lan on`); then HTTPS on every address of this
+- Off until turned on (Lab › Browsers, or `wjtest lan on`); then HTTPS on every address of this
   machine, port 7314 by default (7311 is sharing's: other wjtests connect there). Its certificate is the daemon's own, issued for this purpose
   (identity.Identity.lan_context): a browser asks once per device whether to trust it.
 - Devices pair with a one-time code: the UI on this machine (or `wjtest pair`) shows a QR code

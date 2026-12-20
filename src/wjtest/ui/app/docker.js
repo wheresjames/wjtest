@@ -1,13 +1,13 @@
 // wjtest's web UI: Machines › Docker: its cards, aliases, and environments where they're put. (ui/app.js loads the modules.)
 import { $main, link, state } from "./core.js";
 import { api, esc, toast } from "./helpers.js";
-import { badge, btn, guardBtn, holdBtn, infoTip, left, longBtn, onNode, pageHead, updateHoldBtn } from "./screentools.js";
-import { ago, changedBtn, changedTag, foldBtn, foldOpen, kindTag, menuSep, outdatedBadge, progSlot, stableOrder, usedAgo, when, wireFolds } from "./views.js";
+import { badge, btn, guardBtn, holdBtn, infoTip, longBtn, memMeter, onNode, pageHead, updateHoldBtn } from "./screentools.js";
+import { ago, changedBtn, changedTag, foldBtn, foldOpen, kindTag, menuSep, outdatedBadge, progSlot, stableOrder, usedAgo, wireFolds } from "./views.js";
 import { buildCancel, buildLog, buildStatus, menu } from "./hardware.js";
 import { bpOsIco, DOCKER_SUBS, engineSwitches, hubUnavailable, sico } from "./machines.js";
 import { envDialog, envWhyNot } from "./environments.js";
 import { cnameWrap, newRunItem, reclaimCard, wireDocker } from "./dockerparts.js";
-import { otherContainers, registriesPanel, runRow } from "./start.js";
+import { otherContainers, registriesPanel } from "./start.js";
 import { containerLink, imageDetailBtn, imageLink, knowAdmin, layerLink, startContainerBtn, startImageBtn } from "./containers.js";
 import { copySlot, pageTabs } from "./errors.js";
 import { routeLeft, routeNow } from "./routing.js";
@@ -103,7 +103,7 @@ async function nameEnv(target, tools) {
   const taken = new Set([...Object.keys(al.aliases || {}), ...Object.keys(al.layers || {}), ...list.map((y) => y.name)]);
   const words = toolNames(tools);
   const f = await dialog("Name this environment", `${field("Name", `<input name="n" class="text" value="${esc(words.length ? envNameFor([words.slice(0, 4).join("-")], taken) : "")}" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" required autocomplete="off">`)}
-    <p class="muted">Its tools are kept in Environments: ${esc(words.join(", "))}.</p>`, { submit: "Name it" });
+`, { submit: "Name it" });
   if (!f) return;
   const name = f.n.trim();
   if (taken.has(name)) throw new Error(`The name ${name} is already taken. Choose another name.`);
@@ -392,7 +392,7 @@ export function dockerCards(c, inUse = false) {
       title: `Make setup ${sid} and its base current: new containers and project images start from them; the images they replace stay, untagged, until removed.` });
     const baseMakeCurrentC = (b) => (b.setups.length === 1 ? makeCurrentC(b.setups[0].id)
       : b.setups.length > 1 ? `<button disabled title="${esc(`Several setups on it (${b.setups.map((x) => x.id).join(", ")}): use Make current on the intended one`)}">Make current</button>` : "");
-    // The current base and setup can't simply go: shown greyed, saying what to do instead.
+    // The current base and setup can't be deleted: shown greyed, saying what to do instead.
     const deleteCurrentC = () => [menuSep, `<button disabled title="${esc(`The current image: new containers and project images start from it. Remove (the target's menu) removes the target's images${many ? "; Make current on an older one switches back, then this one can be removed" : ""}.`)}">Delete</button>`].join("");
     tree.bases.forEach((b, bi) => {
       const lastB = bi === tree.bases.length - 1 && !tree.unplaced.length;
@@ -564,7 +564,8 @@ export function dockerCards(c, inUse = false) {
 
 export async function viewContainers(sub = "", e = null) {
   const me = routeNow();
-  const [c, regs] = await Promise.all([api("/containers"), sub === "registries" ? api("/docker/registries").catch(() => null) : null, knowAdmin()]);
+  const [c, regs, , mem] = await Promise.all([api("/containers"), sub === "registries" ? api("/docker/registries").catch(() => null) : null, knowAdmin(),
+    api("/info").catch(() => null)]);             // wjtest's memory here, for the head's meter
   if (routeLeft(me)) return;            // another page was asked for meanwhile
   const { html: rows, shown, extra, leftover } = dockerCards(c);
   const addBtn = (cls = "") => (c.engine ? `<button class="${cls}" data-addcontainer="1">Add image</button>` : "");
@@ -577,10 +578,10 @@ export async function viewContainers(sub = "", e = null) {
   // Its sections as tabs on the page (Images, Other containers, Registries, Clean up). Clean up
   // is marked while wjtest has images there (left over or unused), so none go unnoticed.
   const nLeft = Object.values(c.leftovers || {}).reduce((k, g) => k + g.images.length, 0) + (c.layer_leftovers || []).length;
-  const tabs = usable ? pageTabs(DOCKER_SUBS.map(([k, l]) => [k, k === "cleanup" ? `${l}<span class="ptabn" id="cleanup-n">${nLeft || ""}</span>` : l]),
+  const tabs = !e || e.state === "ok" ? pageTabs(DOCKER_SUBS.map(([k, l]) => [k, k === "cleanup" ? `${l}<span class="ptabn" id="cleanup-n">${nLeft || ""}</span>` : l]),
     sub, "machines/docker") : "";
   $main.innerHTML = `${pageHead("Docker", { small: [c.engine && c.engine !== "docker" ? esc(c.engine) : "", onNode()].filter(Boolean).join(" "), side: engineSwitches(e),
-      acts: !sub && c.engine && shown.length ? addBtn() : "" })}
+      acts: (usable ? memMeter(mem) : "") + (!sub && usable && c.engine && shown.length ? addBtn() : "") })}
     ${tabs}${hubUnavailable(e)}${body}`;
   wireDocker();
   // What can be freed (wjtest's unused untagged images, Docker's build cache), asked after the

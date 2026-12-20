@@ -1,9 +1,8 @@
 // wjtest's web UI: Inside a disk: files, diffs, exports. (ui/app.js loads the modules.)
 import { $main, API, authHeaders, link, state } from "./core.js";
 import { api, esc, toast } from "./helpers.js";
-import { btn, gb } from "./screentools.js";
+import { gb, holdBtn } from "./screentools.js";
 import { hubSideRefresh } from "./machines.js";
-import { loaded } from "./activity.js";
 import { dialog } from "./workbench.js";
 
 // ---- inside a disk: files, diffs, exports (libguestfs, qemu-img) ----------------------------------
@@ -35,6 +34,18 @@ const FB_ICON = {
 };
 const fbMode = (e) => ({ d: "d", l: "l", f: "-" }[e.kind] || "?") +
   [6, 3, 0].map((sh) => { const m = (e.mode >> sh) & 7; return (m & 4 ? "r" : "-") + (m & 2 ? "w" : "-") + (m & 1 ? "x" : "-"); }).join("");
+// A folder, or a link to one (e.dir: a reader that says where its links lead, a device's).
+const fbDir = (e) => e.kind === "d" || (e.kind === "l" && Boolean(e.dir));
+// Files shown as what they are in the preview, by extension: images at once, video and audio
+// when asked (Play), each read whole (up to FB_MEDIA_MAX) into a blob: URL.
+const FB_MEDIA = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", bmp: "image/bmp",
+  ico: "image/x-icon", avif: "image/avif", heic: "image/heic", svg: "image/svg+xml",
+  mp4: "video/mp4", m4v: "video/mp4", webm: "video/webm", "3gp": "video/3gpp", mkv: "video/x-matroska", mov: "video/quicktime",
+  mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", ogg: "audio/ogg", opus: "audio/ogg", wav: "audio/wav", flac: "audio/flac",
+};
+const FB_IMAGE_MAX = 32 * 1024 * 1024, FB_MEDIA_MAX = 64 * 1024 * 1024;
+const fbMedia = (path) => FB_MEDIA[(path.match(/\.([^./]+)$/)?.[1] || "").toLowerCase()] || "";
 const fbJoin = (dir, name) => (dir === "/" ? "" : dir) + "/" + name;
 const fbParent = (p) => (p === "/" ? "/" : p.replace(/\/[^/]+$/, "") || "/");
 
@@ -45,7 +56,14 @@ export function browseDisk(guest, id, label) {
 }
 
 // Any file system the daemon reads: src.ls(path) and src.cat(path) are API paths answering as
-// /disks/<m>/ls and /cat do (a disk, a container image, a running container).
+// /disks/<m>/ls and /cat do (a disk, a container image, a running container, a device);
+// src.zip(path) a folder's .zip, src.zipSome(path, names) some of its items' (offered for several
+// selected); src.start the folder it opens in ("/"); src.reading what a
+// folder being read says. src.write (its files changed here, a device's for its holder):
+// {upload(folder, File, replace, progress(percent, onDevice), AbortSignal), mkdir(path), rename(path, name),
+// move(path, folder), remove(path)}, each a
+// Promise of the path it made or changed; an upload onto a name that's there says "is there
+// already", and is asked again with replace once confirmed.
 export function browseFiles(title, src, note = "") {
   const cols = [["name", "Name"], ["size", "Size"], ["mtime", "Modified"], ["mode", "Permissions"]];
   dialog(title, `${note ? `<p class="muted fb-note">${note}</p>` : ""}<div class="fb">
@@ -55,8 +73,15 @@ export function browseFiles(title, src, note = "") {
       <button type="button" class="fb-btn" data-nav="up" title="Up a folder (Backspace)">↑</button>
       <div class="fb-path" data-crumbs></div>
       <input class="fb-filter" data-filter type="search" placeholder="Filter this folder" autocomplete="off">
+      ${src.zipSome ? '<a class="fb-zip" data-zipsome href="#" title="The selected items as one .zip" hidden></a>' : ""}
       ${src.zip ? '<a class="fb-zip" data-zip href="#" title="Download this folder and everything in it as a .zip">Download folder</a>' : ""}
     </div>
+    ${src.write ? `<div class="fb-acts" data-acts><label class="fb-btn fb-up" title="Files sent into this folder (or drop them on the list)">Upload…<input type="file" multiple hidden data-upload></label>
+      <button type="button" class="fb-btn" data-wr="mkdir" title="A new folder in this one">New folder…</button>
+      <button type="button" class="fb-btn" data-wr="rename" title="Another name for the selected item (F2)" disabled>Rename…</button>
+      <button type="button" class="fb-btn" data-wr="move" title="The selected items into another folder (or drag them onto one)" disabled>Move…</button>
+      ${holdBtn("Delete", { wr: "delete", title: "Removes the selected items; a folder with everything in it." })}
+      <span class="muted fb-wrsay" data-wrsay></span><button type="button" class="fb-btn" data-wrstop hidden>Cancel</button></div>` : ""}
     <div class="fb-main">
       <div class="fb-tree" data-tree role="tree"></div>
       <div class="fb-right">
@@ -70,7 +95,9 @@ export function browseFiles(title, src, note = "") {
     const $ = (sel) => dlg.querySelector(sel);
     const cache = new Map();             // path → entries (or a Promise while it loads)
     const open = new Set(["/"]);         // folders open in the tree
-    const st = { cwd: "/", back: [], fwd: [], sort: "name", asc: true, sel: null, filter: "", viewing: null };
+    const st = { cwd: "/", back: [], fwd: [], sort: "name", asc: true, sel: null, more: new Set(), filter: "", viewing: null };
+    // What's selected: the row last clicked (sel), and those added to it (Ctrl or ⌘, Shift).
+    const picked = () => [...new Set([st.sel, ...st.more].filter(Boolean))];
 
     const load = (path) => {
       if (!cache.has(path)) {
@@ -85,13 +112,13 @@ export function browseFiles(title, src, note = "") {
     // ---- the tree
     const tree = () => {
       const rows = [];
-      const walk = (path, name, depth) => {
+      const walk = (path, name, depth, link = "") => {
         const kids = loaded(path);
         const isOpen = open.has(path);
-        const leaf = kids && !kids.some((e) => e.kind === "d");
+        const leaf = kids && !kids.some(fbDir);
         rows.push(`<div class="fb-node${path === st.cwd ? " cur" : ""}" role="treeitem" data-tpath="${esc(path)}" style="--d:${depth}">
-          <span class="fb-tw" data-toggle="${esc(path)}">${leaf ? "" : isOpen ? "▾" : "▸"}</span>${FB_ICON.d}<span class="fb-tn">${esc(name)}</span></div>`);
-        if (isOpen && kids) kids.filter((e) => e.kind === "d").forEach((e) => walk(fbJoin(path, e.name), e.name, depth + 1));
+          <span class="fb-tw" data-toggle="${esc(path)}">${leaf ? "" : isOpen ? "▾" : "▸"}</span>${FB_ICON.d}<span class="fb-tn">${esc(name)}</span>${link ? `<span class="muted" title="${esc(link)}"> →</span>` : ""}</div>`);
+        if (isOpen && kids) kids.filter(fbDir).forEach((e) => walk(fbJoin(path, e.name), e.name, depth + 1, e.kind === "l" ? e.link : ""));
       };
       walk("/", "/", 0);
       $("[data-tree]").innerHTML = rows.join("");
@@ -105,10 +132,10 @@ export function browseFiles(title, src, note = "") {
       const hit = f ? all.filter((e) => e.name.toLowerCase().includes(f)) : all.slice();
       const k = st.sort, dir = st.asc ? 1 : -1;
       // Folders show no size, so they don't sort by one; ties stay A-Z either way.
-      const val = (e) => (k === "size" && e.kind === "d" ? 0 : e[k] || 0);
+      const val = (e) => (k === "size" && fbDir(e) ? 0 : e[k] || 0);
       // Ties (folders' sizes, say) stay A-Z whichever way the column sorts.
       const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
-      hit.sort((a, b) => ((a.kind === "d") !== (b.kind === "d") ? (a.kind === "d" ? -1 : 1)
+      hit.sort((a, b) => (fbDir(a) !== fbDir(b) ? (fbDir(a) ? -1 : 1)
         : k === "name" ? byName(a, b) * dir : (val(a) - val(b)) * dir || byName(a, b)));
       return hit;
     };
@@ -116,9 +143,9 @@ export function browseFiles(title, src, note = "") {
       const entries = shown();
       $("[data-rows]").innerHTML = entries.map((e) => {
         const p = fbJoin(st.cwd, e.name);
-        return `<tr class="${p === st.sel ? "sel" : ""}" data-path="${esc(p)}" data-kind="${e.kind}">
-          <td class="fb-name">${FB_ICON[e.kind] || FB_ICON.o}<span>${esc(e.name)}</span>${e.kind === "l" ? `<span class="muted"> → ${esc(e.link)}</span>` : ""}</td>
-          <td class="num">${e.kind === "d" ? "" : sizeTxt(e.size)}</td><td>${when2(e.mtime)}</td><td class="mono">${fbMode(e)}</td></tr>`;
+        return `<tr class="${p === st.sel || st.more.has(p) ? "sel" : ""}" data-path="${esc(p)}" data-kind="${fbDir(e) ? "d" : e.kind}"${src.write ? ' draggable="true"' : ""}>
+          <td class="fb-name">${fbDir(e) ? FB_ICON.d : FB_ICON[e.kind] || FB_ICON.o}<span>${esc(e.name)}</span>${e.kind === "l" ? `<span class="muted"> → ${esc(e.link)}</span>` : ""}</td>
+          <td class="num">${fbDir(e) ? "" : sizeTxt(e.size)}</td><td>${when2(e.mtime)}</td><td class="mono">${fbMode(e)}</td></tr>`;
       }).join("");
       dlg.querySelectorAll("[data-sort]").forEach((th) => {
         th.classList.toggle("on", th.dataset.sort === st.sort);
@@ -126,10 +153,11 @@ export function browseFiles(title, src, note = "") {
       });
       const all = loaded(st.cwd) || [];
       $("[data-msg]").textContent = !all.length ? "This folder is empty." : !entries.length ? "Nothing matches the filter." : "";
-      const files = all.filter((e) => e.kind !== "d");
+      const files = all.filter((e) => !fbDir(e));
       $("[data-status]").textContent = `${entries.length === all.length ? "" : `${entries.length} of `}${all.length} item${all.length === 1 ? "" : "s"}`
         + ` · ${all.length - files.length} folder${all.length - files.length === 1 ? "" : "s"}, ${files.length} file${files.length === 1 ? "" : "s"}`
         + ` (${sizeTxt(files.reduce((t, e) => t + (e.kind === "f" ? e.size : 0), 0))})`;
+      acts();
     };
     const crumbs = () => {
       const parts = st.cwd.split("/").filter(Boolean);
@@ -150,11 +178,11 @@ export function browseFiles(title, src, note = "") {
       if (how === "push" && path !== st.cwd) { st.back.push(st.cwd); st.fwd = []; }
       const from = st.cwd;
       st.cwd = path; st.filter = ""; $("[data-filter]").value = "";
-      st.sel = null;
+      st.sel = null; st.more.clear();
       closeView();
       crumbs();
       $("[data-rows]").innerHTML = "";
-      $("[data-msg]").textContent = cache.has(path) ? "" : "Reading the folder… (opening the disk takes a few seconds the first time)";
+      $("[data-msg]").textContent = cache.has(path) ? "" : (src.reading ?? "Reading the folder… (opening the disk takes a few seconds the first time)");
       try {
         await load(path);
         // The tree shows where this is: each folder above it open (and read).
@@ -175,7 +203,21 @@ export function browseFiles(title, src, note = "") {
         tree();
       }
     };
-    const closeView = () => { st.viewing = null; $("[data-view]").hidden = true; $("[data-view]").innerHTML = ""; };
+    let blobUrl = "";
+    const dropBlob = () => { if (blobUrl) URL.revokeObjectURL(blobUrl); blobUrl = ""; };
+    const closeView = () => { dropBlob(); st.viewing = null; $("[data-view]").hidden = true; $("[data-view]").innerHTML = ""; };
+    // The whole file (it fits: total <= max) as a blob: URL of its type, for <img>, <video>, <audio>.
+    const whole = async (url, buf, total, type) => {
+      let data = buf;
+      if (total > buf.length) {
+        const r = await fetch(`${url}&limit=${total}`, { credentials: "same-origin", headers: authHeaders() });
+        if (!r.ok) throw new Error(await r.text());
+        data = new Uint8Array(await r.arrayBuffer());
+      }
+      dropBlob();
+      blobUrl = URL.createObjectURL(new Blob([data], { type }));
+      return blobUrl;
+    };
     const view = async (path) => {
       st.viewing = path;
       const v = $("[data-view]");
@@ -196,20 +238,132 @@ export function browseFiles(title, src, note = "") {
       const total = Number(r.headers.get("X-File-Size") || buf.length);
       const binary = buf.slice(0, 8192).includes(0);
       const big = total > 64 * 1024 * 1024;
+      const type = fbMedia(path), kind = type.split("/")[0];
+      const fits = total <= (kind === "image" ? FB_IMAGE_MAX : FB_MEDIA_MAX);
       v.innerHTML = head(`<span class="muted">${sizeTxt(total)}</span><a href="${url}&download=1&limit=${64 * 1024 * 1024}">Download${big ? " (the first 64 MiB)" : ""}</a>`)
-        + `<div class="fb-vbody">${binary ? '<p class="muted">A binary file: no preview.</p>'
+        + `<div class="fb-vbody">${type && fits ? (kind === "image" ? '<p class="muted">reading…</p>'
+            : `<p><button type="button" class="btn" data-play>▶ Play</button> <span class="muted">reads all ${sizeTxt(total)}</span></p>`)
+          : type ? `<p class="muted">Too big for a preview (over ${sizeTxt(kind === "image" ? FB_IMAGE_MAX : FB_MEDIA_MAX)}).</p>`
+          : binary ? '<p class="muted">A binary file: no preview.</p>'
           : `<pre>${esc(new TextDecoder().decode(buf))}${total > buf.length ? "\n… (the first 256 KiB)" : ""}</pre>`}</div>`;
+      if (!type || !fits) return;
+      const body = v.querySelector(".fb-vbody");
+      const show = async () => {
+        try {
+          const src = await whole(url, buf, total, type);
+          if (st.viewing !== path) return;
+          body.innerHTML = kind === "image" ? `<div class="fb-media"><img alt="${esc(path.split("/").pop())}" src="${src}"></div>`
+            : `<div class="fb-media"><${kind} controls autoplay src="${src}"></${kind}></div>`;
+          body.querySelector("img")?.addEventListener("error", () => { body.innerHTML = '<p class="muted">This browser can\'t show this image.</p>'; });
+          body.querySelector("video, audio")?.addEventListener("error", () => { body.innerHTML = `<p class="muted">This browser can't play this ${kind}.</p>`; });
+        } catch (e) { if (st.viewing === path) body.innerHTML = `<p><span class="badge bad">error</span> ${esc(e.message)}</p>`; }
+      };
+      if (kind === "image") show();
+      else body.querySelector("[data-play]").addEventListener("click", (ev) => { ev.target.disabled = true; ev.target.textContent = "reading…"; show(); });
     };
     const activate = (tr) => {
       if (!tr) return;
       const p = tr.dataset.path;
       if (tr.dataset.kind === "d") go(p); else view(p);
     };
-    const select = (tr, preview = true) => {
+    const selName = () => (st.sel ? st.sel.split("/").pop() : "");
+    const acts = () => {
+      const some = $("[data-zipsome]");
+      if (some) {
+        const p = picked();
+        some.hidden = p.length < 2;
+        some.textContent = `Download ${p.length}`;
+        some.href = p.length < 2 ? "#" : `${API}${state.base}${src.zipSome(st.cwd, p.map((x) => x.split("/").pop()))}`;
+      }
+      if (!src.write) return;
+      const n = picked().length;
+      dlg.querySelectorAll('[data-wr="move"], [data-wr="delete"]').forEach((b) => { b.disabled = !n; });
+      $('[data-wr="rename"]').disabled = n !== 1;
+      $('[data-wr="delete"]').textContent = n > 1 ? `Delete ${n}` : "Delete";
+    };
+    // Changes one after another (an upload's, a move's, a delete's), until one fails or Cancel.
+    let stop = null;
+    const batch = async (items, doing, fn) => {
+      const ctl = (stop = new AbortController());
+      const btn = $("[data-wrstop]");
+      btn.hidden = false;
+      let last = null;
+      try {
+        for (const [k, it] of items.entries()) {
+          if (ctl.signal.aborted) break;
+          last = (await fn(it, (what) => say(`${what}${items.length > 1 ? ` (${k + 1} of ${items.length})` : ""}`), ctl.signal)) ?? last;
+        }
+      } catch (e) {
+        if (!ctl.signal.aborted) toast(`${doing}: ${e.message}`, true);
+      } finally {
+        btn.hidden = true;
+        stop = null;
+        say("");
+      }
+      return last;
+    };
+    const moveInto = async (paths, into) => {
+      const from = st.cwd;
+      paths = paths.filter((p) => fbParent(p) !== into && p !== into && !into.startsWith(`${p}/`));
+      if (!paths.length) return;
+      await batch(paths, "move", (p, tell) => { tell(`moving ${p.split("/").pop()}…`); return src.write.move(p, into); });
+      cache.delete(into);
+      cache.delete(from);             // read again when it's next shown, if not now
+      if (paths.includes(st.viewing)) closeView();
+      if (st.cwd === from) await changed(null);
+    };
+    // A change made: the folder read again, the tree too; `pick` selected after.
+    const changed = async (pick = null) => {
+      cache.delete(st.cwd);
+      [...cache.keys()].filter((k) => k.startsWith(st.cwd === "/" ? "/" : `${st.cwd}/`)).forEach((k) => cache.delete(k));
+      try { await load(st.cwd); } catch (e) { $("[data-msg]").innerHTML = `<span class="badge bad">error</span> ${esc(e.message)}`; }
+      st.sel = pick; st.more.clear();
+      tree(); list(); acts();
+      $("[data-list] tr.sel")?.scrollIntoView({ block: "nearest" });
+    };
+    const say = (t) => { const el = $("[data-wrsay]"); if (el) el.textContent = t; };
+    const ask = (title, label, value, submit) => dialog(title, `<label class="fld"><span>${esc(label)}</span>
+      <input class="text" name="v" value="${esc(value)}" autocomplete="off" spellcheck="false" required></label>`, { submit })
+      .then((r) => (r ? String(r.v || "").trim() : ""));
+    const upload = async (files) => {
+      if (!src.write || !files?.length) return;
+      const into = st.cwd;
+      const last = await batch([...files], "upload", async (f, tell, signal) => {
+        const sending = (pct, onDevice) => tell(onDevice ? `putting ${f.name} on the device: ${pct}%`
+          : pct < 100 ? `sending ${f.name}: ${pct}%` : `putting ${f.name} on the device…`);
+        sending(0);
+        try {
+          return await src.write.upload(into, f, false, sending, signal);
+        } catch (e) {
+          if (!/is there already/.test(e.message)) throw e;
+          const ok = await dialog(`Replace ${f.name}?`, `<p>${esc(f.name)} is in ${esc(into)} already: it's replaced by the one sent.</p>`, { submit: "Replace" });
+          return ok ? src.write.upload(into, f, true, sending, signal) : null;
+        }
+      });
+      cache.delete(into);
+      if (st.cwd === into) await changed(last);
+    };
+    // how: "" one row; "add" (Ctrl or ⌘) one more, or one less; "range" (Shift) from the last one.
+    const select = (tr, preview = true, how = "") => {
       if (!tr) return;
-      st.sel = tr.dataset.path;
-      dlg.querySelectorAll("[data-rows] tr.sel").forEach((x) => x.classList.remove("sel"));
-      tr.classList.add("sel");
+      const p = tr.dataset.path;
+      if (how === "add" && src.write) {
+        if (st.sel) st.more.add(st.sel);
+        if (st.more.has(p)) { st.more.delete(p); st.sel = [...st.more].pop() || null; st.more.delete(st.sel); }
+        else st.sel = p;
+        preview = false;
+      } else if (how === "range" && src.write && st.sel) {
+        const rows = [...dlg.querySelectorAll("[data-rows] tr")].map((r) => r.dataset.path);
+        const [a, b] = [rows.indexOf(st.sel), rows.indexOf(p)].sort((x, y) => x - y);
+        rows.slice(a, b + 1).forEach((x) => st.more.add(x));
+        st.sel = p;
+        preview = false;
+      } else {
+        st.more.clear();
+        st.sel = p;
+      }
+      acts();
+      dlg.querySelectorAll("[data-rows] tr").forEach((x) => x.classList.toggle("sel", x.dataset.path === st.sel || st.more.has(x.dataset.path)));
       tr.scrollIntoView({ block: "nearest" });
       if (preview && tr.dataset.kind !== "d") view(st.sel);
     };
@@ -240,9 +394,75 @@ export function browseFiles(title, src, note = "") {
         if (st.sort === th.dataset.sort) st.asc = !st.asc; else { st.sort = th.dataset.sort; st.asc = th.dataset.sort === "name"; }
         list(); return;
       }
+      const wr = t.closest("[data-wr]");
+      if (wr && src.write && !wr.disabled) {
+        (async () => {
+          try {
+            if (wr.dataset.wr === "mkdir") {
+              const name = await ask("New folder", `In ${st.cwd}`, "", "Make");
+              if (name) await changed(await src.write.mkdir(fbJoin(st.cwd, name)));
+            } else if (wr.dataset.wr === "rename" && st.sel) {
+              const name = await ask(`Rename ${selName()}`, "New name", selName(), "Rename");
+              if (name && name !== selName()) { const was = st.sel; await changed(await src.write.rename(was, name)); if (st.viewing === was) closeView(); }
+            } else if (wr.dataset.wr === "move" && st.sel) {
+              const paths = picked();
+              const into = await ask(`Move ${paths.length > 1 ? `${paths.length} items` : selName()}`, "Into the folder", st.cwd, "Move");
+              if (into) await moveInto(paths, into.startsWith("/") ? into.replace(/\/+$/, "") || "/" : fbJoin(st.cwd, into));
+            } else if (wr.dataset.wr === "delete" && st.sel) {
+              const paths = picked(), from = st.cwd;
+              await batch(paths, "delete", (p, tell) => { tell(`deleting ${p.split("/").pop()}…`); return src.write.remove(p); });
+              if (paths.includes(st.viewing)) closeView();
+              cache.delete(from);
+              if (st.cwd === from) await changed(null);
+            }
+          } catch (e) { say(""); toast(e.message, true); }
+        })();
+        return;
+      }
       const tr = t.closest("[data-rows] tr");
-      if (tr) select(tr);
+      if (tr) select(tr, true, ev.ctrlKey || ev.metaKey ? "add" : ev.shiftKey ? "range" : "");
     });
+    if (src.write) {
+      $("[data-upload]").addEventListener("change", (ev) => { const fs = [...ev.target.files]; ev.target.value = ""; upload(fs); });
+      $("[data-wrstop]").addEventListener("click", () => stop?.abort());
+      const lst = $("[data-list]");
+      const MOVING = "application/x-wjtest-paths";
+      // A folder a move can go into: a folder's row in the list, or one in the tree.
+      const target = (ev) => {
+        const t = ev.target.closest?.('[data-rows] tr[data-kind="d"], [data-tpath]');
+        return t ? (t.dataset.path || t.dataset.tpath) : null;
+      };
+      const mark = (el) => {
+        dlg.querySelectorAll(".fb-into").forEach((x) => { if (x !== el) x.classList.remove("fb-into"); });
+        el?.classList.add("fb-into");
+      };
+      dlg.addEventListener("dragstart", (ev) => {
+        const tr = ev.target.closest?.("[data-rows] tr");
+        if (!tr) return;
+        if (!picked().includes(tr.dataset.path)) select(tr, false);
+        ev.dataTransfer.setData(MOVING, JSON.stringify(picked()));
+        ev.dataTransfer.effectAllowed = "move";
+      });
+      dlg.addEventListener("dragover", (ev) => {
+        const types = ev.dataTransfer?.types || [];
+        if (types.includes(MOVING)) {
+          const into = target(ev);
+          if (into) { ev.preventDefault(); ev.dataTransfer.dropEffect = "move"; }
+          mark(into ? ev.target.closest('[data-rows] tr, [data-tpath]') : null);
+        } else if (types.includes("Files") && lst.contains(ev.target)) { ev.preventDefault(); lst.classList.add("fb-drop"); }
+      });
+      dlg.addEventListener("dragleave", (ev) => { if (!lst.contains(ev.relatedTarget)) lst.classList.remove("fb-drop"); });
+      dlg.addEventListener("dragend", () => mark(null));
+      dlg.addEventListener("drop", (ev) => {
+        lst.classList.remove("fb-drop");
+        mark(null);
+        const moving = ev.dataTransfer.getData(MOVING);
+        if (moving) {
+          const into = target(ev);
+          if (into) { ev.preventDefault(); moveInto(JSON.parse(moving), into); }
+        } else if (lst.contains(ev.target) && ev.dataTransfer.files?.length) { ev.preventDefault(); upload(ev.dataTransfer.files); }
+      });
+    }
     dlg.addEventListener("dblclick", (ev) => {
       const tr = ev.target.closest("[data-rows] tr");
       if (tr) activate(tr);
@@ -255,6 +475,15 @@ export function browseFiles(title, src, note = "") {
       if (ev.altKey && ev.key === "ArrowLeft") { ev.preventDefault(); $('[data-nav="back"]').click(); return; }
       if (ev.altKey && ev.key === "ArrowRight") { ev.preventDefault(); $('[data-nav="fwd"]').click(); return; }
       if (ev.key === "Escape" && st.viewing) { ev.preventDefault(); closeView(); return; }   // not the dialog
+      if (ev.key === "F2" && src.write && picked().length === 1 && !inFilter) { ev.preventDefault(); $('[data-wr="rename"]').click(); return; }
+      if (ev.key === "a" && (ev.ctrlKey || ev.metaKey) && src.write && !inFilter && !ev.target.matches("input, textarea")) {
+        ev.preventDefault();
+        const rows = [...dlg.querySelectorAll("[data-rows] tr")];
+        rows.forEach((r) => st.more.add(r.dataset.path));
+        st.sel = st.sel || rows[0]?.dataset.path || null;
+        list();
+        return;
+      }
       if (inFilter && ev.key !== "ArrowDown" && ev.key !== "Enter") return;
       const rows = [...dlg.querySelectorAll("[data-rows] tr")];
       const i = rows.findIndex((r) => r.dataset.path === st.sel);
@@ -271,7 +500,7 @@ export function browseFiles(title, src, note = "") {
       }
     });
     crumbs();
-    go("/", "none");
+    go(src.start || "/", "none");
     $("[data-list]").focus();
   } });
 }
@@ -469,7 +698,9 @@ export function fitNav() {
   const nav = document.getElementById("mainnav");
   const more = document.getElementById("navmore");
   if (!nav || !more) return;
-  const links = [...nav.querySelectorAll(":scope > a[data-p]")].filter((a) => a.style.display !== "none");
+  const links = [...nav.querySelectorAll(":scope > a[data-p]:not(#startbtn)")].filter((a) => a.style.display !== "none");
+  // The order they give way in: data-spill's (the Lab first); the first page (Machines) never.
+  const yielding = links.filter((a) => a.dataset.spill).sort((a, b) => a.dataset.spill - b.dataset.spill);
   const btn = more.querySelector(".navmorebtn");
   const label = () => {          // More, or the page shown when it's in there
     const on = links.find((a) => a.classList.contains("spill") && a.classList.contains("on"));
@@ -496,18 +727,17 @@ export function fitNav() {
   more.hidden = true;
   label();
   const over = () => nav.scrollWidth > nav.clientWidth + 1;
-  // Not room for them all: the labels go first, from the end (the page shown keeps its own
+  // Not room for them all: the labels go first, in that order (the page shown keeps its own
   // longest), each page's icon staying; then, still not room, pages go into More.
   if (over()) {
-    const order = [...links].reverse().sort((a, b) => a.classList.contains("on") - b.classList.contains("on"));
+    const order = [...yielding, ...links.filter((a) => !a.dataset.spill)].sort((a, b) => a.classList.contains("on") - b.classList.contains("on"));
     for (const a of order) { if (!over()) break; bare(a, true); }
   }
   if (over()) {
     iconly = true;
     more.hidden = false;
     label();
-    // The first page (VMs) always stays in sight.
-    for (let k = links.length - 1; k > 0 && over(); k--) { links[k].classList.add("spill"); label(); }
+    for (const a of yielding) { if (!over()) break; a.classList.add("spill"); label(); }
   }
   more.querySelector(".menuitems").innerHTML = links.filter((a) => a.classList.contains("spill")).map((a) =>
     `<a href="${esc(a.getAttribute("href"))}" class="${a.classList.contains("on") ? "on" : ""}">${navIco(a)}${esc(navName(a))}${

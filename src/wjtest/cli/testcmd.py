@@ -8,7 +8,9 @@ or, with none of these, the ones picked from [targets]'s list (in a terminal: pi
 alias, <env>@<target>, docker:<name>; a machine, an environment on one, a target by what it
 needs, vm:<name>. Containers go first, side by side (built, then checked in a session each:
 providers/container.py); then the machines one after another, each on a fresh lease (lease,
-deploy, check, release). Everything goes into one run folder: a summary.md, and the report.
+deploy, check, release); then the Android devices (mobile/projectapp.py: the APK built once,
+each device started for its check and stopped). Everything goes into one run folder: a
+summary.md, and the report.
 
 wjtest check <ref> is the checks alone, on a held instance (after wjtest deploy <ref>).
 """
@@ -44,13 +46,13 @@ def repeat_count(text: str) -> int:
     return n
 
 def parse(argv: list[str]) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="wjtest test", description="The project's checks on its targets: "
+    p = util.Parser(prog="wjtest test", description="The project's checks on its targets: "
                                 "[targets]'s containers and machines, or the ones named.")
     p.add_argument("targets", nargs="*", help="containers or machines (docker:<name>, vm:<name> to say which)")
     kind = p.add_mutually_exclusive_group()
     kind.add_argument("--all", action="store_true", help="every target of [targets] (without it: pick them from a list)")
     kind.add_argument("--containers", action="store_true", help="all the containers of [targets]")
-    kind.add_argument("--vms", action="store_true", help="all the machines of [targets] (VMs, real computers, nodes')")
+    kind.add_argument("--vms", action="store_true", help="all the machines of [targets] (VMs, real computers, nodes') and its Android devices")
     p.add_argument("--only", default=config.env("ONLY") or "", help="only these checks, e.g. C1,C4")
     p.add_argument("--repeat", type=repeat_count, default=1, metavar="N",
                    help="run the checks N times on each target: a flaky check shows as passed k of N")
@@ -59,7 +61,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--keep-failed", action="store_true", help="machines: keep the lease of one that failed")
     p.add_argument("--emulated", action="store_true",
                    help="machines: also those the host would emulate (another CPU: many times slower)")
-    p.add_argument("--node", metavar="NAME", help="machines: run every one on this computer (`local`: this one)")
+    p.add_argument("--node", metavar="NAME",
+                   help="machines and Android devices: run every one on this computer (`local`: this one)")
     p.add_argument("--auto", action="store_true", default=None,
                    help="machines: place each plain machine name on the first computer in the preferred order "
                         "that can run it (wjtest where shows the choice)")
@@ -101,7 +104,8 @@ def split_targets(names: list[str], proj: Project, layout: config.Layout) -> tup
             else:
                 vms.append(n)
         return containers, vms
-    containers, vms = container.project_containers(proj), tg.project_targets(proj)
+    from ..mobile import projectapp
+    containers, vms = container.project_containers(proj), [*tg.project_targets(proj), *projectapp.project_devices(proj)]
     if not containers and not vms:
         containers = [t for t in container.built_targets() if container.has_desktop(t)]
     return containers, vms
@@ -141,7 +145,7 @@ def project_local_allowed(proj: Project) -> bool:
     return local_allowed(proj)
 
 
-def pick(proj: Project, layout: config.Layout) -> tuple[list[str], list] | None:
+def pick(proj: Project, layout: config.Layout, node: str | None = None) -> tuple[list[str], list] | None:
     """`wjtest test` with nothing named: [targets] as `wjtest targets` shows them, numbered, and
     the ones to test asked for ((containers, machines); None: none picked). Not at a terminal, it
     says what to give instead of guessing: testing them all can take hours."""
@@ -149,8 +153,17 @@ def pick(proj: Project, layout: config.Layout) -> tuple[list[str], list] | None:
     if not proj.section("targets"):
         return split_targets([], proj, layout)          # no [targets]: the containers built here, as always
     items, _ = machinecmds.target_items(proj, layout)
+    if node:                                    # the devices where --node puts them
+        from ..mobile import projectapp
+        items = [(projectapp.target_row(d := projectapp.on_node(t, node, layout), layout, proj), d) if r["kind"] == "device"
+                 else (r, t) for r, t in items]
     if not project_local_allowed(proj):         # [targets] local = false: its containers aren't offered
         items = [(r, t) for r, t in items if r["kind"] != "container"]
+    if not proj.checks_dir:                     # no checks: only its devices can be tested (their [check.android])
+        offered = items
+        items = [(r, t) for r, t in items if r["kind"] == "device"]
+        if offered and not items:
+            ui.die(f"no [checks] dir in {proj.root / 'wjtest.toml'}: wjtest test runs the project's checks (docs/checks.md)")
     if not items:
         return [], []
     if not interactive():
@@ -185,10 +198,8 @@ def run(argv: list[str], layout: config.Layout, hold, hold_instance, local: bool
     proj = project.need()
     if a.targets and a.all:
         ui.die("name the targets, or --all for every one: not both", ui.USAGE)
-    if not proj.checks_dir:
-        ui.die(f"no [checks] dir in {proj.root / 'wjtest.toml'}: wjtest test runs the project's checks (docs/checks.md)")
     if not a.targets and not (a.all or a.containers or a.vms):
-        picked = pick(proj, layout)
+        picked = pick(proj, layout, a.node)
         if picked is None:
             return 0
         containers, vms = picked
@@ -198,9 +209,16 @@ def run(argv: list[str], layout: config.Layout, hold, hold_instance, local: bool
         containers = []
     if a.containers:
         vms = []
+    from ..mobile import projectapp
+    devices = [v for v in vms if projectapp.looks_like(v)]
+    vms = [v for v in vms if not projectapp.looks_like(v)]
+    if a.node:
+        devices = [projectapp.on_node(d, a.node, layout) for d in devices]
+    if (containers or vms) and not proj.checks_dir:
+        ui.die(f"no [checks] dir in {proj.root / 'wjtest.toml'}: wjtest test runs the project's checks (docs/checks.md)")
     if containers:
         project.refuse_local(proj, f"testing in containers ({', '.join(map(str, containers))})")
-    if not containers and not vms:
+    if not containers and not vms and not devices:
         what = "containers" if a.containers else "machines" if a.vms else "targets"
         ui.die(f"no {what} to test: list them in [targets] of {proj.root / 'wjtest.toml'} "
                "(containers = [...], vms = [...]), or name them: wjtest test <target>... "
@@ -217,18 +235,18 @@ def run(argv: list[str], layout: config.Layout, hold, hold_instance, local: bool
     # On the UI's Activity page as a run of its own: what this terminal shows, live, and the
     # report. Its log is in a hidden folder of the run's (a folder with a log.txt is a target's to
     # the report); each machine's deploy and check are runs of their own as well.
-    names = [str(getattr(x, "label", x)) for x in [*containers, *vms]]
+    names = [str(getattr(x, "label", x)) for x in [*containers, *vms, *devices]]
     label = f"{proj.name} test"
     with runcore.recorded(layout, label, {"kind": "test", "name": names[0] if len(names) == 1 else f"{len(names)} targets",
                                           "targets": names}, out / ".console", label=label, project=proj.name,
                           command=" ".join(["wjtest test", *argv]) if argv else f"wjtest test {' '.join(names)}",
                           nest=True) as rec:
-        rec.rc = _test(a, proj, layout, containers, vms, hold, hold_instance, run_id, out, rec.fields)
+        rec.rc = _test(a, proj, layout, containers, vms, hold, hold_instance, run_id, out, rec.fields, devices)
     return rec.rc
 
 
 def _test(a, proj: Project, layout: config.Layout, containers: list, vms: list, hold, hold_instance,
-          run_id: str, out: Path, record: dict | None = None) -> int:
+          run_id: str, out: Path, record: dict | None = None, devices: list | None = None) -> int:
     from ..containers import envs
     from ..providers import container
     t0 = time.time()
@@ -246,6 +264,9 @@ def _test(a, proj: Project, layout: config.Layout, containers: list, vms: list, 
             ui.heading("machines")
         machine_rows = check_machines(proj, layout, list(dict.fromkeys(vms)), a.only, a.keep_failed, hold_instance,
                                       run_id, out, emulated=a.emulated, node=a.node, auto=a.auto, repeat=a.repeat)
+    if devices:
+        from ..mobile import projectapp
+        machine_rows += projectapp.test_devices(proj, layout, list(dict.fromkeys(devices)), run_id, out, a.keep_failed)
     return finish(proj, run_id, out, done, machine_rows, t0, record)
 
 
@@ -270,7 +291,7 @@ def finish(proj: Project, run_id: str, out: Path, containers: list[dict], machin
     for r in machine_rows:
         net = network_line(out / r["report"].rsplit("/", 1)[0] / "network.json") if r["report"] else ""
         rep = f"[{r['report']}]({r['report']})" if r["report"] else ""
-        lines.append(f"| {r['name']} | machine | {r['result']} | {r['checks']} | {net} | {r['minutes']} | {rep} |")
+        lines.append(f"| {r['name']} | {r.get('kind', 'machine')} | {r['result']} | {r['checks']} | {net} | {r['minutes']} | {rep} |")
         why = (r["data"].get("why") or "").strip().splitlines()
         shown.append((r["name"], r["result"], r["checks"] or (why[0][:100] if why else ""), r["minutes"]))
     for name, result, cnt, mins in shown:

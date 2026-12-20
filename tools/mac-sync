@@ -19,10 +19,11 @@ rsync_remote=/opt/homebrew/bin/rsync
 cd "$repo"
 ssh "${ssh_opts[@]}" "$mac" "mkdir -p '$dir'"
 # Tracked and untracked-but-not-ignored files, removing ones gone from here; .git too, so
-# git status and diff work there.
+# git status and diff work there. Folders' times aren't set (-O): a node running from the
+# checkout owns some of its folders (__pycache__, ones it made), which only their owner may touch.
 git ls-files -co --exclude-standard -z |
-    rsync -a --from0 --files-from=- --rsync-path="$rsync_remote" -e "ssh ${ssh_opts[*]}" ./ "$mac:$dir/"
-rsync -a --delete --rsync-path="$rsync_remote" -e "ssh ${ssh_opts[*]}" .git/ "$mac:$dir/.git/"
+    rsync -aO --from0 --files-from=- --rsync-path="$rsync_remote" -e "ssh ${ssh_opts[*]}" ./ "$mac:$dir/"
+rsync -aO --delete --rsync-path="$rsync_remote" -e "ssh ${ssh_opts[*]}" .git/ "$mac:$dir/.git/"
 
 if [ $# -gt 0 ]; then
     cmd=$(printf '%q ' "$@")

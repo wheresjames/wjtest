@@ -1,5 +1,5 @@
 // wjtest's web UI: The lab's activity, for the header. (ui/app.js loads the modules.)
-import { $main, API, wsUrl, state, vncColours } from "./core.js";
+import { $main, wsUrl, state, vncColours } from "./core.js";
 import { api, esc } from "./helpers.js";
 import { fullTitle, popKey, SCREEN_ICONS, screenChan, screenFull, screenKey, setPopKey } from "./screentools.js";
 import { hubSideCounts, hubSideRefresh } from "./machines.js";

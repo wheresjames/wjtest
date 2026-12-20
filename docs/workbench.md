@@ -149,7 +149,7 @@ wjtest disk export debian-13-xfce with-fix -o fix.qcow2 --compress   # one stand
 - **Files:** a listing, or a file's contents. The UI's file browser does the same (**Browse
   files** on any disk, image or running container) and downloads the folder shown as a
   `.zip`. The first listing of a disk takes a couple of seconds; wjtestd keeps the disk open
-  for a few minutes so the next ones are quick.
+  for a few minutes so later listings are fast.
 - **Diff:** files added, changed and removed, packages added, removed and upgraded, and
   where the added space went. It runs as a job: about 20 seconds for a layer against its
   parent, about a minute between unrelated disks.
@@ -172,4 +172,4 @@ On a node used by several people:
 - A VM's disk is its owner's to look into; layers are everyone's to read.
 - Paired computers without control can keep at most 3 VMs and 50 GiB of kept VMs and saved
   layers, unless the node sets other limits (Settings › System › Limits, or per computer on
-  Settings › Access).
+  Lab).

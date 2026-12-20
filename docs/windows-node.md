@@ -124,7 +124,7 @@ New-NetFirewallHyperVRule -Name wjtest -DisplayName wjtest -Direction Inbound `
     -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 7311,7312
 ```
 
-7311 is the node's network port, 7312 the pairing port (open while remote access is on). Use the configured ones if they were changed. `node install` prints this command, and
+7311 is the node's network port, 7312 the pairing port (open while it's visible or a pairing code waits). Use the configured ones if they were changed. `node install` prints this command, and
 `wjtest doctor` on the node checks that a rule covers both.
 
 ## 5. Starting at boot
@@ -151,9 +151,10 @@ and the node answers within about a minute.
 
 ## 6. Pairing
 
-On the controlling computer, `wjtest pair <the Windows computer's name>` (or Settings › Remote computers ›
-Add a computer), as for any node. Then allow it in the distribution, with the prefix
-`node install` printed, once the codes match:
+Make the node visible in the distribution (`share visible`, with the prefix `node install`
+printed). On the controlling computer, `wjtest pair <the Windows computer's name>` (or Lab ›
+Add a computer), as for any node: a scan may not reach a node inside WSL, its address does. Then
+allow it in the distribution, once the codes match:
 
 ```sh
 sudo -u wjtest env WJTEST_HOME=/var/lib/wjtest XDG_CONFIG_HOME=/var/lib/wjtest/.config \

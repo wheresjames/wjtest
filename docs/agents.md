@@ -45,6 +45,8 @@ names with `--json`, under the same rules and limits, and gives back the same JS
   picture's pixels. It changes them to the screen's pixels itself.
 - **`wjtest_desktop`** starts a container desktop with an app on it and returns its ref
   (`container:<name>`).
+- **`wjtest_app`** installs an APK on an Android device, starts or stops an app, or reads the
+  device's log (see [Android devices](#android-devices)).
 - **`wjtest_find`, `wjtest_elements` and `wjtest_click` with `on`** find things on the screen
   without a picture (see [Screens](#screens)).
 - **`wjtest_compare`** shows what changed on a screen since its last picture: the share that
@@ -66,11 +68,11 @@ names with `--json`, under the same rules and limits, and gives back the same JS
 | Run commands, checks and tests | Stop or delete what it didn't make |
 | Use fresh VMs and containers, and their screens | Change machines, environments or aliases it didn't make |
 | Add machines, images, environments, aliases, recipes and pack repositories of its own | Keep a VM with no time limit |
-| Stop and delete what it made | Use this computer's own screen, or physical machines |
-| Look at anything, and try any `--dry-run` | Change sharing, users, nodes or services, or use `--local` |
+| Stop and delete what it made | Use this computer's own screen, physical machines or phones |
+| Look at anything, and try any `--dry-run` | Change sharing, users, nodes, phones or services, or use `--local` |
 
-An agent may have **3 VMs and 3 containers at once, for 2 hours each**. A fourth VM waits its
-turn until one of the three ends. wjtest ends them when the time is up. (Containers it started with Docker directly, and not through wjtest, aren't counted.)
+An agent may have **3 VMs and 3 containers at once, for 2 hours each**. Its Android devices
+count with its VMs. A fourth waits its turn until one of the three ends. wjtest ends them when the time is up. (Containers it started with Docker directly, and not through wjtest, aren't counted.)
 The user's own commands have no such limits.
 
 ### Changing that
@@ -83,15 +85,15 @@ The user runs these in a terminal. They're refused when an agent runs them.
 | `wjtest agent allow others --for 30m` | Allow something, here for 30 minutes |
 | `wjtest agent deny others` | Take it back |
 | `wjtest agent limits --vms 2 --containers 2 --hours 1` | Change the limits |
-| `wjtest agent cleanup` | End what agents have running: VMs, containers, kept runs, background commands. Machines, images and environments stay. An agent can run it too: it ends only its own. `--agent NAME`: one agent's. |
+| `wjtest agent cleanup` | End what agents have running: VMs, Android devices, containers, kept runs, background commands. Machines, images and environments stay. An agent can run it too: it ends only its own. `--agent NAME`: one agent's. |
 
 | Permission | Lets agents |
 |---|---|
 | `others` | Stop and delete VMs, containers, images, runs, layers and pack repositories they didn't make |
 | `change` | Change machines, images, environments, aliases, recipes and settings they didn't make |
-| `keep` | Keep VMs with no time limit, extend them, start kept ones |
-| `screen` | Use this computer's own screen, and physical machines |
-| `admin` | Sharing, nodes, users, services, setting up physical machines, `--local` |
+| `keep` | Keep VMs with no time limit, extend them, start kept ones; kept Android devices |
+| `screen` | Use this computer's own screen, physical machines and phones |
+| `admin` | Sharing, nodes, users, services, setting up physical machines, joining phones, `--local` |
 
 ### Asking the user
 
@@ -119,7 +121,7 @@ The request appears:
 
 The refusal names the request. The agent waits for the answer with `wjtest agent wait q-…`:
 exit status 0 means allowed, 77 refused, and 75 no answer yet. Over MCP, the server waits for
-the agent. Only the user can answer, never an agent, whatever it's allowed. A request that gets no
+the agent. Only the user can answer, never an agent, regardless of the agent's permissions. A request that gets no
 answer within 30 minutes expires.
 
 ### Allowing ahead of time
@@ -159,7 +161,7 @@ result also gets an `allowance_note`. Only the user can extend it: an agent can 
 ### A whole lab
 
 Allowances cover the nodes too. Agents working from this computer may do on every node it has
-**control** of (Settings › Access on the node) what is allowed on this computer: one place
+**control** of (the node's Lab) what is allowed on this computer: one place
 for the whole lab.
 
 ```
@@ -269,6 +271,35 @@ It's for `run`, `test`, `check`, `deploy`, `task`, `prepare`, `lease`, `machine 
 `vm create|update|setup|up|reset|tools`, `container build|setup|update|tools`, `image gc|push`,
 `blueprint verify` and `runs again`.
 
+## Android devices
+
+An agent starts an Android emulator device on a computer where that Android version is
+installed (`wjtest agent-info` lists the versions here and on each computer this one uses, the
+phones joined here and the kept devices), and uses it as it uses a VM:
+
+```sh
+wjtest lease android-35@host                  # prints its ref: host/<serial> (<computer>/android-35@host: another's)
+wjtest android install host/emulator-5600 app.apk
+wjtest android start host/emulator-5600 com.example.app
+wjtest shot host/emulator-5600 -o s.png       # click, type, key, find, elements and wait too
+wjtest android log host/emulator-5600 com.example.app
+wjtest release host/emulator-5600
+```
+
+Over MCP: `wjtest_lease`, the screen tools on its ref, and `wjtest_app` for its apps (`install`
+with `apk`, `start` and `stop` with `package`, `log`).
+
+| An agent may | It may not, unless the user allows it |
+|---|---|
+| Start emulator devices, use them, install apps, stop them | Stop or use a device it didn't start (`others`) |
+| Look at any device's screen, elements and log | Use a phone joined to the computer (`screen`): real hardware, as a physical machine is |
+| | Keep a device's state (`--kept`, `keep`), or forget a kept device it didn't make (`others`) |
+| | Join, change, pair or remove phones (`admin`) |
+
+Its devices count with its VMs (3 at once, 2 hours each), and `wjtest agent cleanup` ends them.
+Accepting Google's licence for the Android SDK is the user's alone ([Google's
+licence](mobile.md#googles-licence)).
+
 ## Running containers
 
 `wjtest container ps` lists wjtest's running containers (`--all`: stopped ones too), whose they
@@ -281,7 +312,7 @@ are, and how long they have left.
 | `wjtest shot <ref> [-o F]` | A picture of the screen. `--region X,Y,W,H`, `--window TITLE`: only part of it. `--scale F`, `--max-size N`: smaller |
 | `wjtest click <ref> X Y` | Click there. Also `--double`, `--right`, `--middle`, `--move`, `--drag X2 Y2`, `--scroll up\|down` |
 | `wjtest click <ref> --on TEXT [--role R]` | Click the element (or text) with TEXT in its name |
-| `wjtest type <ref> TEXT [--enter]` | Type text (as on a US keyboard). `--in-session`: typed by the desktop itself (xdotool), whatever its keyboard layout |
+| `wjtest type <ref> TEXT [--enter]` | Type text (as on a US keyboard). `--in-session`: typed by the desktop itself (xdotool), regardless of its keyboard layout |
 | `wjtest key <ref> KEY...` | Press keys: `return`, `ctrl+s`, `alt+f4` |
 | `wjtest windows <ref>` | The open windows: title, app, position and size |
 | `wjtest elements <ref> [--window T]` | Every button, field, menu and label (the accessibility tree), and where each is |

@@ -42,7 +42,7 @@ case "$KEY" in
   ssh-*|ecdsa-*) ;;
   *) rm -f "$tmp"; echo "wjtest: no key in this script (wjtest physical script prints it with one)" >&2; exit 1 ;;
 esac
-# The key alone, with our mark as its comment: a shell and nothing else, only from FROM.
+# The key alone, with wjtest's mark as its comment: a shell and nothing else, only from FROM.
 set -- $KEY
 opts="restrict,pty"
 if [ -n "$FROM" ] && [ "$FROM" != '@'FROM'@' ]; then

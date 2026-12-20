@@ -127,6 +127,18 @@ def test_jobs_are_infrastructure_only(daemon):
     asyncio.run(go())
 
 
+def test_an_apk_on_a_vm_device_is_gated_by_the_vms_engine(daemon, monkeypatch):
+    """android open --on vm:<machine> or android-35@vm:<machine>: the machine's engine decides;
+    a device on this computer: Physical."""
+    gated = []
+    monkeypatch.setattr(daemon, "engine_gate", lambda eid, remote: eid and gated.append(eid))
+    monkeypatch.setattr(daemon, "engine_of_name", lambda name: f"engine:{name}")
+    monkeypatch.setattr(daemon.jobs, "submit", lambda argv, **k: {"id": "j-1"})
+    for on in ("vm:debian-13-xfce", "android-35@vm:debian-13-xfce", "android-35@host/emulator-5600", "host"):
+        daemon.submit_command(["android", "open", "/tmp/app.apk", "--on", on], None, {})
+    assert gated == ["engine:debian-13-xfce", "engine:debian-13-xfce", "physical", "physical"]
+
+
 def test_lease_starts_and_discards_an_instance(daemon):
     fake_image(daemon.layout, "ubuntu-gnome")
 
@@ -140,6 +152,26 @@ def test_lease_starts_and_discards_an_instance(daemon):
             r = await (await c.delete(f"/api/v1/leases/{lease['id']}", headers=h)).json()
             j = await wait_job(c, h, r["jobs"][0])
             assert j["argv"] == ["vm", "discard", lease["ref"]]
+        finally:
+            await c.close()
+    asyncio.run(go())
+
+
+def test_a_lease_can_ask_for_more_memory_never_less(daemon):
+    fake_image(daemon.layout, "ubuntu-gnome")
+
+    async def go():
+        c, h = await client_for(daemon)
+        try:
+            for want, got in ((8192, 8192), (512, None)):
+                lease = await (await c.post("/api/v1/leases", json={"target": "qemu:ubuntu-gnome", "memory_mb": want},
+                                            headers=h)).json()
+                assert lease["info"].get("memory_mb") == got
+                await wait_job(c, h, lease["info"]["start_job"])
+                r = await (await c.delete(f"/api/v1/leases/{lease['id']}", headers=h)).json()
+                await wait_job(c, h, r["jobs"][0])
+            r = await c.post("/api/v1/leases", json={"target": "qemu:ubuntu-gnome", "memory_mb": "lots"}, headers=h)
+            assert r.status == 409
         finally:
             await c.close()
     asyncio.run(go())
@@ -280,7 +312,7 @@ def test_machines_say_when_they_were_last_used(daemon):
 def test_containers_say_when_they_were_last_used(daemon, monkeypatch):
     """Like machines: a container target's latest lease (a test run) or job orders and folds it."""
     from wjtest import util
-    monkeypatch.setattr(util, "engine", lambda: None)
+    monkeypatch.setattr(util, "engine", lambda any_mode=False: None)
     by = lambda: {t["target"]: t for t in daemon.containers()["targets"]}  # noqa: E731
     assert by()["debian-13-xfce"]["last_active"] is None
     lease, _ = daemon.leases.request("container:debian-13-xfce", "u", mem_mb=100, idle_s=None, max_s=None)
@@ -294,6 +326,16 @@ def test_containers_say_when_they_were_last_used(daemon, monkeypatch):
     assert by()["debian-13-xfce"]["last_active"] == 3100.0
 
 
+def test_dockers_images_are_listed_while_it_is_turned_off(daemon, monkeypatch):
+    """Turned off, Docker's page still shows its images (nothing starts on them: engine_gate)."""
+    from wjtest import config, util
+    config.set_setting("engines", "docker", "off")
+    asked = []
+    monkeypatch.setattr(util, "engine", lambda any_mode=False: asked.append(any_mode))
+    daemon.containers()
+    assert asked == [True]
+
+
 def test_a_failed_image_listing_keeps_the_last_good_one(daemon, monkeypatch):
     """While a build keeps the engine busy, one `docker images` that fails doesn't show a building
     target as not built yet (the Docker page's "being built" flickering)."""
@@ -301,7 +343,7 @@ def test_a_failed_image_listing_keeps_the_last_good_one(daemon, monkeypatch):
     import subprocess
     from wjtest import util
     from wjtest.providers import container
-    monkeypatch.setattr(util, "engine", lambda: "docker")
+    monkeypatch.setattr(util, "engine", lambda any_mode=False: "docker")
     for f in ("project_images", "dangling_images", "leftover_images"):
         monkeypatch.setattr(container, f, lambda *a, **k: [])
     monkeypatch.setattr(container, "layer_tree", lambda *a, **k: None)
@@ -678,7 +720,7 @@ def test_other_containers_are_listed_logged_browsed_and_started_and_stopped(daem
 
 
 def test_a_container_being_built_says_so(daemon, monkeypatch):
-    monkeypatch.setattr(server.util, "engine", lambda: None)            # no engine needed for this
+    monkeypatch.setattr(server.util, "engine", lambda any_mode=False: None)            # no engine needed for this
     daemon.store.save_job({"id": "j-0000bbbb", "argv": ["container", "build", "debian-13-i3"], "state": "running",
                            "title": "b", "user": "me", "refs": [], "locks": [], "rc": None, "created": 1.0,
                            "started": 1.0, "ended": None, "note": ""})
@@ -861,7 +903,7 @@ def test_counts_say_what_each_page_lists(daemon, monkeypatch):
     import types
 
     from wjtest import util
-    monkeypatch.setattr(util, "engine", lambda: "docker")
+    monkeypatch.setattr(util, "engine", lambda any_mode=False: "docker")
     out = {"ps": "wjtest-debian-13-xfce-a\n", "images": "wjtest-debian-13-xfce:latest\nwjtest-debian-13-i3:base\nnginx:latest\n"}
     monkeypatch.setattr(server.subprocess, "run", lambda cmd, **k: types.SimpleNamespace(stdout=out[cmd[1]], returncode=0))
     c = daemon.counts(False)
@@ -1107,3 +1149,19 @@ def test_the_docker_listing_is_kept_until_something_changes(daemon, monkeypatch)
         monkeypatch.setattr(server, "LISTING_STALE_S", 0)
         assert (await daemon.containers_now())["n"] == 6                     # too old: made first
     asyncio.run(go())
+
+
+def test_wjtests_vms_and_devices_are_measured_by_their_processes(daemon, monkeypatch):
+    """What wjtest's QEMU processes (of its data folder) and Android devices (their emulators'
+    process groups) hold, from one ps; another program's QEMU isn't wjtest's."""
+    import subprocess
+    from types import SimpleNamespace
+    from wjtest.mobile import android
+    root = str(daemon.layout.root)
+    out = (f"  100  2097152 /usr/bin/qemu-system-x86_64 -name a -drive file={root}/vms/a/disk.qcow2\n"
+           "  200  1048576 /usr/bin/qemu-system-x86_64 -drive file=/elsewhere/b.qcow2\n"
+           "  300   524288 /opt/sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64-headless -avd wjtest-35\n"
+           "  300   102400 /opt/sdk/emulator/crashpad_handler\n")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0, stdout=out))
+    monkeypatch.setattr(android, "host_devices", lambda layout=None: [{"pgid": 300}])
+    assert daemon.taken_mb() == {"vms": 2048, "devices": 612}

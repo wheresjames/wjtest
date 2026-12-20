@@ -3,8 +3,8 @@
 // (ui/app.js loads the modules; start.js draws them and handles their events.)
 import { esc } from "./helpers.js";
 import { listOf } from "./dockerparts.js";
+import { infoTip } from "./screentools.js";
 import { field } from "./workbench.js";
-import { startState } from "./startinput.js";
 
 export const OSES = [["linux", "Linux"], ["macos", "macOS"], ["windows", "Windows"]];
 const OS_TABS = [["all", "All"], ...OSES];
@@ -42,6 +42,7 @@ export function formFields(r) {
     f[`install_${os}`] = typeof inst === "object" && inst ? inst.file || "" : inst || "";
     f[`try_app_${os}`] = per((r.try || {}).app, os) || "";
   }
+  f.install_android = typeof (r.install || {}).android === "string" ? r.install.android : "";   // an APK's (no field: from the Plan or the run)
   const iw = (r.install || {}).windows;
   f.install_args_windows = typeof iw === "object" && iw ? iw.args || "" : "";
   f.setup_macos = oso.macos?.setup || "";
@@ -96,6 +97,7 @@ export function recipeKeys(o, base = {}) {
     else if (file) install[os] = file;
     else delete install[os];
   }
+  if (String(o.install_android || "").trim()) install.android = o.install_android.trim();
   if (Object.keys(install).length) out.install = install;
   const tr = { ...(base.try || {}) }, app = {};
   for (const [os] of OSES) if (String(o[`try_app_${os}`] || "").trim()) app[os] = o[`try_app_${os}`].trim();
@@ -148,10 +150,11 @@ export function runOptSums(o, picks, files = []) {
   const missing = !steps.length && !String(o.command || "").trim() && [...oses].some((k) => !String(cmds[k] || "").trim());
   const ts = listOf(String(o.toolsets || "").replace(/\s+/g, ","));
   const tsOs = OSES.filter(([k]) => String(o[`toolsets_${k}`] || "").trim()).map(([, t]) => t);
-  const run = [o.timeout && `${String(o.timeout).trim()} limit`, o.keep_failed && "keeps failed", listOf(o.images).length && `+${listOf(o.images).length} image${listOf(o.images).length === 1 ? "" : "s"}`,
+  const run = [o.timeout && `${String(o.timeout).trim()} limit`, o.keep ? "kept open" : o.keep_failed && "keeps failed", listOf(o.images).length && `+${listOf(o.images).length} image${listOf(o.images).length === 1 ? "" : "s"}`,
     o.dir && `in ${o.dir}`, o.submodules === false && "no submodules", o.lfs && "lfs", (o.needs_memory || o.needs_cpus) && "needs"].filter(Boolean);
   const apps = OSES.filter(([k]) => String(o[`try_app_${k}`] || "").trim()).map(([, t]) => t);
-  const tryOn = listOf(o.try_on || ""), inst = OSES.filter(([k]) => String(o[`install_${k}`] || "").trim()).map(([, t]) => t);
+  const tryOn = listOf(o.try_on || ""), inst = [...OSES.filter(([k]) => String(o[`install_${k}`] || "").trim()).map(([, t]) => t),
+    ...(String(o.install_android || "").trim() ? ["Android"] : [])];
   const tryish = apps.length || tryOn.length || inst.length || String(o.try_window || "").trim();
   return {
     build: steps.length ? [`${steps.length} step${steps.length === 1 ? "" : "s"}: ${steps.map((s) => s.name || "?").join(", ")}`, "set"]
@@ -239,7 +242,7 @@ export function runOptionsHtml(from, sec, tabs = {}, files = [], skip = [], lead
       ${pane("artifacts", `${field("Files to keep", `<input name="artifacts" value="${esc([from.artifacts || []].flat().join(", "))}" placeholder="build/*.so, dist/*.exe, *.tar.gz" autocomplete="off">`,
           "patterns, from the repository's folder, comma-separated; <code>**</code> for any depth")}
         <div class="two-in">${OSES.map(([k, t]) => field(`Installs on ${t}`, `<input name="install_${k}" value="${esc(from[`install_${k}`] || "")}" placeholder="${{ linux: "*.AppImage", windows: "*-setup.exe", macos: "*.dmg" }[k]}" autocomplete="off">`)).join("")}</div>
-        <p class="muted asmall">Which artifact Try it installs: a pattern; left empty, the system's first installer (.exe, .msi, .zip; .dmg, .pkg; .AppImage, .deb, .rpm, archives).</p>
+        <p class="muted asmall">Left empty: the first installer. ${infoTip("Which artifact Try it installs, as a pattern; left empty, the system's first installer (.exe, .msi, .zip; .dmg, .pkg; .AppImage, .deb, .rpm, archives).")}</p>
         ${field("Windows installer's switches", `<input name="install_args_windows" value="${esc(from.install_args_windows || "")}" placeholder="/S  (only for an .exe that isn't Inno Setup or NSIS)" autocomplete="off">`)}`)}
       ${pane("try", `${osTabs("try", at, OSES, Object.fromEntries(OSES.map(([k]) => [k, String(from[`try_app_${k}`] || "").trim()])))}
         ${OSES.map(([k, t]) => osPane("try", k, at, field(`The app on ${t}`, `<input name="try_app_${k}" value="${esc(from[`try_app_${k}`] || "")}" placeholder="${{ linux: "~/Applications/app/app  (left empty: the installer's launcher)", windows: "{programs}/App/app.exe", macos: "/Applications/App.app" }[k]}" autocomplete="off">`,
@@ -248,13 +251,13 @@ export function runOptionsHtml(from, sec, tabs = {}, files = [], skip = [], lead
           ${field("Its window's title", `<input name="try_window" value="${esc(from.try_window || "")}" placeholder="App" autocomplete="off">`, "waited for; left empty: still running is enough")}
           ${field("Wait", `<input name="try_wait" value="${esc(from.try_wait || "")}" placeholder="12s" autocomplete="off">`)}</div>
         ${field("Try on", `<input name="try_on" value="${esc(from.try_on || "")}" placeholder="the machines it built on, fresh" autocomplete="off">`, "machines, comma-separated: plain ones, so the installer has to bring what the app needs")}
-        <label class="opt"><input type="checkbox" name="try_screenshot"${from.try_screenshot !== false ? " checked" : ""}><span><strong>A screenshot</strong><br><small class="muted">of the desktop once it started, in the run's report</small></span></label>`)}
+        <label class="opt"><input type="checkbox" name="try_screenshot"${from.try_screenshot !== false ? " checked" : ""}><span><strong>A screenshot</strong></span></label>`)}
       ${pane("variables", `${field("Variables", `<textarea name="env" rows="5" data-code="shell" placeholder="NAME=value, one per line">${esc(envText)}</textarea>`)}
         ${field("Parameters", `<textarea name="params" rows="4" data-code="shell" placeholder="version=2.1.8">${esc(from.params || "")}</textarea>`, "NAME=value, one per line: {NAME} in the other fields (a ref of v{version}); also {os}, {arch}, {target}")}`)}
       ${pane("run", `${skip.includes("build") ? afterField : ""}<div class="two-in">${field("Time limit", `<input name="timeout" value="${esc(from.timeout || "")}" placeholder="30m" autocomplete="off">`, "per machine: 45m, 2h")}
           ${field("In the folder", `<input name="dir" value="${esc(from.dir || "")}" placeholder="packages/app" autocomplete="off">`, "where the commands start: a monorepo's package")}</div>
-        <label class="opt"><input type="checkbox" name="keep_failed"${from.keep_failed ? " checked" : ""}><span><strong>Keep a failed machine</strong><br>
-          <small class="muted">its container or VM stays, for a look; else it's removed as the others are</small></span></label>
+        <label class="opt"><input type="checkbox" name="keep"${from.keep ? " checked" : ""}><span><strong>Keep it open afterwards</strong> <small class="muted">24 hours</small></span></label>
+        <label class="opt"><input type="checkbox" name="keep_failed"${from.keep_failed ? " checked" : ""}><span><strong>Keep a failed machine</strong></span></label>
         <div class="row stchks"><label><input type="checkbox" name="submodules"${from.submodules !== false ? " checked" : ""}> Submodules</label>
           <label><input type="checkbox" name="lfs"${from.lfs ? " checked" : ""}> Large files (git lfs)</label></div>
         <div class="two-in">${field("Needs memory", `<input name="needs_memory" value="${esc(from.needs_memory || "")}" placeholder="8G" autocomplete="off">`)}

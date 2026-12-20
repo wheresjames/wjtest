@@ -1,9 +1,9 @@
 // wjtest's web UI: The workbench dialogs. (ui/app.js loads the modules.)
 import { API, link, state } from "./core.js";
 import { api, esc, pageTask, toast } from "./helpers.js";
-import { badge, btn, drawTask, followJob, gb, holdBtn, infoTip, taskEnd, taskStep } from "./screentools.js";
-import { act, streamLog, tabCtx } from "./runningtabs.js";
-import { kindTag, when } from "./views.js";
+import { badge, btn, drawTask, followJob, gb, holdBtn, infoTip, taskEnd, taskStep, warnTip } from "./screentools.js";
+import { streamLog, tabCtx } from "./runningtabs.js";
+import { kindTag } from "./views.js";
 import { below } from "./hardware.js";
 import { layerContents, layerPins, packagesHtml } from "./dashboard.js";
 import { addState } from "./addmachine.js";
@@ -124,12 +124,11 @@ function hwFormHtml(hw, vm, side = "") {
     <div class="hwgrid">${Object.entries(HW_PARTS).map(([k, [label, opts]]) => sel(k, label, opts, hw[k])).join("")}
       ${sel("firmware", "Firmware", fws, hw.firmware)}
       ${hw.network_supported ? sel("network", "Network access", HW_NETWORK, hw.network === false ? "off" : "on") : ""}</div>
-    <div class="hwfoot"><details class="hwmore"${hw.qemu_args ? " open" : ""}><summary>Extra QEMU arguments</summary>
+    <div class="hwfoot"><details class="hwmore"${hw.qemu_args ? " open" : ""}><summary>Extra QEMU arguments ${warnTip("Added to QEMU's command line as written. A mistake can stop the VM from starting.", "about these")}</summary>
       <input name="qemu_args" class="text mono" value="${esc(hw.qemu_args || "")}" placeholder="-device virtio-keyboard-pci" autocomplete="off" spellcheck="false">
-      <small class="muted">Added to QEMU's command line as written, for anything the settings above don't cover. A mistake can stop the VM from starting.</small></details>
+</details>
       <div class="hwrun"></div></div>
-    <p class="muted hwnote">For the machine's VMs from their next start. ${vm?.suspended ? "This VM is suspended: it resumes on the hardware it was saved with (discard its saved memory to start it on these). " : ""}Changing
-      the firmware or the disk of an installed system can stop it from booting.</p>`;
+    <p class="muted hwnote">For the machine's VMs from their next start. ${vm?.suspended ? "This VM is suspended: it resumes on the hardware it was saved with (discard its saved memory to start it on these). " : ""}${warnTip("Changing the firmware or the disk of an installed system can stop it from booting.", "about these")}</p>`;
 }
 // A macOS machine's (Virtualization.framework's): none of QEMU's parts, its network and sound only.
 function macHwFormHtml(hw, vm, side) {
@@ -202,7 +201,7 @@ export async function machineAliases(name) {
   try { hw = await machineHw(name); } catch (e) { toast(e.message, true); return; }
   const f = await dialog(`Aliases of ${name}`, `<div class="fld"><span>Aliases</span>
       <input name="ialiases" class="text" value="${esc((hw.aliases || []).join(" "))}" placeholder="e.g. work" autocomplete="off">
-      <small class="muted">Nicknames for ${esc(name)}, accepted wherever it's named (wjtest lease, run, ssh…): space or comma between them. A nickname means one thing: one given here leaves whatever had it (a Docker target too).</small></div>`, { submit: "Save" });
+      <small class="muted">Space or comma between them. ${infoTip("A nickname means one thing: one given here leaves whatever had it (a Docker target too).")}</small></div>`, { submit: "Save" });
   if (!f) return;
   try {
     const r = await api(`/machines/${encodeURIComponent(name)}`, { method: "PATCH", body: { aliases: (f.ialiases || "").split(/[\s,]+/).filter(Boolean) } });
@@ -216,8 +215,7 @@ export async function machineAppearance(name) {
   try { hw = await machineHw(name); } catch (e) { toast(e.message, true); return; }
   if (hw.console) { toast(`${name} has no desktop (console only)`, true); return; }
   const f = await dialog(`Appearance of ${name}`, `${appearanceFields(hw.theme, hw.background)}
-    <p class="muted">Its VMs take it as they start, and running ones at once. Set in the desktop's own settings, so a
-      VM keeps it; nothing in its images changes.</p>`, { submit: "Save" });
+    <p class="muted">Running VMs take it at once.</p>`, { submit: "Save" });
   if (!f) return;
   const v = { theme: f.aptheme || "", background: f.apsolid ? f.apbg : "picture" };
   try {
@@ -326,8 +324,7 @@ export async function netPane(i, el) {
         ${x.recordings.map((r) => `<tr><td class="mono">${esc(r.name)}</td><td class="num">${sizeTxt(r.size)}</td><td class="muted">${new Date(r.modified * 1000).toLocaleString()}</td>
           <td class="acts"><div class="row"><a href="${API}${state.base}${p}/recordings/${encodeURIComponent(r.name)}" download>Download</a>
           ${r.name === x.recording ? "" : holdBtn("Delete", { netdel: r.name, title: "Deletes this recording." })}</div></td></tr>`).join("")}</tbody></table>` : ""}
-      <p class="muted asmall" style="margin-top:12px">From the packets' headers as QEMU passes them on: what the guest sends is seen even when its network is blocked.
-        Names come from the guest's own DNS lookups. ${x.procs ? "Processes are traced inside the guest (bpftrace): who connected, who looked a name up. " : ""}Watching stops when the VM stops.</p>`;
+      <p class="muted asmall" style="margin-top:12px">${infoTip(`From the packets' headers as QEMU passes them on: what the guest sends is seen even when its network is blocked. Names come from the guest's own DNS lookups. ${x.procs ? "Processes are traced inside the guest (bpftrace): who connected, who looked a name up. " : ""}Watching stops when the VM stops.`)}</p>`;
     el.querySelectorAll("[data-netact]").forEach((b) => b.addEventListener("click", () => {
       if (b.dataset.netact === "unwatch") userStopped = true;
       if (b.dataset.netact === "watch") userStopped = false;
@@ -389,7 +386,7 @@ export async function toolsPane(i, el) {
       <li>Log in on its screen ${t.windows ? "and open an elevated PowerShell" : "as root (or a user with sudo), on a console or in a terminal"}. It needs its network (DHCP).</li>
       <li>Run the command: Copy it, or Type into screen and press Enter there.${canType ? "" : i.running ? ' <span class="muted">(Typing needs control of the screen.)</span>' : ""}</li></ol>
     ${commands}
-    <p class="muted asmall">It creates the <code>tester</code> user with wjtest's SSH key and sudo, and starts an SSH server: wjtest can then reach the VM (Terminal, <code>wjtest ssh</code>, <code>wjtest run</code>). The VM keeps running; this tab turns green when it's done.</p>`;
+    <p class="muted asmall">This tab turns green when it's done. ${infoTip("It creates the <code>tester</code> user with wjtest's SSH key and sudo, and starts an SSH server, for wjtest's terminal, SSH and runs. The VM keeps running.")}</p>`;
   const head = (cls, title, sub) => `<div class="thead">${badge(title, cls)}${sub ? `<span class="muted">${sub}</span>` : ""}<div class="spacer"></div>${btn("Check again", { tcheck: "1" })}</div>`;
   let body;
   if (t.status === "ok") {
@@ -626,13 +623,13 @@ export async function diskDetail(guest, id, tab = "") {
       ${field("Label", `<input name="dlabel" value="${esc(own.label || "")}" maxlength="80" placeholder="${esc(name(n))}" autocomplete="off">`, "shown beside its name here and on the Machines page")}
       <div class="fld"><span>Network</span><div class="seg" id="dnet">${[["inherit", `Inherit (${onOff(st.inherited.network)})`], ["on", "On"], ["off", "Off"]].map(([v, l]) =>
         `<label><input type="radio" name="dnet" value="${v}"${v === net ? " checked" : ""}>${esc(l)}</label>`).join("")}</div>
-        <small class="muted">For the VMs started on it and on what's saved on it, unless one of those says otherwise. Off: they reach neither this computer nor the network, only SSH. Inherited: ${esc(inh)}.</small></div>
+        <small class="muted">Inherited: ${esc(inh)}. ${infoTip("For the VMs started on it and on what's saved on it, unless one of those says otherwise. Off: they reach neither this computer nor the network, only SSH.")}</small></div>
       ${n.kind === "saved" ? `${field("Note", `<input name="dnote" value="${esc(n.note || "")}" maxlength="500" autocomplete="off">`)}
         ${field("Expires", `<input name="dexpires" type="date" value="${esc(n.expires || "")}">`, "after this date, Remove unused images deletes it if nothing uses it; empty: never")}` : ""}
       </div><div class="dfoot"><span class="muted">Changes apply from each VM's next start.</span><div class="spacer"></div><button type="button" class="primary" data-dsave="1">Save settings</button></div>`;
   } else if (st.in_force) {
     settings = `<table class="kv"><tbody><tr><th>Network</th><td>${onOff(st.in_force.network)} <span class="muted">· from ${esc(fromName(st.from?.network))}</span></td></tr></tbody></table>
-      <p class="muted">A VM takes its settings from the disks it stands on, else from its machine (its menu: Hardware…). Set them on ${chain.length ? go(chain[0]) : "the layer it stands on"}.</p>`;
+      <p class="muted">Set on ${chain.length ? go(chain[0]) : "the layer it stands on"}. ${infoTip("A VM takes its settings from the disks it stands on, else from its machine (its menu: Hardware…).")}</p>`;
   }
 
   const rec = x.record ? `<details><summary>Record</summary><pre class="log">${esc(JSON.stringify(x.record, null, 2))}</pre></details>` : "";

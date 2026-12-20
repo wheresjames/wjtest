@@ -1,0 +1,46 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:kmp-app-template` runs it from a terminal.
+description = "Kotlin Multiplatform app template: one source for Android and iOS; it builds the Android app and tries it on an Android 15 emulator"
+git = "https://github.com/Kotlin/KMP-App-Template"
+ref = "6b6d09e4f3f5e845116422d59b658791ed6149c6"
+on = ["docker:debian-13-xfce"]
+timeout = "60m"
+# Gradle through the project's wrapper, on the android-sdk toolset's SDK (it adds the platform the
+# app compiles against itself) and the distribution's JDK: the Android app only (its iOS app needs a
+# Mac). The app browses the Metropolitan Museum's collection, so the device needs the network.
+toolsets = ["git", "android-sdk"]
+
+[[steps]]
+name = "build"
+os = "linux"
+artifacts = ["androidApp/build/outputs/apk/debug/*.apk"]
+run = '''
+set -e
+chmod +x gradlew
+./gradlew --no-daemon :androidApp:assembleDebug
+ls -la androidApp/build/outputs/apk/debug
+'''
+
+[install]
+android = "*-debug.apk"
+
+[try]
+wait = "20s"
+
+[stages]
+try = ["android-35@vm:debian-13-xfce"]
+
+[example]
+title = "Kotlin Multiplatform app template"
+summary = "JetBrains' template for one app on Android and iOS: shared Kotlin code and a shared Compose Multiplatform UI, a museum's collection to browse (Ktor, Koin). Here its Android app; it needs the network."
+home = "https://github.com/Kotlin/KMP-App-Template"
+license = "Apache-2.0"
+makes = ["androidApp/build/outputs/apk/debug/androidApp-debug.apk, the Android app (debug build)"]
+try = "The try stage leaves a screenshot in the run's report: the collection's list, if the device reached the network. To use it: wjtest android lease android-35@vm:debian-13-xfce, then wjtest android install <ref> with the APK from the run's artifacts."
+
+[[example.targets]]
+label = "Built in Debian 13 (Docker), tried on Android 15 (emulator in a Debian 13 VM)"
+os = "android"
+on = "docker:debian-13-xfce"
+time = "about 3 min, and 1 min to try it"
+tried = "2026-12-16: built (2.9 min); on Android 15 it installed, started and showed the museum's collection"

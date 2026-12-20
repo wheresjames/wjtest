@@ -43,6 +43,35 @@ def test_an_update_is_staged_checked_switched_and_confirmed(tmp_path):
     assert [x["id"] for x in done] == [rec["id"]]
     assert not (tmp_path / "node" / "src" / f".wjtest-old-{rec['id']}").exists()
     assert nodeupdate.last(layout)["state"] == "up"
+    # Updated, the node has the sender's code: the same code id, the one its record names.
+    assert nodeupdate.code_id(node) == nodeupdate.code_id(sender) == rec["code"]
+
+
+def test_the_code_id_follows_the_code_not_the_version(tmp_path):
+    a, b = install_copy(tmp_path / "a"), install_copy(tmp_path / "b")
+    assert nodeupdate.code_id(a) == nodeupdate.code_id(b)
+    # Compiled files aren't code an update carries.
+    (b / "__pycache__").mkdir(exist_ok=True)
+    (b / "__pycache__" / "x.cpython-313.pyc").write_bytes(b"x")
+    assert nodeupdate.code_id(a) == nodeupdate.code_id(b)
+    # A file changed with the version the same: another code id.
+    f = b / "ui" / "app" / "settings.js"
+    f.write_text(f.read_text() + "\n// changed\n")
+    assert nodeupdate.code_id(a) != nodeupdate.code_id(b)
+    # PROJECT.txt is part of it too.
+    c = install_copy(tmp_path / "c")
+    (tmp_path / "c" / "PROJECT.txt").write_text("name  wjtest\nversion  1.0.1\n")
+    assert nodeupdate.code_id(a) != nodeupdate.code_id(c)
+
+
+def test_info_names_this_installs_code(daemon):  # noqa: F811
+    async def go():
+        c, h = await client_for(daemon)
+        try:
+            return (await (await c.get("/api/v1/info", headers=h)).json())["code"]
+        finally:
+            await c.close()
+    assert asyncio.run(go()) == nodeupdate.code_id()
 
 
 def test_a_new_daemon_that_doesnt_come_up_gets_the_old_code_back(tmp_path):

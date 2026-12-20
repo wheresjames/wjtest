@@ -141,7 +141,7 @@ def cli_context() -> dict[str, str]:
 def _here_project() -> dict[str, str]:
     """The project of the folder this command runs in: {"project": name}, or {}."""
     out = {}
-    with contextlib.suppress(Exception):     # ui.die on a broken wjtest.toml: not our concern here
+    with contextlib.suppress(Exception):     # ui.die on a broken wjtest.toml: not handled here
         from . import project
         p = project.find()
         root = p.root if p else None

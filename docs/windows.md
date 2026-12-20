@@ -25,7 +25,7 @@ and the tray. There are two ways to use a Windows computer with wjtest, and they
 
 ## Installing
 
-The install script does it all (see [Installing](installing.md#the-quick-way)):
+The install script does it all (see [Installing](installing.md#the-install-script)):
 
 ```powershell
 irm https://raw.githubusercontent.com/wheresjames/wjtest/master/tools/install.ps1 | iex
@@ -112,12 +112,15 @@ It makes:
 - a Scheduled Task that starts wjtestd as that account at boot, and again when it fails (after
   10 seconds) or is updated (at once), so `wjtest node update` works on it from another
   computer when the `wjtest` account may change wjtest's package folder;
-- a Windows Firewall rule for the node's ports (7311, and 7312 for pairing).
+- Windows Firewall rules for the node's ports (TCP 7311, and 7312 for pairing; UDP 7312 for
+  scans while it's visible).
 
-Other computers pair with it (`wjtest pair <this computer>`). Allow them here, still elevated:
+Other computers pair with it once it's visible (there: Lab › Add a computer, or `wjtest pair <this
+computer>`). Make it visible and allow them here, still elevated:
 
 ```powershell
 $env:WJTEST_HOME = "C:\ProgramData\wjtest"; $env:WJTEST_CONFIG = "C:\ProgramData\wjtest\config"
+wjtest share visible                # found by scans, requests to pair taken, for 10 minutes
 wjtest paired                       # requests waiting, with their codes
 wjtest paired allow <id> --control
 ```

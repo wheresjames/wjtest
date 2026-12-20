@@ -8,7 +8,7 @@ tray and the widget are part of it and start from it, so there's only one thing 
                      (what's missing?)  (QEMU, Docker, ...)       (all green)
 ```
 
-## The quick way
+## The install script
 
 An install script gets everything for the current user only: no root, nothing system-wide. Running it
 again upgrades.
@@ -258,7 +258,7 @@ wjtest widget install           # start it at login
 wjtest widget uninstall         # remove only that login entry
 ```
 
-A small panel on the desktop, handy on computers used for testing: who tests what on it, AI
+A small panel on the desktop, intended for computers used for testing: who tests what on it, AI
 agents at work, its load, and the other computers in use. It needs Qt for Python, as the tray
 does. See [The widget](web-ui.md#the-widget).
 

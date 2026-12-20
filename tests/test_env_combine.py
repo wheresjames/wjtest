@@ -43,6 +43,22 @@ def test_a_name_splits_one_way():
     assert envs.split("a+b@c@vm:win") == ("a+b@c", "vm:win")                   # the last @ starts the place
 
 
+def test_a_toolsets_version_beside_an_environment_replaces_its_own():
+    """a+cmake=3.31.*: the environment with that CMake (one it has takes the version, one it
+    hasn't is added); in a stack, the level that has it takes it."""
+    assert envs.parse_levels("a+cmake=3.31.*@c") == [["c"], ["a", "cmake=3.31.*"]]
+    assert lv("a+cmake=3.31.*") == [("a+cmake=3.31.*", ["cmake=3.31.*"])]
+    assert lv("a+ninja=1.12.*") == [("a+ninja=1.12.*", ["cmake", "ninja=1.12.*"])]
+    assert lv("b+cmake=3.31.*@a") == [("a", ["cmake=3.31.*"]), ("b+cmake=3.31.*@a", ["git"])]
+    assert lv("c+cmake=3.31.*") == [("a", ["cmake=3.31.*"]), ("c+cmake=3.31.*", ["git"])]       # its base's
+    with pytest.raises(ValueError, match="beside an environment"):
+        envs.parse_levels("cmake=3.31.*")
+    with pytest.raises(ValueError, match="no toolset nope"):
+        lv("a+nope=1")
+    with pytest.raises(ValueError, match="any version"):
+        lv("a+cmake=*")
+
+
 def test_merging_is_order_free_and_one_layer():
     assert lv("msvc-cmake+inst") == [("msvc-cmake+inst", ["cmake", "msvc2022", "nsis"])]
     assert [x["request"] for x in envs.levels_of("inst+msvc-cmake", TABLE)] == \

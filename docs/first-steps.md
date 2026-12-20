@@ -2,7 +2,7 @@
 
 This page walks through a first session: add a machine, look at it, lease a fresh copy, and
 run a project's checks on it. It assumes wjtest is [installed](installing.md) and `wjtest
-doctor` is happy with QEMU. Allow an hour, most of it waiting for the first build.
+doctor` reports no problems with QEMU. Allow an hour, most of it waiting for the first build.
 
 ```
   1. add a machine ──► 2. start it, look ──► 3. lease a fresh one ──► 4. test a project
@@ -183,7 +183,7 @@ With `--all`, containers go first (side by side), then the machines (one after a
 
 See [Containers](containers.md).
 
-## 6. Or just run a command
+## 6. Or run a single command
 
 No `wjtest.toml` needed to build and test something on another system:
 

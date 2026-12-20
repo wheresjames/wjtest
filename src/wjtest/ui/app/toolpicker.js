@@ -2,12 +2,12 @@
 import { FAMILY_NAMES } from "./core.js";
 import { esc, toast } from "./helpers.js";
 import { badge, warnTip } from "./screentools.js";
-import { size } from "./views.js";
 import { afld } from "./addmachine.js";
 import { envWhyNot } from "./environments.js";
 
-// ---- the tool picker: Add image's Tools step and the Blueprints page's
-// Tools tab. Its state (newToolPicker) is the page's: what's chosen (Set of ids), what's
+// ---- the tool picker: Add image's Tools step, the Blueprints page's Tools tab, Environments'
+// New environment, and Add an environment on a computer (ps.host: an environment on the
+// computer itself, ps.family its conda family; no Other packages there). Its state (newToolPicker) is the page's: what's chosen (Set of ids), what's
 // locked (inherited: id -> the blueprint it's from), Other packages as typed, and its own
 // filter, tab, Show and scroll. ps.catalog is GET /toolsets'; ps.family and ps.distro the
 // image's. ps.onChange(): a tick, a chip's ×, Other packages left; the page redraws from it.
@@ -38,9 +38,13 @@ export function tpNeedsMsys2(toolsets, packages) {
 export const VM_SYSTEMS = { windows: "Windows", macos: "macOS" };       // not Linux: no package families
 export const TP_FAMILIES = [...Object.keys(FAMILY_NAMES), ...Object.keys(VM_SYSTEMS)];
 const tpFamilies = (t) => TP_FAMILIES.filter((f) => t.method?.[f] && !t.why_not?.[f]);
+// A computer's own environments (on the computer itself): the conda families.
+export const HOST_SYSTEMS = { "conda-linux": "Linux", "conda-macos": "macOS", "conda-windows": "Windows" };
 const tpOn = (t) => {
   const fs = tpFamilies(t), lin = fs.filter((f) => !VM_SYSTEMS[f]);
-  return [lin.length === Object.keys(FAMILY_NAMES).length ? "Linux" : lin.length ? `Linux (${lin.join(", ")})` : "", ...fs.map((f) => VM_SYSTEMS[f])].filter(Boolean);
+  const hosts = Object.keys(HOST_SYSTEMS).filter((f) => t.method?.[f] && !t.why_not?.[f]).map((f) => HOST_SYSTEMS[f]);
+  return [lin.length === Object.keys(FAMILY_NAMES).length ? "Linux" : lin.length ? `Linux (${lin.join(", ")})` : "", ...fs.map((f) => VM_SYSTEMS[f]),
+    hosts.length ? `a computer (${hosts.join(", ")})` : ""].filter(Boolean);
 };
 // Where what's chosen can go, as families; and why nowhere ("": somewhere).
 function tpFits(ps) {
@@ -97,12 +101,6 @@ function tpTick(ps, id, on) {
     if (gone.length > 1) toast(`Also left out, as they need ${label(id)}: ${gone.slice(1).map(label).join(", ")}`);
   }
 }
-// The family changed: what's chosen and isn't there is dropped, saying so.
-function tpFit(ps) {
-  const gone = [...ps.chosen].filter((id) => tpTool(ps, id) && tpWhy(ps, tpTool(ps, id)));
-  gone.forEach((id) => ps.chosen.delete(id));
-  if (gone.length) toast(`Not available here, so left out: ${gone.map((id) => tpTool(ps, id)?.label || id).join(", ")}`);
-}
 // A chosen tool's license warning, in its chip: the family's, or every system's while there's none.
 function tpLicenseTip(ps, t) {
   const all = t.licenses || {};
@@ -120,7 +118,15 @@ export function toolPickerHtml(ps) {
   const placeholder = { apt: "e.g. libsdl2-dev libgtk-3-dev", dnf: "e.g. SDL2-devel gtk3-devel", zypper: "e.g. libSDL2-devel gtk3-devel",
     msys2: "e.g. mingw-w64-ucrt-x86_64-SDL2", macos: "e.g. jq sdl2", pacman: "e.g. sdl2-compat gtk3", apk: "e.g. sdl2-dev gtk+3.0-dev" }[ps.lists ? ps.listFor : PK_LIST[fam] || fam] || "e.g. libsdl2-dev";
   const pin = (t) => (ps.pins || {})[t.id] || "";
-  const chip = (t) => `<span class="tchip">${esc(t.label)}<input class="tpver${pin(t) && !TP_VERSION.test(pin(t)) ? " bad" : ""}" data-tpver="${esc(t.id)}" value="${esc(pin(t))}" placeholder="any" size="${Math.max(3, pin(t).length + 1)}" autocomplete="off" spellcheck="false" aria-label="${esc(t.label)}: its version" title="Its version: empty for any (the newest there is when it's built), 4.4.2 for that one, 4.4.* for the newest 4.4">${tpLicenseTip(ps, t)}${`<button type="button" data-tpx="${esc(t.id)}" aria-label="Remove ${esc(t.label)}" title="Remove">×</button>`}</span>`;
+  // Its version: one of those it declares (a menu, its default first), else any typed.
+  const verMenu = (t) => {
+    const def = t.offered.find((v) => v.version === t.default_version);
+    return `<select class="tpver tpvermenu" data-tpver="${esc(t.id)}" aria-label="${esc(t.label)}: its version" title="Its version">
+      <option value="">${esc(def ? def.name : "default")}</option>${t.offered.filter((v) => v.version !== t.default_version)
+        .map((v) => `<option value="${esc(v.version)}"${pin(t) === v.version ? " selected" : ""}>${esc(v.name)}</option>`).join("")}</select>`;
+  };
+  const verText = (t) => `<input class="tpver${pin(t) && !TP_VERSION.test(pin(t)) ? " bad" : ""}" data-tpver="${esc(t.id)}" value="${esc(pin(t))}" placeholder="any" size="${Math.max(3, pin(t).length + 1)}" autocomplete="off" spellcheck="false" aria-label="${esc(t.label)}: its version" title="Its version: empty for any (the newest there is when it's built), 4.4.2 for that one, 4.4.* for the newest 4.4">`;
+  const chip = (t) => `<span class="tchip">${esc(t.label)}${t.offered?.length ? verMenu(t) : verText(t)}${tpLicenseTip(ps, t)}${`<button type="button" data-tpx="${esc(t.id)}" aria-label="Remove ${esc(t.label)}" title="Remove">×</button>`}</span>`;
   const sys = (v, label) => `<label><input type="radio" name="tpsys" value="${v}"${ps.sys === v ? " checked" : ""}>${label}</label>`;
   const fits = ps.any && (chosen.length || extra.length) ? tpFits(ps) : [];
   const fitsTxt = fits.length ? `<p class="muted anote tpnote">Can go on: ${[fits.filter((f) => !VM_SYSTEMS[f]).length === Object.keys(FAMILY_NAMES).length ? "every Linux" : fits.filter((f) => !VM_SYSTEMS[f]).map((f) => esc(FAMILY_NAMES[f])).join(", "), ...fits.map((f) => VM_SYSTEMS[f])].filter(Boolean).join("; ")}</p>` : "";
@@ -132,13 +138,13 @@ export function toolPickerHtml(ps) {
     <div class="tbar"><input class="text tpfilter" type="search" autocomplete="off" spellcheck="false" placeholder="Filter tools" value="${esc(ps.filter)}">
       <div class="seg">${tab("", "All")}${groups.map((g) => tab(g, g)).join("")}</div></div>
     <div class="tlist">${toolRowsHtml(ps)}</div>
-    <div class="afields tother">${ps.lists ? `<label class="afld tpfamfld"><span>Other packages</span><select class="tpfam" aria-label="For which system">${["", ...Object.keys(FAMILY_NAMES), "msys2", "macos"].map((f) =>
+    ${ps.host ? "" : `<div class="afields tother">${ps.lists ? `<label class="afld tpfamfld"><span>Other packages</span><select class="tpfam" aria-label="For which system">${["", ...Object.keys(FAMILY_NAMES), "msys2", "macos"].map((f) =>
       `<option value="${f}"${f === ps.listFor ? " selected" : ""}>${f ? (FAMILY_NAMES[f] ? `${f}: ${esc(FAMILY_NAMES[f])}` : f === "macos" ? "macOS: Homebrew" : "Windows: MSYS2") : "Every Linux"}${ps.listFor !== f && String(ps.lists[f] || "").trim() ? " ✓" : ""}</option>`).join("")}</select></label>` : ""}${afld(ps.lists ? "Names" : "Other packages", `<input class="text tpextra" autocomplete="off" spellcheck="false" value="${esc(ps.extra)}" placeholder="${esc(ps.lists && !ps.listFor ? "e.g. jq tree" : placeholder)}">`,
       ps.lists ? (ps.listFor === "msys2" ? "full names; spaces between them" : ps.listFor === "macos" ? "Homebrew's names, with the Homebrew tool; spaces between them" : ps.listFor ? `used instead of the list for every Linux; spaces between them` : "for each Linux without its own list; spaces between them")
-        : `${fam === "windows" ? "MSYS2's full names, with the MSYS2 tool" : fam === "macos" ? "Homebrew's names, with the Homebrew tool" : fam ? `${esc(fam)} names` : "this distribution's own names"}, spaces between them`)}</div>
+        : `${fam === "windows" ? "MSYS2's full names, with the MSYS2 tool" : fam === "macos" ? "Homebrew's names, with the Homebrew tool" : fam ? `${esc(fam)} names` : "this distribution's own names"}, spaces between them`)}</div>`}
     ${extra.length && fam && fam !== "windows" && !ps.lists && ps.extraFam && ps.extraFam !== fam ? `<p class="anote">${badge("note", "warn")} These were given as ${esc(ps.extraFam)} names; this image is ${esc(fam)}, where some may be called something else.</p>` : ""}
-    ${ps.any ? fitsTxt : ""}<p class="muted anote tpnote"${ps.any ? " hidden" : ""}>${pkgs || inst || extra.length ? `${[pkgs ? `${pkgs} package${pkgs === 1 ? "" : "s"}` : "", inst ? `${inst} installer${inst === 1 ? "" : "s"} (a pinned download, its checksum checked)` : "",
-      extra.length ? `${extra.length} custom` : ""].filter(Boolean).join(", ")}: installed in a layer of their own, and each tool checked.` : ""}</p>`;
+    ${ps.any ? fitsTxt : ""}<p class="muted anote tpnote"${ps.any ? " hidden" : ""}>${pkgs || inst || extra.length ? `${[pkgs ? `${pkgs} package${pkgs === 1 ? "" : "s"}` : "", inst ? `${inst} installer${inst === 1 ? "" : "s"}` : "",
+      extra.length ? `${extra.length} custom` : ""].filter(Boolean).join(", ")}: installed in ${ps.host ? "an environment of their own on the computer" : "a layer of their own"}, and each tool checked.` : ""}</p>`;
 }
 // The list's rows, by the filter and the group tab: a heading per group under All; those not
 // available here at the end, behind Show (one chosen stays in sight, to be unticked).
@@ -192,6 +198,7 @@ export function wireToolPicker(root, ps) {
     const v = ev.target.closest("[data-tpver]");
     if (!v) return;
     ps.pins = { ...(ps.pins || {}), [v.dataset.tpver]: v.value.trim() };
+    if (v.tagName === "SELECT") { ps.check?.(); ps.onVersion?.(); return; }
     v.size = Math.max(3, v.value.length + 1);
     v.classList.toggle("bad", !!v.value.trim() && !TP_VERSION.test(v.value.trim()));
     ps.check?.();

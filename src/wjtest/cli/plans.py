@@ -254,7 +254,7 @@ def _daemon_get(layout: config.Layout, path: str) -> dict:
         ui.die(e.args[0])
 
 
-OWN_DRY_RUN = (("image", "gc"),)   # commands with a --dry-run of their own
+OWN_DRY_RUN = (("image", "gc"), ("hostenv", "gc"))   # commands with a --dry-run of their own
 
 
 def show(argv: list[str], layout: config.Layout) -> int:

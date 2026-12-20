@@ -1,0 +1,49 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:fossify-calculator` runs it from a terminal.
+description = "Fossify Calculator: a small Android calculator; it builds the APK and tries it on an Android 15 emulator"
+git = "https://github.com/FossifyOrg/Calculator"
+ref = "1.4.0"
+on = ["docker:debian-13-xfce"]
+timeout = "60m"
+# Gradle through the project's wrapper (it downloads Gradle, the Android Gradle plugin and the
+# app's libraries), on the android-sdk toolset's SDK and the distribution's JDK. Its debug build of
+# the foss flavour: signed with the SDK's debug key, so it installs as it is.
+toolsets = ["git", "android-sdk"]
+
+[[steps]]
+name = "build"
+os = "linux"
+artifacts = ["app/build/outputs/apk/foss/debug/*.apk"]
+run = '''
+set -e
+chmod +x gradlew
+./gradlew --no-daemon assembleFossDebug
+ls -la app/build/outputs/apk/foss/debug
+'''
+
+# Tried on a fresh Android 15 device after the build (wjtest's try stage): an emulator in a fresh
+# VM of the machine (its android-emulator environment), the APK installed, the app started and
+# still running after the wait, a screenshot of the device.
+[install]
+android = "*-debug.apk"
+
+[try]
+wait = "15s"
+
+[stages]
+try = ["android-35@vm:debian-13-xfce"]
+
+[example]
+title = "Fossify Calculator"
+summary = "A calculator for Android with a clean Material look, history and a unit converter, no ads or Internet permission (Kotlin, Gradle, Jetpack Compose). Small and offline: wjtest's Android smoke test."
+home = "https://www.fossify.org/apps/calculator/"
+license = "GPL-3.0"
+makes = ["app/build/outputs/apk/foss/debug/calculator-10-foss-debug.apk, the app (debug build, package org.fossify.math.debug)"]
+try = "The try stage leaves a screenshot in the run's report. To use it: wjtest android lease android-35@vm:debian-13-xfce, then wjtest android install <ref> with the APK from the run's artifacts; the device is on the VM's screen (Running), or tap through it with wjtest android find <ref> 2 --tap."
+
+[[example.targets]]
+label = "Built in Debian 13 (Docker), tried on Android 15 (emulator in a Debian 13 VM)"
+os = "android"
+on = "docker:debian-13-xfce"
+time = "about 4 min, and 1 min to try it (the first run: the SDK's layers too)"
+tried = "2026-12-16: built (3.4 min); on Android 15 it installed, started and showed its keypad"

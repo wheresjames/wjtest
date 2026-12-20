@@ -1,0 +1,45 @@
+# An example (Start › Examples): a recipe shipped with wjtest, with [example] saying what it is
+# and where it has been tried. `wjtest run example:android-todo` runs it from a terminal.
+description = "Android Architecture Samples: Google's to-do app for Android; it builds the APK and tries it on an Android 15 emulator"
+git = "https://github.com/android/architecture-samples"
+ref = "ee66e1526b84c026615df032c705842b7d2a521f"
+on = ["docker:debian-13-xfce"]
+timeout = "60m"
+# Gradle through the project's wrapper, on the android-sdk toolset's SDK (it adds the platform the
+# app compiles against, API 35, itself) and the distribution's JDK. Its debug build.
+toolsets = ["git", "android-sdk"]
+
+[[steps]]
+name = "build"
+os = "linux"
+artifacts = ["app/build/outputs/apk/debug/*.apk"]
+run = '''
+set -e
+chmod +x gradlew
+./gradlew --no-daemon assembleDebug
+ls -la app/build/outputs/apk/debug
+'''
+
+[install]
+android = "app-debug.apk"
+
+[try]
+wait = "15s"
+
+[stages]
+try = ["android-35@vm:debian-13-xfce"]
+
+[example]
+title = "Android to-do app (Architecture Samples)"
+summary = "Google's sample to-do app: tasks, their details, statistics, a navigation drawer; Kotlin, Jetpack Compose, Room, Hilt. Several screens to tap through, all offline."
+home = "https://github.com/android/architecture-samples"
+license = "Apache-2.0"
+makes = ["app/build/outputs/apk/debug/app-debug.apk, the app (debug build)"]
+try = "The try stage leaves a screenshot in the run's report. To use it: wjtest android lease android-35@vm:debian-13-xfce, then wjtest android install <ref> with the APK from the run's artifacts, and tap through it on the VM's screen (Running) or with wjtest android find <ref> 'New task' --tap."
+
+[[example.targets]]
+label = "Built in Debian 13 (Docker), tried on Android 15 (emulator in a Debian 13 VM)"
+os = "android"
+on = "docker:debian-13-xfce"
+time = "about 7 min, and 1 min to try it"
+tried = "2026-12-16: built (7.2 min); on Android 15 it installed and started; a task added and saved through wjtest android"

@@ -6,7 +6,8 @@ current directory, then in each parent, so commands can be run from anywhere ins
 project.
 
 Only the CLI reads this file. The daemon never sees it, and a shared node never gets the
-project except what is copied into a leased VM.
+project except what is copied into a leased VM, or into a work folder there for
+`[check.android] command` on one of its devices.
 
 Here is how the sections map onto a test's life:
 
@@ -113,7 +114,7 @@ The rest of this page goes through each section.
 | `gitignore` | `false` | `true` also leaves out what git ignores (the project's `.gitignore` files, `.git/info/exclude`, the global excludes), as git reads them, when the source is copied into a VM for deploy and check. Files git tracks go in even when a pattern matches them. `exclude` still applies on top. Outside a git repository it does nothing, and says so. `wjtest run` and `wjtest term --copy` copy git's files whatever this says. |
 | `output` | `.wjtest` | Where results and build trees go, relative to the project's root. |
 
-The output directory is always left out of copies, whatever `exclude` says. Its layout:
+The output directory is always left out of copies, regardless of `exclude`. Its layout:
 
 ```
 .wjtest/
@@ -203,6 +204,10 @@ and a blueprint when no machine has that name.
   targets. VMs, this computer's included, still run. For a project whose checks must never run
   outside a VM by accident (Docker's containers share this computer's kernel and files).
 - Entries with another prefix (`container:debian-13-xfce`) are containers, as if under `containers`.
+- **Android devices** (`android-35@host`, `android-34:tablet@host`, `lab1/android-35@host`,
+  `android-35@vm:debian-13-xfce`), under any key, are tried with the app `[deploy.android]` builds
+  ([Android: \[deploy.android\]](#android-deployandroid)). `wjtest test` takes them after the
+  machines; `wjtest targets` lists them in a section of their own.
 - **`containers`** lists the containers `wjtest test` runs on: a target (`debian-13-xfce`), an
   alias, or an environment on a target (`qt-dev@debian-13-xfce`, below). They go first, side by
   side; `wjtest test --containers` runs only them. `wjtest targets` shows what each resolves to
@@ -300,7 +305,7 @@ dnf = ["cmake", "qt6-qtbase-devel"]
 - **Packages** are chosen by the machine's blueprint name if it's listed, else by its
   package family (`apt` or `dnf`). A machine whose family isn't listed is an error that
   names the family. They're installed with `apt-get install` or `dnf install`, as root, and
-  wjtest checks afterwards that they really are installed.
+  wjtest then verifies that they are installed.
 - **`toolsets`** (`toolsets = ["c", "cmake", "qt6"]`) are wjtest's [toolsets](containers.md#toolsets)
   instead of package names per family: they go in a tools layer of their own under the project
   layer, shared with any project or environment asking the same, and checked as an environment's
@@ -476,6 +481,32 @@ starts. [Containers](containers.md) explains the whole flow.
 | `command` | Run in `/src` (the project, read-only). Build into `/build` (kept between runs, per target) and install under `$HOME/.local`. A failure is reported as "build failed". |
 | `files` | As on Linux (`~/` is the session's home), after `[deploy] files`: copied in before the build. |
 
+### Android: [deploy.android]
+
+How the Android app is built and which APK is installed. The build runs once on this computer,
+whichever devices it is tried on, in the project's folder, as a build by hand would: Gradle's
+incremental build and its caches carry over from one run to the next.
+
+```toml
+[targets]
+android = ["android-35@host", "android-34:tablet@host", "lab1/android-35@host"]
+
+[deploy.android]
+command = "./gradlew assembleDebug"
+apk = "app/build/outputs/apk/debug/app-debug.apk"
+```
+
+| Key | Meaning |
+|---|---|
+| `command` | The build, run in the project's root. Optional: without it, the APK `apk` names is installed as it is. A non-zero exit fails the deploy. |
+| `apk` | The APK to install: a path or a pattern from the project's root; of several matches, the newest. Default `**/build/outputs/apk/debug/*.apk`. |
+| `environment` | What `command` runs in: a wjtest environment on the computer that builds (`wjtest hostenv`), by default `android` (Git, a JDK and the Android SDK; Gradle comes from the project's wrapper), or `none` for that computer's own tools (an Android Studio SDK, `ANDROID_HOME`). Written as `wjtest hostenv build` takes it: a name, then more toolsets. |
+| `build` | Where `command` runs: `device` (the default), on the computer the device is on: a node's device gets the project sent to a work folder there, built there in that node's environment, and checked in the same folder (several devices on one node share one build); nothing is built here. `here`: on this computer, the APK sent to the node. |
+
+`wjtest deploy <device>` builds it and installs it on a running device, then starts it:
+`host/<serial>` for one on this computer (`host` alone: the only one), `<node>/host/<serial>` for
+one on a node. A device in a VM is tried by `wjtest test` only.
+
 ## [check.\<os\>]
 
 How `wjtest check <ref>` runs the checks. wjtest copies the check bundle in, runs `run.py`
@@ -538,6 +569,46 @@ How `wjtest test` starts the application and runs the checks in each container's
 | `args` | Arguments for `run.py`. `{target}`, `{project}` and `host_env` names are replaced. |
 | `host_env` | As above. |
 | `env` | Set inside the containers: a table (`{NAME = "value"}`) or, as above, one string of assignments. |
+
+### Android: [check.android]
+
+How the app is checked on a device. `wjtest check <device>` checks the APK the last deploy
+built on a running device; `wjtest test` starts each device target for its check and stops it
+after (`--keep-failed`: one that failed stays running).
+
+```toml
+[check.android]
+app = "com.example.notes"                  # or com.example.notes/.MainActivity
+wait = "15s"
+command = "./gradlew connectedDebugAndroidTest"
+reports = ["app/build/outputs/androidTest-results/connected/**/*.xml"]
+```
+
+| Key | Meaning |
+|---|---|
+| `app` | The app to start: its package, or `package/.Activity`. Default: what the APK installs, by its launcher activity. |
+| `wait` | How long the app must keep running after it starts: seconds, or a duration (`"15s"`). Default 12 s. |
+| `command` | Run after the checks below pass: the project's own tests against the device (instrumented tests), in the device's environment, with `ANDROID_SERIAL` naming it. The app the checks installed is uninstalled first: Gradle's connected tests install their own build, signed by another debug key where that build runs elsewhere, and Android refuses an update signed by another key. On a node, the project is sent there and the command runs in a work folder of the node's, as `wjtest run --on <node>/...` runs one. The tools' caches (Gradle's) are the project's: the build's here, the project's own on the node, kept for the next check. Not run on a device in a VM. |
+| `reports` | The command's test reports (JUnit, as Gradle writes them), patterns from the project's root; those written during the check are read into the report's Tests section. A failed test fails the check. |
+| `env` | Variables for `command`: a table (`{NAME = "value"}`), or one string of assignments. |
+
+The checks are those of an APK on Start ([Building and trying an app](mobile.md#building-and-trying-an-app)):
+
+| Check | What it checks |
+|---|---|
+| I1 copied in | the APK reached the device's computer (or VM) |
+| I2 installed | `adb install` succeeded |
+| I3 what it added | the package the APK installed |
+| I4 launcher | the app's launcher activity, or `app` |
+| I5 starts | started, still running after `wait` without a crash, and a screenshot that isn't one colour |
+
+The check's folder has the results (`results.json`, `report.md`, `shots/screen.png`) and the
+command's reports, on this computer for a device on a node too. Each device is a run of its own
+on the Activity page.
+
+`wjtest test --node <node>` runs `[targets]`' devices on that computer instead: `android-35@host`
+becomes `<node>/android-35@host` (the list to pick from shows them there), and `--node local`
+keeps them here. A device naming another computer, or in a VM, is refused.
 
 ### An existing test command instead
 
@@ -626,7 +697,7 @@ A task has either `command` or `host`.
 Saved [runs](runs.md#recipes) that belong to the project. They take the same keys as a recipe
 file, and a recipe of the same name in `~/.config/wjtest/runs.d/` wins.
 
-Use them for whatever else the project makes: an installer, a package, a disk image,
+Use them for any other output of the project: an installer, a package, a disk image,
 screenshots, a video. Each names where it runs, its command (one, or one per system), and the
 files it keeps:
 

@@ -24,7 +24,7 @@ export async function runFormData(mode, arg, recs, here = null) {
       from = { git: url || (r.source?.kind === "git" ? r.source.url : ""), ref: ref || r.source?.ref || "",
         source: r.source?.kind === "dir" ? r.source.path : "", on: o.on || [r.target?.name].filter(Boolean),
         command: o.command || (r.argv || [])[0] || "", packages: o.packages, artifacts: o.artifacts || [], setup: o.setup || "",
-        env: o.env || {}, timeout: o.timeout ? `${Math.round(o.timeout)}s` : "", after: o.after || "", keep_failed: !!o.keep_failed,
+        env: o.env || {}, timeout: o.timeout ? `${Math.round(o.timeout)}s` : "", after: o.after || "", keep: !!o.keep, keep_failed: !!o.keep_failed,
         setup_windows: o.setup_windows || "", command_windows: o.command_windows || "", recipe: o.recipe || "",
         // A recipe's keys, as the run had them (startopts.formFields spreads them into fields).
         ...Object.fromEntries(["toolsets", "steps", "on_os", "params", "install", "try", "stages", "package", "dir", "needs", "submodules", "lfs"]
@@ -39,7 +39,7 @@ export async function runFormData(mode, arg, recs, here = null) {
     const r = recs.find((x) => x.name === arg);
     if (r) {
       from = { ...r, git: r.git || "", ref: r.ref || "", source: r.source || "", on: [r.on || []].flat(), recipe: r.name, save: r.editable ? r.name : "",
-        timeout: r.timeout || "", keep_failed: !!r.keep_failed,
+        timeout: r.timeout || "", keep: !!r.keep, keep_failed: !!r.keep_failed,
         setup_windows: r.on_os?.windows?.setup || "", command_windows: r.on_os?.windows?.command || "" };
       title = `Recipe: ${r.name}`;
       note = `${esc(r.description || "")} <span class="muted">(${esc(r.from || "")})</span>`;
@@ -48,7 +48,9 @@ export async function runFormData(mode, arg, recs, here = null) {
   return { t, c, from, title, note };
 }
 // ---- Start's input: what it is, and what can be done with it ----------------------
-export const START_KINDS = [["git", "git repository"], ["web", "web page"], ["installer", "installer"], ["file", "file"], ["folder", "folder"]];
+export const START_KINDS = [["git", "git repository"], ["web", "web page"], ["installer", "installer"], ["apk", "Android app"], ["file", "file"], ["folder", "folder"]];
+// An Android app: on an Android device (startapk.js), not a machine.
+export const APK_RE = /\.apk$/i;
 export const INSTALLER_RE = /\.(deb|rpm|msi|exe|pkg|dmg|appimage|flatpak|flatpakref|snap)$/i;
 // Archives Start unpacks in the VM (launch.py ARCHIVE_EXTS): its copy and open act on the folder.
 export const ARCHIVE_RE = /\.(zip|tar|tgz|tbz2?|txz|tzst|gz|bz2|xz|zst)$/i;
@@ -66,7 +68,7 @@ export const CHECKABLE_RE = /\.(deb|rpm|appimage|flatpak|snap|msi|exe|pkg|dmg)$/
 const FILE_LINK_RE = /\.(zip|tar|gz|tgz|xz|bz2|zst|7z|rar|pdf|txt|csv|json|xml|iso|img|qcow2|png|jpe?g|gif|svg|mp4|mkv|webm|mp3|ogg|odt|ods|docx?|xlsx?|pptx?|ttf|otf)$/i;
 const GIT_HOSTS = /^(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|git\.sr\.ht|gitea\.com)$/i;
 const isPath = (x) => /^(~|\/|\.{1,2}\/|[A-Za-z]:\\)/.test(x.trim());
-export const fileKind = (name) => (INSTALLER_RE.test(name) ? "installer" : "file");
+export const fileKind = (name) => (APK_RE.test(name) ? "apk" : INSTALLER_RE.test(name) ? "installer" : "file");
 export function startDetect(text) {
   const x = text.trim();
   if (!x) return "";
@@ -74,6 +76,7 @@ export function startDetect(text) {
   if (/^https?:\/\//i.test(x)) {
     let u;
     try { u = new URL(x); } catch (_) { return "web"; }
+    if (APK_RE.test(u.pathname)) return "apk";
     if (INSTALLER_RE.test(u.pathname)) return "installer";
     if (/\.git\/?$/.test(u.pathname)) return "git";
     const seg = u.pathname.split("/").filter(Boolean);
@@ -82,6 +85,7 @@ export function startDetect(text) {
     return "web";
   }
   if (isPath(x)) {
+    if (APK_RE.test(x)) return "apk";
     if (INSTALLER_RE.test(x)) return "installer";
     return /\/?[^/\\]+\.[A-Za-z0-9]{1,8}$/.test(x) ? "file" : "folder";
   }
@@ -104,6 +108,8 @@ export const START_ACTIONS = {
   installer: [["run", "Install and start", "manual: a fresh VM, installed and started with nobody at the screen (a report of how it went), then its screen handed over"],
     ["install", "Install and hand over", "manual: a fresh VM, installed (Linux) or its installer started (Windows, macOS), its screen handed over"],
     ["check", "Install and run checks", "automatic: installed with nobody at the screen, started, a run with a report for each VM"]],
+  apk: [["apkopen", "Install and open", "manual: an Android device (a new one, a running one, or one in a fresh VM), the app installed and started, its screen opened here; the device stays this user's until stopped"],
+    ["apkcheck", "Install and check", "automatic: installed, started and checked (I1 to I5: copied, installed, its package, its launcher, still running after a while) on a device started for it and stopped after; the results in its log"]],
   file: [["copy", "Copy in, open a terminal", "manual: a fresh VM (or a container) with the file in Downloads, a terminal beside it"],
     ["openfile", "Open with its default app", "manual: a fresh VM, the file opened by its desktop's own app"]],
   folder: [["build", "Build and test", "automatic: its files copied in (those git doesn't ignore), built and tested there"],
@@ -191,7 +197,7 @@ function startRecentItem(x, sel) {
     <div class="actline">${sico(o.action)}<span class="actname plain">${esc(openLabel(o))}</span><span class="spacer"></span><span class="acttime">${ago(x.created)}</span></div>
     <div class="actline"><span class="actcmd">${esc(o.what.replace(/^https?:\/\//, ""))}</span><span class="spacer"></span>${jobDots([x.job])}</div></a>`;
 }
-const OS_LABEL = { linux: "Linux", windows: "Windows", macos: "macOS" };
+const OS_LABEL = { linux: "Linux", windows: "Windows", macos: "macOS", android: "Android" };
 function recipeItem(r, sel) {
   const on = [r.on || []].flat();
   const src = r.git || r.url || r.path || r.source || "";
@@ -216,7 +222,7 @@ function startSideHtml(sel) {
   const n = { recipes: actv.recipes.length, examples: startExamples.list.length, recent: recent.length };
   const tab = START_SIDE.some(([k]) => k === startTab.side) ? startTab.side : "recipes";
   const body = tab === "recipes" ? actv.recipes.map((r) => recipeItem(r, sel)).join("")
-      || `<div class="muted bpnone">None yet. Fill in the form, give it a Recipe name and Save recipe; or open an example and save a copy.</div>`
+      || `<div class="muted bpnone">None yet.</div>`
     : tab === "examples" ? startExamples.list.map((x) => exampleItem(x, sel)).join("") || '<div class="muted bpnone">No examples in this wjtest.</div>'
     : recent.length ? `<div class="actday startrecent">Started<button type="button" class="linkish" data-startclear="1" title="Clear this list (Activity keeps them all)">Clear</button></div>${recent.map((x) => startRecentItem(x, sel)).join("")}`
     : startCleared() ? `<div class="muted actnone">Nothing started since the list was cleared. <button type="button" class="linkish" data-startunclear="1">Show them again</button></div>`

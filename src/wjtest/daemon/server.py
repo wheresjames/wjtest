@@ -55,12 +55,12 @@ from .. import __version__, agents, config
 from ..containers import containerfs
 from ..catalog import diskinfo, disktree, engines, guests
 from ..host import hostos
-from ..sharing import identity
+from ..sharing import discover, identity
 from ..catalog import layers, machines
 from ..network import netwatch
 from .. import ui, util
 from ..providers.container import TARGETS as CONTAINER_TARGETS
-from . import agentlog, hostscreen, lan, pools, rfb
+from . import agentlog, devicelease, hostscreen, lan, pools, rfb
 
 # Split out of this module (2026-12-09 review, R2); every name stays importable from here.
 from .commands import Commands, core_duration, form_extras, form_options, has_build  # noqa: F401
@@ -343,6 +343,7 @@ async def zip_response(request, start, top: str, strip_first: bool, errors=None,
 LISTING_CHANGES = frozenset({"container", "lease", "hold", "job"})
 LISTING_S = 15.0
 LISTING_STALE_S = 300.0   # older (nothing changed): still answered with at once, made again meanwhile
+MEM_TTL_S = 2.0           # how long a reading of the devices' and the free memory is used again
 # Requests that change nothing the listing shows (the UI's session and tickets, answers to agents,
 # progress, errors, a lease's heartbeat): the listing as kept stays.
 LISTING_SAME = re.compile(r"/(ui/|agents|progress|errors|activity|leases/[^/]+/(heartbeat|touch))")
@@ -361,6 +362,14 @@ class Daemon(Commands, Holds, Transfers):
                              # Apple's licence and Virtualization.framework: two macOS VMs per Mac
                              # (a third fails to start, VZErrorDomain 6): the rest wait their turn.
                              slots={"macos": int(cfg.get("macos_slots", 2))}, slot_of=self._slot_of)
+        # The budget counts the Android devices running on this computer (they take no lease);
+        # with the computer's own capacity (not one given, as tests and embedders give), a lease
+        # also waits for the computer's free memory.
+        self._mem_seen: dict[str, tuple[float, int | None]] = {}
+        self.leases.outside_mb = lambda: self._mem_now("devices", self.devices_mb)
+        if capacity_mb is None:
+            from ..mobile import android as _android
+            self.leases.free_mb = lambda: self._mem_now("free", _android.available_mb)
         for lease in self.store.leases():
             self.leases.load(lease)
         self.leases.agent_rule = self.agent_lease
@@ -417,6 +426,8 @@ class Daemon(Commands, Holds, Transfers):
         self.enrol_port = int(cfg.get("enrol_port") or ENROL_PORT)
         self.enrol_runner: web.AppRunner | None = None
         self.enrol_bound: int | None = None
+        self.visible_until = 0.0                         # visible (set_visible): asks to pair are taken until then
+        self.beacon = None                               # answering scans (discover.py), while visible
         self.node_name = str(cfg.get("name") or socket.gethostname().split(".")[0])
         self.peers: dict[str, set] = {}
         self.remote = Remotes(self)
@@ -482,8 +493,8 @@ class Daemon(Commands, Holds, Transfers):
     def advertised(self) -> str:
         """The address dev boxes use for the main port: [node] address, else this host's
         name and the listening port."""
-        if self.address:
-            return self.address
+        if self.address:                        # a bare host: on the port this daemon listens on
+            return identity.join_address(*identity.split_address(self.address, self.listen_port or LISTEN_PORT))
         host, port = identity.split_address(self.listen or f":{LISTEN_PORT}", LISTEN_PORT)
         if host in ("", "0.0.0.0", "::"):
             # Once: it's asked for on every /info, and a name lookup can block the whole daemon.
@@ -517,6 +528,7 @@ class Daemon(Commands, Holds, Transfers):
                 for t in self.peers.pop(fp, set()):
                     with contextlib.suppress(Exception):
                         t.close()
+            await self.end_visible("remote access off")
             await self.close_enrolment()
             self.listen_before = self.listen          # on again: the same address
             self.listen, self.listen_port = "", None
@@ -540,8 +552,49 @@ class Daemon(Commands, Holds, Transfers):
         self._emit("enrolment", {"open": True, "port": self.enrol_bound})
 
     def enrolment_needed(self) -> bool:
-        """The pairing port is open while remote access is: a computer may ask to pair at any time."""
-        return bool(self.network_site)
+        """The pairing port is open while remote access is on and something needs it: this
+        computer visible, a pairing code not yet used, or a request whose answer isn't collected."""
+        return bool(self.network_site) and (self.visible() or bool(self.paired.pending_codes())
+                                            or bool(self.paired.live_requests()))
+
+    # ---- visible: other computers find this one and ask to pair, as with Bluetooth -------------
+    def visible(self) -> bool:
+        return bool(self.network_site) and time.time() < self.visible_until
+
+    def visible_about(self) -> dict:
+        """What a scan hears of this computer (discover.py)."""
+        return {"node": self.node_name, "address": self.advertised(), "port": self.listen_port or LISTEN_PORT,
+                "pair_port": self.enrol_bound or self.enrol_port, "fingerprint": self.identity.fingerprint,
+                "version": __version__, "os": discover.os_name(), "until": int(self.visible_until)}
+
+    async def set_visible(self, seconds: float) -> None:
+        """Visible for `seconds` (remote access turned on first): the pairing port takes requests
+        to pair, and scans on the local network find it. 0: not visible any more; requests already
+        made are still answered."""
+        if seconds <= 0:
+            await self.end_visible("stopped")
+            return
+        if not self.network_site:
+            await self.set_sharing(True)
+        self.visible_until = time.time() + seconds
+        await self.open_enrolment()
+        if self.beacon is None:
+            try:
+                self.beacon = await discover.answer(self.visible_about, self.enrol_bound or self.enrol_port)
+            except OSError as e:       # its port taken: found by address only
+                print(f"wjtestd: visible, but scans can't find it: UDP port {self.enrol_bound or self.enrol_port}: {e}", flush=True)
+        self._emit("sharing", {"on": True, "visible_until": self.visible_until})
+
+    async def end_visible(self, why: str) -> None:
+        was = self.visible_until
+        self.visible_until = 0.0
+        beacon, self.beacon = self.beacon, None
+        if beacon:
+            beacon.close()
+        if self.enrol_runner and not self.enrolment_needed():
+            await self.close_enrolment()
+        if was:
+            self._emit("sharing", {"on": bool(self.network_site), "visible_until": 0, "why": why})
 
     async def close_enrolment(self) -> None:
         runner, self.enrol_runner = self.enrol_runner, None
@@ -583,11 +636,16 @@ class Daemon(Commands, Holds, Transfers):
                     if not f.done():
                         f.set_result(True)
                 if ev.lease.info.get("autostart"):
-                    self._start_instance(ev.lease)
+                    if devicelease.is_device(ev.lease):
+                        devicelease.start(self, ev.lease)
+                    else:
+                        self._start_instance(ev.lease)
             elif ev.kind == "released":
                 for f in self.waiters.pop(ev.lease.id, []):
                     if not f.done():
                         f.set_result(False)
+                if devicelease.is_device(ev.lease):
+                    devicelease.stop(self, ev.lease)
                 if ev.lease.target.startswith("qemu:"):
                     self._note_stop(ev.lease, ev.detail)
                     if not ev.lease.info.get("no_stop"):
@@ -816,6 +874,80 @@ class Daemon(Commands, Holds, Transfers):
                                                     info={"port": g.port(), "adopted": True})
                     self._lease_events(ev)
 
+    def _mem_now(self, what: str, fn) -> int | None:
+        """fn(), at most once every MEM_TTL_S (the lease queue asks often)."""
+        hit = self._mem_seen.get(what)
+        if hit and time.monotonic() - hit[0] < MEM_TTL_S:
+            return hit[1]
+        try:
+            v = fn()
+        except Exception:  # noqa: BLE001 (a reading that fails is no reading)
+            v = hit[1] if hit else (0 if what == "devices" else None)
+        self._mem_seen[what] = (time.monotonic(), v)
+        return v
+
+    def memory(self) -> dict:
+        """wjtest's memory on this computer, for its meters. Reserved: capacity_mb (its budget),
+        used_mb (reserved of it), leases_mb (VMs' and containers' of that; containers_mb the
+        containers'), devices_mb (Android devices'). The computer: total_mb, free_mb (None when it
+        can't say). Taken: rss_mb {vms, devices}, what wjtest's VMs and devices hold now (None
+        where it can't be read)."""
+        from ..mobile import android
+        total = self._mem_now("total", mem_total_mb)
+        # A leased device's memory is its lease's: shown with the devices', not the VMs'.
+        leased_devices = sum(x.mem_mb for x in self.leases.active() if devicelease.is_device(x))
+        return {"capacity_mb": self.capacity_mb, "used_mb": self.leases.used_mb(),
+                "leases_mb": self.leases.leases_mb() - leased_devices,
+                "containers_mb": sum(x.mem_mb for x in self.leases.active() if x.target.startswith("container:")),
+                "devices_mb": self.leases.outside_mb() + leased_devices, "free_mb": self._mem_now("free", android.available_mb),
+                "total_mb": total, "rss_mb": self._mem_now("rss", self.taken_mb)}
+
+    def taken_mb(self) -> dict | None:
+        """What wjtest's VMs (QEMU and Apple Virt processes of its data folder) and Android
+        devices (their emulators' process groups) hold now, MB: {vms, devices}; None without ps."""
+        from ..mobile import android
+        try:
+            r = subprocess.run(["ps", "-A", "-o", "pgid=,rss=,args="], capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if r.returncode != 0:
+            return None
+        groups = {int(d["pgid"]) for d in android.host_devices(self.layout) if d.get("pgid")}
+        root, vms, devs = str(self.layout.root), 0, 0
+        for line in r.stdout.splitlines():
+            parts = line.split(None, 2)
+            if len(parts) < 3 or not parts[0].isdigit() or not parts[1].isdigit():
+                continue
+            pgid, kb, args = int(parts[0]), int(parts[1]), parts[2]
+            exe = Path(args.split(" ", 1)[0]).name
+            if pgid in groups:
+                devs += kb
+            elif (exe.startswith("qemu-system") or exe == "wjtest-vz") and root in args:
+                vms += kb
+        return {"vms": vms // 1024, "devices": devs // 1024}
+
+    def devices_changed(self) -> None:
+        """An Android device on this computer started or stopped: its memory read again, and
+        queued leases that fit now start."""
+        self._mem_seen.pop("devices", None)
+        self._mem_seen.pop("free", None)
+        self._lease_events(self.leases._grant())
+
+    def devices_mb(self) -> int:
+        """The memory the Android devices running on this computer take: each its profile's
+        (profiles.need_mb), or DEVICE_MB for a profile no longer defined."""
+        from ..mobile import android, profiles
+        total = 0
+        leased = devicelease.leased_serials(self)          # their memory is their lease's
+        for d in android.host_devices(self.layout):
+            if d["serial"] in leased:
+                continue
+            try:
+                total += profiles.need_mb(profiles.get(d.get("profile") or "phone"))
+            except (ValueError, KeyError, ui.Fatal):
+                total += android.DEVICE_MB
+        return total
+
     def _mem(self, g: guests.Guest) -> int:
         if g.physical:
             return 0                           # its own memory, not this node's
@@ -924,6 +1056,8 @@ class Daemon(Commands, Holds, Transfers):
             with contextlib.suppress(Exception):
                 self._lease_events(self.leases.tick())
             with contextlib.suppress(Exception):
+                self._lease_events(devicelease.gone(self))
+            with contextlib.suppress(Exception):
                 # Looking at the pid files off the event loop; acting on what changed on it.
                 self.watch_instances(await asyncio.get_running_loop().run_in_executor(None, self.running_refs))
             with contextlib.suppress(Exception):
@@ -954,6 +1088,8 @@ class Daemon(Commands, Holds, Transfers):
                     self._emit("node", {"event": "added", "name": added["name"], "by": "request"})
             with contextlib.suppress(Exception):
                 self._prune_peers()
+                if self.visible_until and not self.visible():
+                    await self.end_visible("time's up")
                 if self.enrol_runner and not self.enrolment_needed():
                     await self.close_enrolment()
                 elif not self.enrol_runner and self.enrolment_needed():
@@ -1144,6 +1280,8 @@ class Daemon(Commands, Holds, Transfers):
         if kind in ("run", "job"):
             rec = self.runs.get(name) if kind == "run" else self.jobs.get(name)
             return bool(rec) and rec.get("agent") == agent
+        if kind in ("device", "kept"):
+            return agents.owns_device(self.layout, agent, key, [{"info": x.info} for x in self.leases.current()])
         return agents.owns(self.layout, agent, key)
 
     # ---- what agents did on screens (the UI's Agents page): their pictures and their input ----
@@ -1183,7 +1321,7 @@ class Daemon(Commands, Holds, Transfers):
 
     def limits_of(self, user: str, remote: bool) -> dict:
         """A caller's limits here: {vms, kept, kept_gb}, 0 for none. The node's own user has
-        none; a paired computer has its own (Settings › Access), else the node's defaults."""
+        none; a paired computer has its own (Lab), else the node's defaults."""
         if not remote:
             return {"vms": 0, "kept": 0, "kept_gb": 0}
         from . import nodesettings as ns
@@ -1723,7 +1861,7 @@ class Daemon(Commands, Holds, Transfers):
                                      and j["argv"][1:2] in (["create"], ["update"], ["setup"]) and j["argv"][2:3] == [name]],
                         "last_active": self.last_active(name, insts, jobs, leases),
                         **self.outdated(g, image)})
-        return {"vms": vms, "capacity_mb": self.capacity_mb, "used_mb": self.leases.used_mb(),
+        return {"vms": vms, **self.memory(),
                 # Disk folders of no machine defined here (a definition deleted by hand).
                 "leftovers": machines.leftover_disks(self.layout)}
 
@@ -1899,6 +2037,9 @@ class Daemon(Commands, Holds, Transfers):
                 if r.get("state") in RUN_ACTIVE and (
                         tg.get("kind") in ("physical", "host") or tg.get("name") in phys or tg.get("ref") in phys):
                     hardware += 1
+        with contextlib.suppress(Exception):              # its Android devices: Physical's too
+            from ..mobile import android
+            hardware += len(android.host_devices(self.layout))
         # Image builds under way, which run a VM or container of their own: a machine's create,
         # update or setup, its environments' layers (tools) and its project layers (held while
         # built); a container target's build, setup, update or environment. Counted apart, so the
@@ -1917,7 +2058,9 @@ class Daemon(Commands, Holds, Transfers):
 
     def containers(self) -> dict:
         from ..util import engine
-        e = engine()
+        # Listed with Docker turned off too (the page shows what's there; nothing starts on it:
+        # engine_gate refuses that).
+        e = engine(any_mode=True)
         images, running, others, run_images = [], [], [], []
         bases: dict[str, dict] = {}
         if e:
@@ -2492,7 +2635,7 @@ async def guard_caller(request: web.Request, handler):
             raise web.HTTPNotFound(text="not offered on the network")
         # Paused (neither test nor control): it may ask what it may do (/info), nothing else.
         if not (found.get("test") or found.get("control")) and request.path != API + "/info":
-            raise web.HTTPForbidden(text=f"{d.node_name} has paused this computer's access (its Settings › Access)")
+            raise web.HTTPForbidden(text=f"{d.node_name} has paused this computer's access (its Lab)")
         request[CALLER] = Caller(found["name"], admin=bool(found.get("control")), remote=True, fp=fp)
         d.track_peer(fp, t)
         return await handler(request)
@@ -2541,7 +2684,7 @@ def ui_csp(host: str, tls: bool) -> str:
     download) keep theirs. Its WebSockets are named: older Safari doesn't count them as 'self'."""
     ws = f" {'wss' if tls else 'ws'}://{host}" if re.fullmatch(r"[A-Za-z0-9.:\[\]-]{1,255}", host or "") else ""
     return ("default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; "
-            "frame-ancestors 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+            "frame-ancestors 'none'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
             f"font-src 'self' data:; connect-src 'self'{ws}")
 
 
@@ -2646,7 +2789,7 @@ def make_app(d: Daemon) -> web.Application:
     def need_admin(request) -> Caller:
         c = caller(request)
         if not c.admin:
-            raise web.HTTPForbidden(text=f"{c.user} doesn't have control of {d.node_name} (its Settings › Access)")
+            raise web.HTTPForbidden(text=f"{c.user} doesn't have control of {d.node_name} (its Lab)")
         return c
 
     def need_local(request) -> Caller:
@@ -2807,11 +2950,26 @@ def make_enrol_app(d: Daemon) -> web.Application:
                                   "cert": d.identity.pem, "address": d.advertised()})
 
     async def ask(request):
-        """A pairing request: waits for this node's user (or a computer with control) to answer."""
+        """A pairing request: taken while this computer is visible; waits for its user (or a
+        computer with control) to answer. From a computer paired already: what it needs to add
+        this one again at once (it proves it holds that certificate on its first connection)."""
         try:
             body = await request.json()
         except ValueError:
             raise web.HTTPBadRequest(text="expected a JSON body") from None
+        if not d.visible():
+            await asyncio.sleep(0.5)
+            raise web.HTTPForbidden(text=f"{d.node_name} isn't visible: make it visible there first (its Lab, or "
+                                         "wjtest share visible), or use a pairing code made there")
+        pem = str(body.get("cert", ""))
+        with contextlib.suppress(ValueError):
+            row = d.paired.computers.get(identity.fingerprint_pem(pem))
+            if row:
+                fp = identity.fingerprint_pem(pem)
+                return web.json_response({"paired": True, **access(row), "node": d.node_name,
+                                          "code": identity.verification_code(d.identity.fingerprint, fp),
+                                          "fingerprint": d.identity.fingerprint, "cert": d.identity.pem,
+                                          "address": d.advertised()})
         try:
             r = d.paired.request(str(body.get("name") or body.get("user") or ""), str(body.get("cert", "")),
                                  str(body.get("device") or ""), request.remote or "", d.identity.fingerprint)

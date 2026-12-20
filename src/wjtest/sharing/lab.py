@@ -19,7 +19,7 @@ the lab network (10.77.0.1). `check` runs the step's checks and prints what pass
 discards the lab's VMs and forgets the node.
 
 With --node-host: a real node instead of a node VM, one this machine
-is paired with and has control of (Settings › Remote computers › Add a computer). Everything goes
+is paired with and has control of (Lab › Add a computer). Everything goes
 through the relay, as a developer's would: the guest machine is built on the node when it
 lacks it (natively, for the node's CPU), and a throwaway second developer (a wjtestd in a
 temporary WJTEST_HOME here) pairs by a code and by a request, and is unpaired. Not
@@ -28,7 +28,6 @@ checked that way: queueing (a real node has room) and the node's own doctor.
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import shlex
@@ -43,6 +42,7 @@ from .. import PACKAGE_DIR, config
 from ..catalog import guests
 from .. import ui
 from ..client import Client, DaemonError
+from .. import util
 
 NODE = "lab1"                   # the node's name, here and in its invites
 NODE_ADDR = "10.77.0.1"         # on the lab network
@@ -217,7 +217,7 @@ def push_image(vm, lab: Lab) -> None:
 
 
 def up(args: list[str], layout: config.Layout) -> int:
-    p = argparse.ArgumentParser(prog="wjtest dev lab up")
+    p = util.Parser(prog="wjtest dev lab up")
     p.add_argument("--node", default="debian-xfce", help="the node VM's machine (default debian-xfce)")
     p.add_argument("--guest", help="the machine the node leases (default: the node's own)")
     p.add_argument("--devbox", help="also a dev-box VM of this machine, a second developer")

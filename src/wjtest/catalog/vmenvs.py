@@ -224,7 +224,8 @@ def script(tp: toolsets.Plan) -> str:
     out = ["set -eu", "umask 022"]
     for st in tp.steps:
         given = " ".join(f"{k}={q(v)}" for k, v in st.env.items())
-        out += ["d=$(mktemp -d)", f"cp toolsets/lib.sh toolsets/{st.script} \"$d\"",
+        files = " ".join(f"toolsets/{x}" for x in ("lib.sh", st.script, st.env.get("MAKE", "")) if x)
+        out += ["d=$(mktemp -d)", f"cp {files} \"$d\"",
                 f"(cd \"$d\" && env {given} sh ./{st.script})", "rm -rf \"$d\""]
     path = ":".join(tp.path)
     if path:
@@ -245,7 +246,31 @@ def script(tp: toolsets.Plan) -> str:
         sh = "[ ! -r /etc/profile.d/wjtest-tools.sh ] || . /etc/profile.d/wjtest-tools.sh; " + cmd
         out.append(f"su \"$WJTEST_USER\" -s /bin/sh -c {q(sh)} >/dev/null 2>&1 || "
                    f"{{ echo {q(f'wjtest: toolset {tid}: its check failed: {cmd}')} >&2; exit 1; }}")
+    out += _device_probes(tp)
     return "\n".join(out) + "\n"
+
+
+def _device_probes(tp: toolsets.Plan) -> list[str]:
+    """Each device toolset's driver's check, as the user, kept in the layer (drivers.PROBED/<id>:
+    ok, or why its devices can't run). One that fails doesn't fail the build: its devices are
+    refused, saying why."""
+    from ..mobile import drivers
+    q = shlex.quote
+    out = []
+    for tid in tp.ids:
+        try:
+            d = drivers.definition(tid)
+        except drivers.DefinitionError:
+            continue
+        if not d:
+            continue
+        sh = "[ ! -r /etc/profile.d/wjtest-tools.sh ] || . /etc/profile.d/wjtest-tools.sh; " + drivers.probe_script(d)
+        f = f"{drivers.PROBED}/{tid}"
+        out += [f"mkdir -p {drivers.PROBED}",
+                f"su \"$WJTEST_USER\" -s /bin/sh -c {q(sh)} >{q(f)} 2>&1 || "
+                f"echo {q(f'wjtest: toolset {tid}: its devices can not run here: ')}\"$(cat {q(f)})\" >&2",
+                f"chmod 644 {q(f)}"]
+    return out
 
 
 def _add_line(f: str, line: str) -> str:
@@ -472,6 +497,15 @@ def made_up_project(g: guests.Guest, req: dict, stage: Path, below: list[dict] |
     return proj
 
 
+def need_licences(what: str, ids: list[str], g: guests.Guest) -> None:
+    """Before a layer with these toolsets is built on g: the licences they need accepted (asked
+    for in a terminal), else it stops and says how (toolsets.need_licences)."""
+    try:
+        toolsets.need_licences(ids, family_of(g))
+    except ValueError as e:
+        ui.die(f"{what}: {e}")
+
+
 def key_for(g: guests.Guest, req: dict, on: str = "", below: list[dict] | tuple = ()) -> str | None:
     """The key of a request's layer on a machine's current image (None: not built yet); on: on
     that layer, a stack's level below (below: the requests of the levels under it)."""
@@ -565,6 +599,7 @@ def _level(n: Named, g, layout: config.Layout, c, hold, *, on: str = "", force: 
             ui.log(f"{n.named}: on layer {key}, which has more: {', '.join(extra)} (reuse = \"more\")")
             return key, True
         if force or n.node or not exact:
+            need_licences(n.named, n.request.get("toolsets") or [], g)
             for x in toolsets.licenses(n.request.get("toolsets") or [], family_of(g)):
                 ui.warn(toolsets.license_text(x))
         try:

@@ -19,7 +19,7 @@ Physical page's title (Machines) turn it on, off, or share it with paired comput
   │  │  (as the user, no SSH) │              │   its real GPU, its real  │
   │  └─ lab-pc ───────────────┼────────────► │   desktop                 │
   └───────────────────────────┘ wjtest's key └───────────────────────────┘
-       no VM, no container: tests run on the real thing (not a sandbox)
+       no VM, no container: tests run on the computer itself (not a sandbox)
 ```
 
 ## This computer
@@ -97,8 +97,8 @@ What a VM's life means for a real computer:
   such as a test music player or test windows. A VM runs them at its login, but a real
   computer's login is its owner's, so here they run only while it's leased.
 - **The end of a lease** stops every process the lease started there and deletes the files
-  wjtest copied there (the deploy's `dest`, a run's source and output, the checks). Whatever
-  else the tests changed stays.
+  wjtest copied there (the deploy's `dest`, a run's source and output, the checks). Any other
+  change the tests made remains.
   - **How it finds them:** everything wjtest runs there carries `WJTEST_LEASED=<machine>` in
     its environment, and so does everything those commands start, detached or not (a deploy's
     app, a hook's player).
@@ -235,6 +235,42 @@ runs:
 
 Deploys, checks, tasks and runs on a physical machine are recorded there and on the
 Activity page, with **Stop** doing what Ctrl+C does.
+
+This computer's card is the root of a tree, as a machine's is on the VM and Docker pages:
+
+```
+This computer
+├─ c-cmake                 an environment installed here (size, last use, kept)
+├─ c-cmake (cmake=3.31.*)  another version, its own folder beside it
+└─ android-emulator        kept: Start (Keep, Remove in its menu)
+    ├─ android-34          a device starting: shown until it has booted
+    ├─ android-35          a device running from it: View (or Watch), Stop
+    ├─ my-phone            a kept device, running
+    └─ old-phone           a kept device, stopped: Start, Remove
+```
+
+- **Environments** are those built here for `--on <env>@host` runs, terminals and devices
+  ([On this computer](containers.md#on-this-computer-wjtest-hostenv)), or installed from the
+  **Add environment** page, at the top of Physical
+  ([The Add an environment page](mobile.md#the-add-an-environment-page)):
+  Android versions and a device to start, a named environment, or toolsets with versions, kept by default and built as a
+  job shown in the tree while it runs (on a node, with the licences accepted on the computer that
+  asks, unless the node's `[node] licences_from_others` is off). Each stays installed and
+  is reused. **Keep** (`wjtest hostenv keep <name>`) keeps one for good; one not kept is a cache,
+  removed by Clean up when unused for `[host] unused_tools_days`. **Remove** deletes it (built
+  again when next used). Its name opens its details, in tabs as a disk's: **Overview** (its
+  folder, the named environments it is, its toolsets, Android version, when it was built and
+  last used, size, kept, its devices), **Files** (its folder, read-only), **Packages** (what
+  conda-forge installed, and the Android SDK's packages with their versions) and **Log** (its
+  build job's, when it was built by one here). A kept device's name opens its overview: its
+  Android version, profile, state, owner and environment.
+- **Devices** are instances of an environment, as a VM is of its machine: an Android device
+  started from an `android-emulator` environment ([A device on this computer](mobile.md#a-device-on-this-computer)),
+  of a version and a profile (**Start a device…**), several at once as memory allows, each with its holder. **View** shows its screen live in the
+  browser (input for its holder; **Watch** for others); **Stop** ends it, and what was done on it
+  is lost, except on a kept device, which saves its state.
+
+A node's tree is shown to the computers with control of it when the node is picked at the top.
 
 ## On a Raspberry Pi
 

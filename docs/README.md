@@ -31,15 +31,18 @@ New to wjtest? Read these in order:
 Then pick a path:
 
 ```
-  "I want to test my app on many desktops"   ──► Projects ──► Writing checks ──► Containers
-  "I just want to build/test on another OS"  ──► Runs
-  "I want a clean Windows/macOS to poke at"  ──► Machines ──► Using VMs ──► The workbench
-  "I have spare computers"                   ──► Physical machines, Sharing and nodes
-  "My AI agent should do this"               ──► AI agents
+  Testing an application on many desktops    ──► Projects ──► Writing checks ──► Containers
+  Building or testing on another OS          ──► Runs
+  A clean Windows or macOS for exploration   ──► Machines ──► Using VMs ──► The workbench
+  Spare computers as test machines           ──► Physical machines, Sharing and nodes
+  An Android app on emulators and phones     ──► Android workflows ──► Android
+  Work done by an AI agent                   ──► AI agents
 ```
 
 ## Testing a project
 
+- [Tests and checks](tests.md): every test and check available, of a project's software and of
+  wjtest itself, in one table: what each is, when to run it, and how.
 - [Projects and wjtest.toml](projects.md): how a project tells wjtest how to build, deploy
   and check it.
 - [Writing checks](checks.md): the check runner, the guest agent, drivers, screenshots,
@@ -68,6 +71,11 @@ Then pick a path:
 - [macOS](macos.md): wjtest on a Mac, and macOS VMs.
 - [Running a Mac as a test node](macos-node.md): setting a node Mac up, checking it after a
   restart, and what to do when its macOS VMs won't start or save.
+- [Android workflows](android.md): testing an Android app, situation by situation: an APK to
+  look at, the everyday build-and-install loop, an existing build script, a node's device, the
+  project's wjtest.toml, a repeatable check, several versions, a scripted test.
+- [Android](mobile.md): Android devices on emulators in VMs, apps built and tried on them,
+  and driving a device from a terminal or an agent.
 - [wjtest on Windows](windows.md): wjtest with Windows' own Python, and what runs where.
 - [Running a Windows computer as a test node](windows-node.md): a node inside WSL2 for VMs:
   WSL's settings, Windows' Hyper-V firewall, starting at boot, the Windows desktop as its

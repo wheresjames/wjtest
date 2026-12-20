@@ -50,9 +50,16 @@ A lease is exclusive use of an instance for a while.
 - **First come, first served.** Leases are granted in the order they were asked for, as
   soon as their machine can start. There are no priorities, and nothing is stopped to make
   room.
-- **Memory.** Every running VM and container counts against the computer's capacity: 75% of
-  its RAM by default (`[node] capacity_mb`). A lease waits until its machine's memory is
-  free.
+- **Memory.** Every running VM and container counts against wjtest's memory on the computer:
+  75% of its RAM by default (`[node] capacity_mb`, Settings › System's **Memory for
+  machines**). So do the Android devices running on the computer itself, each its profile's
+  memory; one that doesn't fit is refused. A lease waits until its machine's memory fits in
+  that, and also in the computer's free memory as it is now (less what VMs granted in the last
+  minute are about to take), so other programs' memory is left alone; a queued lease says
+  which it waits for. The memory bars show the computer's whole memory: other programs, what
+  wjtest's VMs and Android devices hold (measured), containers (their reserved size), what
+  wjtest has reserved and they haven't taken yet, and free, with a tick at wjtest's limit; the
+  bar's popover is its key.
 - **Slots.** Some machines have a limit of their own: two macOS VMs per Mac.
 - **Per user.** At most 3 leased VMs per user (`[node] per_user`).
 - **Timers.** A lease ends after 30 minutes without activity (`idle_s`), after 8 hours at
@@ -103,9 +110,12 @@ wjtest cancel <id>          # stop it
   another computer's user), the project and branch the CLI was in, and the command as typed.
   The Activity page groups jobs by them.
 - **Restarts.** A stopping wjtestd ends its jobs as Cancel does (Ctrl+C, then made to); the VMs
-  and containers they started keep running. As a systemd service it has `KillMode=process`, so
-  `systemctl --user restart wjtestd` doesn't stop its VMs either (they're in its control group;
-  the default would end them all). Jobs a daemon that crashed left queued or running are marked
+  and containers they started keep running, as do the Android devices started on the computer
+  (with their holders; each keeps its temporary files in wjtest's state, not the service's
+  private /tmp). As a systemd service, the user's or a node's (`wjtest node install`), it has
+  `KillMode=process`, so restarting it doesn't stop its VMs or devices either (they're in its
+  control group; the default would end them all). A node installed before writes its unit again
+  with `sudo wjtest node install` (its settings are kept). Jobs a daemon that crashed left queued or running are marked
   cancelled ("wjtestd stopped while it ran") when it starts again.
 - **Retention.** Every hour: jobs (records and logs) past the newest 2,000 and older than 30
   days go, as do released leases past the newest 2,000 and older than 90 days (runs: 1,000 and
@@ -169,7 +179,7 @@ Nav tabs show a count of what runs on each page, from the same source.
 `POST /daemon/restart` starts wjtestd again with the code installed now, in the same process
 (its service manager sees nothing stop), and restarts its tray and desktop widget if they run.
 Its own user may ask, or a computer with control of it: **Restart wjtest…** in a computer's
-menu in Settings › Remote computers. It's refused while jobs run or VMs are leased, unless
+menu in the Lab. It's refused while jobs run or VMs are leased, unless
 forced (the page asks first).
 
 ## Status, for the widget

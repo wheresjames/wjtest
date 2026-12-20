@@ -26,9 +26,9 @@ from . import config, ui
 PERMISSIONS = {
     "others": "stop and delete VMs, containers, images, runs, layers and pack repositories it didn't make",
     "change": "change machines, images, environments, aliases, recipes and settings it didn't make",
-    "keep": "keep VMs with no time limit, extend their time, start kept VMs",
-    "screen": "use this computer's own screen, and physical machines",
-    "admin": "sharing, nodes, pairing, services, physical machines' setup, wjtest --local",
+    "keep": "keep VMs with no time limit, extend their time, start kept VMs and kept Android devices",
+    "screen": "use this computer's own screen, physical machines and phones",
+    "admin": "sharing, nodes, pairing, services, physical machines' setup, joining phones, wjtest --local",
 }
 MAX_VMS, MAX_HOURS = 3, 2.0
 MAX_CONTAINERS = 3
@@ -551,7 +551,7 @@ READS = {
     "machine": {"available", "list", "show", "aliases"}, "blueprint": {"list", "show", "preview", "copy", "export",
                                                                        "updates", "verify"},
     "layer": {"list"}, "disk": None, "image": {"list"}, "targets": None, "where": None, "report": None,
-    "storage": None, "node": {"list"}, "share": {"status"}, "lan": {"status"}, "screen": {"status"},
+    "storage": None, "hostenv": {"list", "build", "run"}, "node": {"list"}, "share": {"status"}, "lan": {"status"}, "screen": {"status"},
     "daemon": {"status", "run", "start"}, "service": {"status"}, "agent": None, "agent-info": None, "mcp": None, "id": None,
     "registry": {"status", "start"}, "physical": {"list"}, "progress": None, "relay": None, "guest-progress": None,
     "run": None, "test": None, "task": None, "deploy": None, "check": None, "prepare": None, "ssh": None, "cp": None,
@@ -599,6 +599,98 @@ def is_physical(ref: str) -> bool:
     return False
 
 
+# ---- Android devices and phones -------------------------------------------------------------------
+# An emulator an agent started is its own: it uses it freely, and stops it. A phone is real
+# hardware, as a physical machine is: using one needs screen; joining, changing and removing
+# phones is the computer's setup (admin). A kept device keeps its state with no end (keep).
+
+DEVICE_SUBS = ("up", "down", "shot", "tap", "swipe", "text", "key", "elements", "find", "install", "start", "stop",
+               "log", "adb")
+DEVICE_READS = ("shot", "elements", "log")          # and find, without --tap
+PHONE_SETUP = ("add", "set", "remove", "pair")
+LOCAL_DEVICE = re.compile(r"(?:android(?:-\d+)?(?::[a-z0-9-]+)?@)?host/([^/]+)")
+
+
+def phone_of(ref: str) -> str:
+    """The name of the phone joined to this computer that a ref or target names (host/<name or
+    serial>, android[-NN]@host/<name>), or "": another computer's is that computer's to check."""
+    m = LOCAL_DEVICE.fullmatch(ref)
+    if not m:
+        return ""
+    from .mobile import phones
+    with contextlib.suppress(Exception):
+        if rec := phones.find(m.group(1)):
+            return rec["name"]
+    return ""
+
+
+def hardware(ref: str) -> str:
+    """What real hardware a ref names, in words ("the physical machine pc1", "the phone galaxy"),
+    or ""."""
+    if is_physical(ref):
+        return f"the physical machine {ref}"
+    if phone := phone_of(ref):
+        return f"the phone {phone}"
+    return ""
+
+
+def android_needs(words: list[str], rest: list[str]) -> list[Need]:
+    """What `wjtest android <words>` needs (rest: its options too)."""
+    sub = words[0] if words else ""
+    ref = words[1] if len(words) > 1 else ""
+    if sub in PHONE_SETUP:
+        return [("admin", "", f"android {sub}: joining, changing or removing a phone")]
+    if sub in ("hold", "release"):
+        return [("screen", "", f"holding the phone {ref}")]
+    if sub == "kept" and ref == "forget" and len(words) > 2:
+        return [("others", f"kept:{words[2]}", f"forgetting the kept device {words[2]}, which it didn't make")]
+    if sub == "lease":
+        kept = _option(rest, "--kept")
+        return [("keep", "", f"a kept device ({kept}): its state kept, with no end")] if kept else []
+    if sub not in DEVICE_SUBS or not ref or ref == "host":
+        return []
+    if phone := phone_of(ref):
+        return [("screen", "", f"using the phone {phone}")]
+    m = LOCAL_DEVICE.fullmatch(ref)
+    if not m:
+        return []                       # a VM's device, or another computer's: checked there
+    key = f"device:{m.group(1)}"
+    if sub == "down":
+        return [("others", key, f"stopping the device {ref}, which it didn't start")]
+    if sub in DEVICE_READS or sub == "find" and "--tap" not in rest:
+        return []
+    return [("others", key, f"using the device {ref}, which it didn't start")]
+
+
+def owns_device(layout: config.Layout, agent: str, key: str, leases: list[dict]) -> bool:
+    """Whether the agent started the device (device:<serial>) or made the kept device
+    (kept:<name>) that key names. leases: the daemon's leases ({info}), whose client was the agent."""
+    kind, _, name = key.partition(":")
+    if not agent or kind not in ("device", "kept"):
+        return False
+    from .mobile import android
+    mine = [x.get("info") or {} for x in leases if ((x.get("info") or {}).get("client") or {}).get("agent") == agent]
+    if kind == "device":
+        with contextlib.suppress(Exception):
+            if (android.host_device(name, layout) or {}).get("holder") == agent:
+                return True
+        return any(x.get("serial") == name for x in mine)
+    with contextlib.suppress(Exception):
+        if any(k["name"] == name and k.get("owner") == agent for k in android.kept_devices(layout)):
+            return True
+    return owns(layout, agent, key)                 # one it made (devicelease.ask), not one it only started
+
+
+def _daemon_leases(layout: config.Layout) -> list[dict]:
+    """This computer's daemon's leases, for the command line's own check ([] without one)."""
+    from .client import Client
+    with contextlib.suppress(Exception):
+        c = Client(layout)
+        if c.alive():
+            return c.request("GET", "/leases", timeout=10)
+    return []
+
+
 def needs(argv: list[str]) -> list[Need]:
     """What a command needs an agent to have been allowed."""
     if not argv or {"-h", "--help"} & set(argv[1:2]):
@@ -611,6 +703,8 @@ def needs(argv: list[str]) -> list[Need]:
     out: list[Need] = []
     if "--force" in rest and cmd not in ("prepare",) and cmd + sub != "vmtools":
         out.append(("others", "", "--force, over whoever holds it"))
+    if cmd == "android":
+        return [*out, *android_needs(words, rest)]
     if cmd == "alias":
         if sub in ("set", "rm", "remove") and len(words) > 1:
             from .catalog import aliases
@@ -713,15 +807,15 @@ def needs(argv: list[str]) -> list[Need]:
         subs = READS[cmd]
         if subs is None or not sub or sub in subs or subs & set(rest):
             refs = words[:1] if cmd in ("ssh", "type") else words      # an option's value may stand before it
-            if cmd in ON_A_REF and (real := [w for w in refs if is_physical(w)]):
-                out.append(("screen", "", f"using the physical machine {real[0]}"))
-            if cmd in ("test", "check", "task", "cp", "prepare") and any(is_physical(w.split(":", 1)[0]) for w in words if "." not in w):
-                out.append(("screen", "", "using a physical machine"))
+            if cmd in ON_A_REF and (real := [x for w in refs if (x := hardware(w))]):
+                out.append(("screen", "", f"using {real[0]}"))
+            if cmd in ("test", "check", "task", "cp", "prepare") and any(hardware(w.split(":", 1)[0]) for w in words if "." not in w):
+                out.append(("screen", "", "using a physical machine or a phone"))
             if cmd == "run":
                 on = [x for i, a in enumerate(rest) for x in ((rest[i + 1] if a == "--on" and i + 1 < len(rest) else
                                                               a[5:] if a.startswith("--on=") else "").split(","))]
-                if any(x and x != "host" and is_physical(x) for x in on):
-                    out.append(("screen", "", "using a physical machine"))
+                if any(x and x != "host" and hardware(x) for x in on):
+                    out.append(("screen", "", "using a physical machine or a phone"))
             return out
         return [*out, ("admin" if cmd in ("node", "share", "lan", "daemon", "service", "physical", "registry", "screen") else "change",
                        "", f"{cmd} {sub}")]
@@ -740,7 +834,8 @@ def check(argv: list[str], layout: config.Layout, agent: str, own: Callable[[str
     wjtestd); from the command line, what wjtestd keeps is left to its own check."""
     if not agent:
         return
-    mine = own or (lambda key: key.startswith(DAEMON_KEYS) or owns(layout, agent, key))
+    mine = own or (lambda key: key.startswith(DAEMON_KEYS) or owns(layout, agent, key)
+                   or key.startswith(("device:", "kept:")) and owns_device(layout, agent, key, _daemon_leases(layout)))
     for perm, key, why in needs(argv):
         if not (key and mine(key)) and not allowed(layout, perm):
             raise refuse(agent, perm, why, layout)
@@ -809,13 +904,15 @@ def check_request(method: str, path: str, layout: config.Layout, agent: str, own
             raise refuse(agent, perm, why, layout)
     if (m := re.fullmatch(r"/instances/([^/]+)/[^/]+/.+", path)) and is_physical(m.group(1)):
         need("screen", f"using the physical machine {m.group(1)}")
+    if path.startswith(("/host-devices", "/phones")):
+        return device_request(method, path, need, own)
     if method in ("GET", "HEAD"):
         if SCREEN_READS.fullmatch(path):
             need("screen", "this computer's own screen and terminal")
         return
     m = re.fullmatch(r"/nodes/([^/]+)/(.*)", path)
     if m and not m.group(2).startswith("update"):
-        if not re.match(r"(leases|instances|jobs|images|machines|layers|uploads)(/|$)", m.group(2)):
+        if not re.match(r"(leases|instances|jobs|images|machines|layers|uploads|host-devices)(/|$)", m.group(2)):
             need("admin", "changing another computer")
         return                           # what's asked of a node, the node checks itself
     if re.match(r"/agents(/|$)", path):
@@ -851,6 +948,31 @@ def check_request(method: str, path: str, layout: config.Layout, agent: str, own
     need("change", f"{method} {path}")
 
 
+def device_request(method: str, path: str, need: Callable[[str, str], None], own: Callable[[str], bool]) -> None:
+    """An agent's request about an Android device here (/host-devices...) or the phones joined
+    here (/phones...): its own device freely; another's to stop or use needs others; a phone, screen;
+    joining, changing or removing a phone, admin. A new device: its lease checks it (check_lease)."""
+    if path.startswith("/phones"):
+        if method not in ("GET", "HEAD"):
+            need("admin", "joining, changing or removing a phone")
+        return
+    m = re.fullmatch(r"/host-devices(?:/kept/([^/]+)|/([^/]+)(/.*)?)?", path)
+    if not m or not (m.group(1) or m.group(2)):
+        return
+    if m.group(1):
+        if method == "DELETE" and not own(f"kept:{m.group(1)}"):
+            need("others", f"forgetting the kept device {m.group(1)}, which it didn't make")
+        return
+    serial = m.group(2)
+    if phone := phone_of(f"host/{serial}"):
+        need("screen", f"using the phone {phone}")
+        return
+    if method in ("GET", "HEAD") or own(f"device:{serial}"):
+        return
+    need("others", f"{'stopping' if method == 'DELETE' and not m.group(3) else 'using'} the device host/{serial}, "
+                   "which it didn't start")
+
+
 def check_lease(layout: config.Layout, agent: str, target: str, kept: bool) -> float:
     """A VM (or a screen) for an agent: refused, or the seconds it may have it. How many it
     has at once isn't refused here: one more waits its turn (vm_limit, the daemon's leases)."""
@@ -859,6 +981,9 @@ def check_lease(layout: config.Layout, agent: str, target: str, kept: bool) -> f
     if not target.startswith("qemu:"):
         if target.startswith("host:") and not allowed(layout, "screen"):
             raise refuse(agent, "screen", "this computer's own screen", layout)
+        if target.startswith("device:phone/") and not allowed(layout, "screen"):
+            serial = target.partition("/")[2]
+            raise refuse(agent, "screen", f"using the phone {phone_of(f'host/{serial}') or serial}", layout)
         return hours * 3600
     if is_physical(name) and not allowed(layout, "screen"):
         raise refuse(agent, "screen", f"using the physical machine {name}", layout)

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import re
 import shutil
@@ -42,7 +41,7 @@ def blueprint(rest: list[str], layout: config.Layout) -> int:
             print(f"# file {rel}  (from {bp.file_owner[rel]})")
         return 0
     if sub == "preview":
-        p = argparse.ArgumentParser(prog="wjtest blueprint preview")
+        p = util.Parser(prog="wjtest blueprint preview")
         p.add_argument("name")
         p.add_argument("--desktop")
         a = p.parse_args(args)
@@ -63,7 +62,7 @@ def blueprint(rest: list[str], layout: config.Layout) -> int:
             print(vm.user_data(preview=True))
         return 0
     if sub == "save":
-        p = argparse.ArgumentParser(prog="wjtest blueprint save",
+        p = util.Parser(prog="wjtest blueprint save",
                                     description="save a blueprint directory (blueprint.toml + files) as a custom blueprint")
         p.add_argument("dir")
         p.add_argument("--name", help="default: the manifest's, else the directory's name")
@@ -90,7 +89,7 @@ def blueprint(rest: list[str], layout: config.Layout) -> int:
         ui.log(f"deleted {d}")
         return 0
     if sub == "copy":
-        p = argparse.ArgumentParser(prog="wjtest blueprint copy")
+        p = util.Parser(prog="wjtest blueprint copy")
         p.add_argument("name")
         p.add_argument("dest", help="a directory to write it to, to edit and `blueprint save`")
         a = p.parse_args(args)
@@ -108,7 +107,7 @@ def blueprint(rest: list[str], layout: config.Layout) -> int:
         ui.log(f"{a.name} copied to {dest}: edit it, then `wjtest blueprint save {dest}`")
         return 0
     if sub == "export":
-        p = argparse.ArgumentParser(prog="wjtest blueprint export")
+        p = util.Parser(prog="wjtest blueprint export")
         p.add_argument("name")
         p.add_argument("--to", default=".", help="the directory to write <name>-<version>.wjbp.tar.gz to")
         a = p.parse_args(args)
@@ -117,7 +116,7 @@ def blueprint(rest: list[str], layout: config.Layout) -> int:
         print(out)
         return 0
     if sub == "import":
-        p = argparse.ArgumentParser(prog="wjtest blueprint import",
+        p = util.Parser(prog="wjtest blueprint import",
                                     description="a .wjbp.tar.gz, an http(s) URL of one, or a git repository (url[#path])")
         p.add_argument("source")
         p.add_argument("--name", help="save it under this name (one blueprint only)")
@@ -133,7 +132,7 @@ def blueprint(rest: list[str], layout: config.Layout) -> int:
             ui.die(f"{bp.name} wasn't imported from anywhere (no [origin])")
         return _import(origin, bp.name, "--yes" in args, layout, current=bp)
     if sub == "verify":
-        p = argparse.ArgumentParser(prog="wjtest blueprint verify")
+        p = util.Parser(prog="wjtest blueprint verify")
         p.add_argument("name")
         p.add_argument("--desktop", help="a VM blueprint's desktop (default: each of them)")
         p.add_argument("--keep", action="store_true", help="keep the machine it built (default: thrown away)")

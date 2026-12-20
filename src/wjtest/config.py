@@ -105,7 +105,7 @@ def _features_listed() -> set[str]:
 
 # Each engine (the Machines page's sections) and the feature it serves.
 ENGINES = {"qemu": "vms", "applevirt": "vms", "docker": "containers", "physical": "physical"}
-ENGINE_LABELS = {"qemu": "QEMU", "applevirt": "Apple Virt", "docker": "Docker", "physical": "Physical"}
+ENGINE_LABELS = {"qemu": "QEMU", "applevirt": "Apple Virt", "docker": "Docker", "physical": "Physical", "devices": "Devices"}
 ENGINE_MODES = ("on", "local", "off")
 
 
@@ -128,7 +128,22 @@ def engine_default(eid: str) -> str:
     if eid == "physical":
         listed = settings("host").get("features")
         return "on" if isinstance(listed, list) and "physical" in listed else PHYSICAL_DEFAULT
+    if eid == "devices":
+        return devices_default()
     return "on" if ENGINES.get(eid) in _features_listed() else "off"
+
+
+def devices_default() -> str:
+    """Devices ([engines] devices: Android emulators on this computer, and the phones joined to
+    it) while unset: on where the hardware runs an emulator at its own speed (KVM on Linux, Apple
+    silicon), off elsewhere. A setting of its own: starting an emulator, which has no access to
+    the computer's files, needs no grant of Physical's."""
+    import platform
+    if sys.platform == "darwin":
+        return "on" if platform.machine() == "arm64" else "off"
+    if sys.platform.startswith("linux"):
+        return "on" if os.path.exists("/dev/kvm") else "off"
+    return "off"
 
 
 def features() -> set[str]:

@@ -224,3 +224,64 @@ def test_a_command_on_an_ended_lease_says_why_it_ended(tmp_path, monkeypatch):
         vm.need_running()
     note = guests.stop_note({"last_stop": {"at": 1700000000.0, "reason": "idle"}}, verb="ended")
     assert note.startswith("ended at ") and note.endswith(": idle")
+
+
+def test_android_devices_on_the_computer_count_in_wjtests_memory(clock):
+    ls = Leases(capacity_mb=12000, clock=clock, per_user=10)
+    devices = {"mb": 0}
+    ls.outside_mb = lambda: devices["mb"]
+    a, _ = ls.request("qemu:debian", "alice", mem_mb=6000)
+    devices["mb"] = 4000                                   # a tablet started on the computer
+    assert ls.used_mb() == 10000 and ls.leases_mb() == 6000
+    b, _ = ls.request("qemu:fedora", "bob", mem_mb=6000)
+    assert b.state == QUEUED and "wjtest's memory: 10000 of 12000 MB in use" in b.waiting
+    # A machine that takes none of this computer's memory (a physical one) doesn't wait for it.
+    c, _ = ls.request("qemu:physical-box", "carol", mem_mb=0)
+    assert c.state == ACTIVE
+    devices["mb"] = 0                                      # the device stopped
+    assert ("granted", b.id) in kinds(ls.tick()) and b.waiting == ""
+
+
+def test_a_lease_waits_for_the_computers_free_memory_too(clock):
+    ls = Leases(capacity_mb=16000, clock=clock, per_user=10)
+    free = {"mb": 7000}
+    ls.free_mb = lambda: free["mb"]
+    a, _ = ls.request("qemu:debian", "alice", mem_mb=6000)
+    assert a.state == ACTIVE
+    # Within the budget, but the free memory the first VM is about to take isn't free.
+    b, _ = ls.request("qemu:fedora", "bob", mem_mb=6000)
+    assert b.state == QUEUED and b.waiting.startswith("the computer's free memory")
+    clock.t += 120                                         # the first VM has its memory: 1 GB left
+    free["mb"] = 1000
+    assert ("granted", b.id) not in kinds(ls.tick())
+    free["mb"] = 9000                                      # something else ended
+    assert ("granted", b.id) in kinds(ls.tick())
+
+
+def test_a_long_ssh_command_keeps_its_lease_touched(monkeypatch, tmp_path):
+    import time as _time
+
+    from wjtest import config as _config
+    from wjtest.cli import clientcmds
+    touched = []
+    monkeypatch.setattr(clientcmds, "touch", lambda ref, layout: touched.append(ref))
+    with clientcmds.touching("ubuntu/l-ab12", _config.Layout(tmp_path), every_s=0.05):
+        _time.sleep(0.3)
+    n = len(touched)
+    assert n >= 4 and set(touched) == {"ubuntu/l-ab12"}         # at the start, then all along
+    _time.sleep(0.2)
+    assert len(touched) == n                                     # and not after
+
+
+def test_ssh_ended_by_a_signal_exits_as_a_shell_says_it(monkeypatch):
+    from wjtest import ui
+    from wjtest.cli import guestcmds
+
+    class VM:
+        g = type("G", (), {"macos": False})()
+
+        def argv(self, line, tty):
+            return ["sh", "-c", "kill -TERM $$"]
+    monkeypatch.setattr(guestcmds, "running_vm", lambda name, layout: VM())
+    monkeypatch.setattr(ui, "JSON", False)
+    assert guestcmds.ssh("debian-13/l-1", ["true"], None) == 128 + 15

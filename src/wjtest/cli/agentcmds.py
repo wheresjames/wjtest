@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import argparse
+import contextlib
 import re
 from pathlib import Path
 
 from .. import agents, config, ui
+from .. import util
 
 GUIDE = """\
 wjtest, for AI agents
@@ -17,8 +18,11 @@ wjtest runs commands and desktop apps on other systems: containers and VMs, each
      wjtest --json run --on <target> -- '<command>'
    <target>: a container, a machine, <env>@<target>, image:<ref> or host. --no-src: without the folder.
    Read it later: wjtest runs show <run>; wjtest runs log <run>
-2. Use a desktop in a container (this folder is mapped in, and the container stays until removed):
+2. Use a desktop in a container (the container stays until removed):
      wjtest term --on <container> --desktop --keep -- '<start the app> >/tmp/app.log 2>&1 &'
+     An agent's terminal brings no folder unless asked: --map maps this folder in (what the
+     command changes there changes the user's files), --copy copies it (nothing comes back).
+     Ask for it only when the app comes from the folder (./build/myapp); prefer --copy.
      The container's name: wjtest container ps. Use container:<name> below.
      Remove it when finished: wjtest container stop <name>
      (GNOME on Wayland has no screen in a container: use another desktop, or a VM.)
@@ -36,6 +40,19 @@ wjtest runs commands and desktop apps on other systems: containers and VMs, each
                                        the same flags and X Y are that picture's pixels
      wjtest wait <ref> --window Save   until a window is there (or --gone, --still, --change)
    Don't sleep: wait.
+   An Android device on a computer ("android devices" below: the versions installed there):
+     wjtest lease android-35@host      prints its ref, host/<serial> (<computer>/android-35@host:
+                                       another computer's); shot, click, type, find, elements and
+                                       wait work on it as above. A click is a tap, --right a long
+                                       press, --drag a swipe; no pointer to move, no middle button.
+     wjtest key <ref> back             back, home, app_switch, menu, power, volume_up, volume_down
+     wjtest windows <ref>              its activities, the one in front first (no window places)
+     wjtest android install <ref> app.apk   then: android start <ref> <package>, android stop
+                                       <ref> <package>, android log <ref> [<package>] (logcat)
+     wjtest ssh <ref> -- '<command>'   adb shell, as Android's shell user (no SSH, no wjtest cp)
+     wjtest release <ref>              stops it
+     A phone joined to a computer (host/<name>) is real hardware: using it is the user's to
+     allow (screen). An agent's devices count with its VMs.
 4. Long commands: add --detach. It prints an id at once, and the command goes on by itself:
      id=$(wjtest vm create debian-13 --detach)
      wjtest wait $id                   its result; exit status 75 means not yet: wait again
@@ -77,7 +94,43 @@ def info(layout: config.Layout) -> dict:
                               "on": [{"target": x["target"].removeprefix("vm:"), "alias": x["alias"], "state": x["state"]} for x in e["on"]]}
                              for e in attempt(envs.list_envs, [])],
             "elsewhere": attempt(lambda: elsewhere(layout), {}),
+            "android": attempt(lambda: android_here(layout), {}),
             "made": [x["what"] for x in agents.list_made(layout, agent)] if agent else []}
+
+
+def android_here(layout: config.Layout) -> dict:
+    """Android for an agent: the versions this computer starts a device of (android-<API>@host)
+    and each other computer's it uses (<computer>/android-<API>@host), the devices running here,
+    the phones joined here (using one needs screen) and the kept devices."""
+    from ..mobile import android, phones
+    held = {p["serial"]: (phones.holder(p["serial"], layout) or {}).get("holder", "") for p in phones.joined(layout)}
+    return {"versions": [f"android-{api}" for api in sorted(android.installed_apis(layout))],
+            "elsewhere": android_elsewhere(layout),
+            "running": [{"ref": f"{android.HOST}/{d['serial']}", "device": d["device"], "holder": d["holder"]}
+                        for d in android.host_devices(layout)],
+            "phones": [{"ref": f"{android.HOST}/{p['name']}", "model": " ".join(x for x in (p.get("make"), p.get("model")) if x),
+                        "held_by": held.get(p["serial"], "")} for p in phones.joined(layout)],
+            "kept": [{"name": k["name"], "device": k.get("device", ""), "owner": k.get("owner", "")}
+                     for k in android.kept_devices(layout)]}
+
+
+def android_elsewhere(layout: config.Layout) -> dict:
+    """The Android versions each other computer this one uses starts a device of ({computer:
+    ["android-35", ...]}), those that answer."""
+    from ..catalog import placement
+    from ..client import Client, DaemonError
+    c = Client(layout).ensure()
+    if not c.request("GET", "/nodes", timeout=10):
+        return {}
+    out = {}
+    for x in placement.locations(c):
+        if x.name == placement.LOCAL or not x.online:
+            continue
+        with contextlib.suppress(DaemonError, OSError, ValueError):
+            apis = c.request("GET", f"/nodes/{x.name}/android/targets", timeout=15).get("apis") or []
+            if apis:
+                out[x.name] = [f"android-{a}" for a in sorted(apis)]
+    return out
 
 
 def elsewhere(layout: config.Layout) -> dict:
@@ -134,7 +187,7 @@ def write_guide(path: Path) -> str:
 
 
 def agent_info(argv: list[str], layout: config.Layout) -> int:
-    p = argparse.ArgumentParser(prog="wjtest agent-info", description="A guide for AI agents, and what's on this computer.")
+    p = util.Parser(prog="wjtest agent-info", description="A guide for AI agents, and what's on this computer.")
     p.add_argument("--write", metavar="FILE", help="put the guide in a project's AGENTS.md or CLAUDE.md (its own part, "
                    "replaced next time; the rest stays), or a skill's SKILL.md (.claude/skills/wjtest/SKILL.md)")
     o = p.parse_args(argv)
@@ -155,9 +208,19 @@ def agent_info(argv: list[str], layout: config.Layout) -> int:
     for e in d["environments"]:
         on = ", ".join(x["target"] + (f" as {x['alias']}" if x["alias"] else "") for x in e["on"]) or "nothing"
         print(f"  environment {e['name']}: {' '.join(e['tools'])} (on {on})")
+    a = d.get("android") or {}
+    if a.get("versions") or a.get("phones") or a.get("elsewhere"):
+        print("  android devices: " + (" ".join(f"{v}@host" for v in a.get("versions", [])) or "none installed here"))
+        for node, vs in (a.get("elsewhere") or {}).items():
+            print(f"  android devices on {node}: " + " ".join(f"{node}/{v}@host" for v in vs))
+        for ph in a.get("phones", []):
+            print(f"  phone {ph['ref']}: {ph['model'] or 'a phone'}" + (f", held by {ph['held_by']}" if ph["held_by"] else ""))
+        for k in a.get("kept", []):
+            print(f"  kept device {k['name']}: {k['device']}" + (f" ({k['owner']}'s)" if k["owner"] else ""))
     print(f"  caller: {d['agent'] or 'a person, not an agent'}")
     if d["agent"]:
-        print(f"  limits: {d['limits']['vms']} VMs and {d['limits']['containers']} containers at once, {d['limits']['hours']:g} hours each")
+        print(f"  limits: {d['limits']['vms']} VMs or Android devices and {d['limits']['containers']} containers at once, "
+              f"{d['limits']['hours']:g} hours each")
         yes = [k for k, v in d["permissions"].items() if v]
         print(f"  extra permissions: {', '.join(yes) or 'none'}")
         if d["made"]:
@@ -187,7 +250,10 @@ def running(layout: config.Layout, agent: str = "") -> list[dict]:
     for x in c.request("GET", "/leases"):
         a = ((x.get("info") or {}).get("client") or {}).get("agent", "")
         if theirs(a):
-            out.append({"what": "VM", "name": x["ref"], "agent": a, "lease": x["id"]})
+            device = str(x.get("target") or "").startswith("device:")
+            serial = (x.get("info") or {}).get("serial")
+            out.append({"what": "Android device" if device else "VM", "agent": a, "lease": x["id"],
+                        "name": f"host/{serial}" if device and serial else x["ref"]})
     e = util.engine()
     out += [{"what": "container", "name": x["name"], "agent": x["agent"]} for x in (agents.live_containers(layout, e, agent) if e else [])]
     return out
@@ -215,7 +281,7 @@ def cleanup(layout: config.Layout, agent: str, me: str) -> int:
                     c.request("DELETE", f"/jobs/{x['name']}")
                 elif x["what"] == "kept run":
                     c.request("POST", f"/runs/{x['name']}/discard", timeout=120)
-                elif x["what"] == "VM":
+                elif x["what"] in ("VM", "Android device"):
                     c.request("DELETE", f"/leases/{x['lease']}", timeout=120)
                 else:
                     c.request("DELETE", f"/docker/containers/{quote(x['name'])}", timeout=150)
@@ -260,7 +326,7 @@ def _seconds(s: str) -> float:
 
 
 def agent(argv: list[str], layout: config.Layout) -> int:
-    p = argparse.ArgumentParser(prog="wjtest agent", description="What AI agents may do with wjtest on this computer. A person's "
+    p = util.Parser(prog="wjtest agent", description="What AI agents may do with wjtest on this computer. A person's "
                                 "commands have no such limits.")
     sub = p.add_subparsers(dest="do")
     sub.add_parser("status", help="the limits, what's allowed, and what agents made")

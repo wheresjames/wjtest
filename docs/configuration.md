@@ -24,7 +24,7 @@ Projects' results and builds are in neither: they stay in each project's `.wjtes
 Everything here is plain text that can be edited. wjtest changes `config.toml` only through its
 own commands (sharing on and off, the placement order, `physical enable` setting `[host]
 features`), and when it does it keeps comments, order and other tables. The LAN UI's
-on/off switch and paired devices are kept in the data directory's `state/` instead.
+on/off switch and paired browsers are kept in the data directory's `state/` instead.
 
 ## config.toml
 
@@ -37,10 +37,10 @@ The daemon's settings.
 name = "lab1"                 # this computer's name when pairing, and in the UI (default: its host name)
 listen = "0.0.0.0:7311"       # sharing on: the network address (set by Sharing / wjtest share)
 address = "lab1.example.org:7311"   # the address others use to reach it, when it differs
-enrol_port = 7312             # the pairing port, open while listen is set
+enrol_port = 7312             # the pairing port (TCP, while needed) and scans' (UDP, while visible)
 ui_port = 7310                # the web UI on 127.0.0.1
 
-capacity_mb = 24000           # memory for VMs and containers (default: 75% of RAM)
+capacity_mb = 24000           # memory for VMs, containers and Android devices (default: 75% of RAM)
 per_user = 3                  # leased VMs at once per paired computer (0: no limit; this
                               # computer's own user has none)
 idle_s = 1800                 # a lease ends after this long without activity
@@ -67,13 +67,17 @@ host_screen_vnc = "127.0.0.1:5900"   # where this computer's VNC server listens
 
 status_users = true           # other computers' widgets see who tests here (false: only that
                               # something does)
+licences_from_others = true   # a run here for a computer with control of this one (--on <node>/host)
+                              # may use the licences accepted there (false: only those accepted here)
+toolsets_from_others = true   # a computer with control of this one may bring its own toolsets to
+                              # build an environment here (false: only this computer's toolsets)
 ```
 
-**Settings › System › Limits** and **Settings › Access › Policies** in the UI change the
+**Settings › System › Limits** and **Lab › Policies** in the UI change the
 limits and policies, as does `wjtest settings` (below); they apply at once. The name, ports and
 addresses are read when wjtestd starts: restart it after changing them (`wjtest service
 install` restarts the service). A paired computer can also have limits of its own, which
-replace `per_user`, `kept_per_user` and `kept_gb` for it (Settings › Access, **Limits…** on
+replace `per_user`, `kept_per_user` and `kept_gb` for it (the Lab, **Limits…** on
 its row; `wjtest paired set <name> --vms N --kept N --kept-gb N`).
 
 ```sh
@@ -128,7 +132,7 @@ engine, and wins where both say something.
 password = "random"   # tester's password on this computer's VMs: "default" (tester), "own", "random"
 ```
 
-Settings › Access › Policies › **tester's password**; this computer's user only. "own" uses the
+Lab › Policies › **tester's password**; this computer's user only. "own" uses the
 password in `guest-passwords.toml` (set it there, in Settings, or with `wjtest machine password
 --computer own`). It applies from each machine's next setup; a machine's **Sign-in…** can choose
 its own. See [Sign-in](machines.md#sign-in-testers-password).
@@ -146,7 +150,12 @@ qemu = "on"         # this computer's user and the computers paired with it (the
 docker = "local"    # this computer's user only: paired computers neither see nor start anything on it
 physical = "off"    # nothing starts on it, from here or elsewhere (`--on host` included); the default
 applevirt = "on"    # a Mac only
+devices = "on"      # Android emulators on this computer and the phones joined to it
 ```
+
+Devices (the Android devices switch on Physical) are on by default where an emulator runs at the
+hardware's speed (Linux with KVM, Apple silicon) and off elsewhere. A device inside a VM is its
+VM's engine's.
 
 Physical starts off: a test on a real computer runs as its account, not in a sandbox. `wjtest
 physical enable` and `wjtest physical add` turn it on for this computer's own user; its Remote
@@ -200,6 +209,52 @@ lab = "controller"            # agents of a computer with control of this one go
 ```
 
 `allow` and `lab`: see [AI agents](agents.md#allowing-ahead-of-time) and [A whole lab](agents.md#a-whole-lab).
+
+### [licenses]
+
+Licences a toolset can't be installed without (defined in `recipes/licenses.toml`), accepted
+here by a person: when something first needs one (a terminal asks), in the UI's Settings ›
+Licences, or with `wjtest licenses accept <id>`; never by an AI agent. Until one is, the layers
+of a toolset that needs it aren't built: the Android SDK's toolsets (android-sdk,
+android-emulator) need Google's.
+
+```toml
+[licenses]
+android-sdk = { version = "1", accepted = "2026-12-16" }   # wjtest licenses withdraw android-sdk removes it
+```
+
+`version` is the version of the licence's terms that was accepted. When a later wjtest raises it
+(the terms changed), a warning says so until it's accepted again; builds go on. A plain date
+(`android-sdk = "2026-12-16"`) is version "1". The table can be copied to another computer, to
+accept the same licences there.
+
+### [android-devices]
+
+This computer's own Android device profiles, beside the `android-emulator` toolset's presets
+(phone, small-phone, tablet and foldable: [Android versions and device profiles](mobile.md#android-versions-and-device-profiles)).
+`wjtest android profiles set` and the Add an environment page write them.
+
+```toml
+[android-devices]
+big-phone = { device = "pixel_9_pro_xl", memory = 6144, cpus = 6, storage = 16, width = 1440, height = 3120, density = 480 }
+```
+
+`device` is one of the emulator's device definitions; `memory` is in MB (2560 to 16384), `storage`
+in GB (2 to 128), `cpus` 1 to 16 (the toolset's limits). `width`, `height` and `density` are the screen's pixels and
+dpi, 0 or left out for the definition's own. `label` and `note` say what it is in the UI. A
+profile of a built-in profile's name (but `phone`) is used in its place on this computer.
+
+### [android-lab-devices]
+
+The lab's Android device profiles, as this computer defines them: the same keys as
+[`[android-devices]`](#android-devices). Used here when this computer has none of its own of the
+name, and sent with each request for a device of one to another computer, which uses it there
+unless it has one of its own (`wjtest android profiles set NAME ... --lab`).
+
+```toml
+[android-lab-devices]
+big-tablet = { device = "pixel_tablet", memory = 6144, cpus = 6, storage = 16, width = 2560, height = 1600 }
+```
 
 ### [placement]
 

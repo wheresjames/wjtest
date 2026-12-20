@@ -54,6 +54,12 @@ code { font-family: var(--mono); font-size: .92em; }
   border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 500; }
 .top nav a:hover { color: var(--text); text-decoration: none; }
 .top nav a.on { color: var(--text); border-bottom-color: var(--accent); }
+/* Start: a button after the pages, not a tab (as button.primary). */
+.top nav a.startbtn { align-self: center; height: 30px; margin: 0 0 0 10px; padding: 0 12px; flex: none;
+  border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: #fff; font-weight: 600; }
+.top nav a.startbtn:hover, .top nav a.startbtn.on { background: color-mix(in srgb, var(--accent) 86%, #000); color: #fff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .top nav a.startbtn { color: #0c1220; } }
+:root[data-theme="dark"] .top nav a.startbtn { color: #0c1220; }
 /* Each page's icon; short of room, a page shows only it (.iconly: fitNav), its name its tooltip. */
 .navico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round;
   stroke-linejoin: round; margin-right: 7px; }
@@ -365,6 +371,10 @@ button.linkish:hover { text-decoration: underline; color: var(--accent); }
 dialog.dlg { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 0; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
 dialog.dlg.wide { width: min(900px, calc(100vw - 32px)); }
+/* The page stays put behind an open dialog (the wheel scrolls only the dialog); its scrollbar's
+   room is kept, so nothing moves sideways. */
+html:has(dialog.dlg[open]) { overflow: hidden; scrollbar-gutter: stable; }
+dialog.dlg, dialog.dlg .fb-tree, dialog.dlg .fb-list, dialog.dlg .fb-view { overscroll-behavior: contain; }
 dialog.dlg::backdrop { background: rgba(0,0,0,.45); }
 dialog.dlg form { padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
 dialog.dlg h3 { margin: 0; font-size: 16px; }
@@ -543,6 +553,13 @@ dialog.dlg.fbdlg .dlgbody { flex: 1; min-height: 0; }
 .fb-filter { width: 200px; flex: none; font: inherit; font-size: 13px; color: var(--text); background: var(--panel);
   border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; height: 28px; box-sizing: border-box; }
 .fb-main { flex: 1; min-height: 0; display: grid; grid-template-columns: 240px minmax(0, 1fr); }
+.fb-acts { display: flex; align-items: center; gap: 6px; padding: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(--bg); }
+.fb-acts .fb-btn, .fb-acts button.hold { width: auto; height: 28px; padding: 0 10px; font-size: 12.5px; }
+.fb-up { display: inline-flex; align-items: center; cursor: pointer; color: var(--text); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 7px; }
+.fb-up:hover { background: var(--hover); border-color: var(--muted); }
+.fb-wrsay { font-size: 12.5px; }
+.fb-into, .fb-node.fb-into { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--accent-soft); }
+.fb-list.fb-drop { outline: 2px dashed var(--accent); outline-offset: -4px; background: var(--accent-soft); }
 .fb-tree { overflow: auto; border-right: 1px solid var(--line); padding: 4px 0; font-size: 13px; user-select: none; }
 .fb-node { display: flex; align-items: center; gap: 4px; padding: 2px 8px 2px calc(6px + var(--d) * 14px); cursor: pointer;
   white-space: nowrap; }
@@ -586,6 +603,10 @@ dialog.dlg.fbdlg .dlgbody { flex: 1; min-height: 0; }
 .fb-vbody { flex: 1; min-height: 0; overflow: auto; }
 .fb-vbody pre { margin: 0; padding: 8px 10px; font: 12px/1.45 var(--mono); white-space: pre; background: var(--code); min-height: 100%; box-sizing: border-box; }
 .fb-vbody p { margin: 0; padding: 12px; }
+.fb-media { height: 100%; display: flex; align-items: center; justify-content: center; padding: 8px; box-sizing: border-box;
+  background: var(--code); }
+.fb-media img, .fb-media video { max-width: 100%; max-height: 100%; object-fit: contain; }
+.fb-media audio { width: min(480px, 100%); }
 .fb-status { padding: 4px 10px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); background: var(--bg);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 700px) {
@@ -1554,8 +1575,8 @@ table.nodes tr.current td { background: color-mix(in srgb, var(--accent) 6%, tra
 
 /* Hardware: real computers, what runs on them now and last (viewHardware). */
 .hwbody { padding: 4px 16px 12px; display: flex; flex-direction: column; gap: 8px; }
+.hwbody:not(:has(*)) { display: none; }       /* nothing running and no recent runs: no empty band */
 .hwhealth { font-size: 13px; }
-.hwnone { margin: 2px 0; font-size: 13px; }
 .hwrun { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
 .hwrun.live { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .hwrunhead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
@@ -1566,6 +1587,8 @@ table.nodes tr.current td { background: color-mix(in srgb, var(--accent) 6%, tra
 .hwrecent { display: flex; flex-direction: column; gap: 6px; }
 .hwrecent > .muted { font-size: 12px; }
 .hwrecent .hwrun { border-style: dashed; }
+/* The real machine's tree: its environments, and the devices running from one (hostEnvTree). */
+.hwenvs { padding: 2px 0 6px; border-bottom: 1px solid var(--line); }
 
 /* Settings › Appearance's Theme: this browser's look (theme.js, setTheme in app.js). */
 /* A segmented control: a sunken track; the chosen one a raised pill on it. */
@@ -2171,7 +2194,7 @@ body.lay-focus .rtabs { display: none; }
 /* Settings' sidebar: a computer's group has no page of its own (its sections are). */
 .hubgtitle { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; min-width: 0; }
 .hubgtitle small { font-weight: 400; }
-/* Settings › Remote computers: an update or a restart under way, in its computer's row. */
+/* Lab: an update or a restart under way, on its computer's card and in its details. */
 .nodeop { display: flex; align-items: center; gap: 6px; font-size: 12.5px; margin-top: 4px; max-width: 360px; }
 .nodeop.run { color: var(--accent); }
 .nodeop.bad { color: var(--bad); }
@@ -2193,6 +2216,17 @@ details.errfold > summary .errsect { margin: 12px 0 6px; }
 .hostterm .hostbar .dot.connected { background: var(--ok); }
 .hostterm .hostbar .dot.closed { background: var(--muted); }
 .hostterm .term { height: calc(100vh - 190px); min-height: 280px; border-radius: 8px; overflow: hidden; }
+/* Running's device tab: an Android device's screen, live (device.js). */
+.devview { display: flex; flex-direction: column; gap: 8px; padding: 0 16px 12px; }
+.devview .hostbar { gap: 10px; font-size: 13.5px; }
+.devview .hostbar .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+.devview .hostbar .dot.connected { background: var(--ok); }
+.devview .hostbar .dot.closed { background: var(--muted); }
+.devbody { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.devbody canvas { max-height: calc(100vh - 210px); max-width: 100%; border-radius: 14px; background: #000; outline: none; touch-action: none; }
+.devbody canvas.input { cursor: pointer; }
+.devbody canvas.input:focus { box-shadow: 0 0 0 2px var(--accent); }
+.devkeys { display: flex; gap: 18px; }
 .ehostacts { gap: 8px; margin: 6px 0 2px; }
 .ehostacts:empty { display: none; }
 .nodeop .oask { color: var(--warn); font-weight: 700; }
@@ -2745,3 +2779,416 @@ body.pageloading::before { content: ""; position: fixed; top: 0; left: 0; right:
   body.pageloading::before { animation: none; background: var(--accent); opacity: .6; }
   .pgspin { animation: none; }
 }
+/* Start, an Android app (startapk.js): the devices by their target names, + Add a device. */
+.akchips { padding: 8px 0 4px; }
+.akchips .mono { font-size: 12.5px; }
+.akadd { margin-top: 10px; padding: 6px 12px; border: 1px dashed var(--line-strong); border-radius: 99px; background: none; color: var(--muted); }
+.akadd:hover { border-color: var(--accent); color: var(--accent); }
+.akmake { margin-top: 10px; }
+.akmake .stmprev code { font-size: 12.5px; }
+/* Running: an Android device's tile, its portrait screen whole in the tile's box. */
+.rdev .rshot img { position: absolute; inset: 0; }
+/* Running › a device: the screen, and its tabs beside it (Logcat, Apps); stacked when narrow. */
+.devview .hostbar .devtools { display: flex; gap: 6px; flex-wrap: wrap; }
+.devview .devtools [aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.devmain { display: flex; gap: 16px; align-items: flex-start; }
+.devmain .devbody { flex: none; }
+.devside { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.devtabs { margin: 0; }
+.devpane[hidden] { display: none; }
+pre.devlog { height: calc(100vh - 290px); min-height: 240px; overflow: auto; margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 11.5px; }
+.devlog .lgV, .devlog .lgD { color: var(--muted); }
+.devlog .lgW { color: var(--warn); }
+.devlog .lgE, .devlog .lgF { color: var(--bad); }
+.devlog .lgcrash { background: color-mix(in srgb, var(--bad) 14%, transparent); font-weight: 600; }
+@media (max-width: 1000px) { .devmain { flex-direction: column; align-items: stretch; } .devmain .devbody { align-self: center; } }
+/* An app: its name and details, its actions beside them, or under them when the pane is narrow. */
+.devapp { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.devapp .lname { flex: 1 1 220px; min-width: 0; overflow-wrap: break-word; }
+.devapp .lact { display: flex; flex: none; gap: 6px; }
+.devterm { height: calc(100vh - 260px); min-height: 240px; border-radius: 8px; padding: 6px; overflow: hidden; }
+/* The device page's Elements (highlighted on the screen), Crashes, Emulator and app permissions. */
+.devscr { position: relative; display: inline-block; line-height: 0; }
+.devhl { position: absolute; border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 3px; pointer-events: none; }
+.devels { max-height: calc(100vh - 300px); overflow: auto; }
+.devel { display: flex; align-items: center; gap: 10px; cursor: default; }
+.devel .lname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.devel:hover, .devel.on { background: var(--hover); }
+.devel.on { box-shadow: inset 3px 0 0 var(--accent); }
+.devcrash { margin: 0 0 8px; padding: 0; }
+.devcrash summary { padding: 10px 12px; cursor: pointer; display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: baseline; }
+.devcrash .devcrashtitle { overflow-wrap: anywhere; }
+.devcrash pre { margin: 0; max-height: 360px; overflow: auto; font-size: 11.5px; border-radius: 0 0 8px 8px; }
+/* The device page's tabs: a bar on each (its controls left, its state and actions right), counts
+   on the tab names, empty states, and the Emulator tab's cards. */
+.ptabs.devtabs { flex-wrap: wrap; overflow: visible; row-gap: 0; }   /* every tab in sight in a narrow pane */
+.devtabs button { padding-left: 10px; padding-right: 10px; }
+.devtabs .devcount { display: inline-block; min-width: 18px; padding: 0 6px; margin-left: 4px; border-radius: 99px; font-size: 11.5px; line-height: 18px;
+  text-align: center; background: var(--code); color: var(--muted); font-weight: 600; }
+.devtabs .devcount.bad { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
+.devbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; min-height: 34px; }
+.devbar .seg { flex: none; }
+.devbar .devfind { flex: 1 1 160px; min-width: 120px; max-width: 360px; }
+.devbar .devlgapp { max-width: 240px; }
+.devbar .spacer { flex: 1; }
+.devlive { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); padding: 0 4px; }
+.devlive .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+.devlive.on .dot { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+.devlive.paused .dot { background: var(--muted); }
+.devlive.off .dot { background: var(--bad); }
+.devbar [aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.devempty { padding: 28px 20px; text-align: center; }
+.devempty strong { display: block; font-size: 15px; margin-bottom: 4px; }
+.devempty p { margin: 0; }
+.devdrop { display: flex; align-items: center; gap: 12px; border: 1.5px dashed var(--line-strong); border-radius: 10px; padding: 14px 16px;
+  margin: 0 0 12px; font-size: 13.5px; transition: border-color .12s, background .12s; }
+.devdrop .emuico { width: 22px; height: 22px; color: var(--muted); }
+.devdrop.over { border-color: var(--accent); background: var(--accent-soft); }
+.devdrop.over .emuico { color: var(--accent); }
+.devbrowse { display: inline-block; padding: 5px 12px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--panel);
+  cursor: pointer; font-size: 13.5px; white-space: nowrap; }
+.devbrowse:hover { background: var(--hover); }
+.devapp .devappmeta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+.devapp .devappmeta .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.devdetails { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.devdetails .panel { margin: 0; }
+.devdetails h4 { margin: 0 0 8px; font-size: 13px; }
+.devdetails dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: 12.5px; }
+.devdetails dt { color: var(--muted); }
+.devdetails dd { margin: 0; overflow-wrap: anywhere; }
+.devdisc { white-space: nowrap; border: 0; background: none; padding: 2px 6px; color: var(--accent); font-size: 12.5px; cursor: pointer; border-radius: 5px; }
+.devdisc:hover { background: var(--accent-soft); }
+.devperms { flex-basis: 100%; order: 3; margin: 8px 0 2px; padding: 10px 12px; border-radius: 8px; background: var(--code); }
+.devpermhead { margin-bottom: 8px; }
+.devpermgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 16px; }
+.devperm { align-items: center; font-size: 12.5px; gap: 10px; }
+.devperm .mono { overflow-wrap: anywhere; }
+/* Emulator: cards in a grid, each a header (icon, title, what it does) and its controls. */
+.emugrid { columns: 300px 3; column-gap: 12px; max-height: calc(100vh - 250px); overflow: auto; padding: 1px 2px 8px 1px; }
+.emucard { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px;
+  break-inside: avoid; margin: 0 0 12px; }
+.emucard header { display: flex; gap: 10px; align-items: flex-start; }
+.emucard header h4 { margin: 0; font-size: 14px; font-weight: 600; }
+.emucard header p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.emuico { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.emucard header .emuico { width: 30px; height: 30px; padding: 6px; border-radius: 8px; color: var(--accent); background: var(--accent-soft); box-sizing: border-box; }
+.emubody { display: flex; flex-direction: column; gap: 10px; }
+.emurow { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.emurow .fld.grow { flex: 1 1 140px; min-width: 0; }
+.emurow .fld.grow input, .emurow .fld.grow select { width: 100%; box-sizing: border-box; }
+.emucard .fld > span { font-weight: 500; font-size: 12px; color: var(--muted); }
+.emucard .fld select { min-height: 32px; }
+.emucard .fld .seg { align-self: flex-start; }
+.emurow > button { min-height: 32px; }
+.emusws { display: flex; flex-direction: column; gap: 8px; }
+.emusw { align-items: center; }
+.emusw strong { font-weight: 500; font-size: 13.5px; }
+.emusw small { display: block; font-size: 12px; }
+.emubatt { display: flex; align-items: center; gap: 12px; }
+.emubatt strong { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; min-width: 60px; }
+.emubatt input[type=range] { flex: 1; }
+.emugauge { position: relative; flex: none; width: 34px; height: 18px; padding: 2px; border: 1.5px solid var(--muted); border-radius: 4px; box-sizing: border-box; }
+.emugauge::after { content: ""; position: absolute; right: -5px; top: 4px; width: 3px; height: 7px; border-radius: 0 2px 2px 0; background: var(--muted); }
+.emugauge span { display: block; height: 100%; background: var(--ok); border-radius: 1.5px; transition: width .1s; }
+.emugauge.low span { background: var(--bad); }
+.emucard input[type=range] { width: 100%; accent-color: var(--accent); }
+.emurec .recdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: currentColor; margin-right: 8px; vertical-align: 1px; }
+.emurec.on .recdot { background: var(--bad); animation: emublink 1s infinite; }
+@keyframes emublink { 50% { opacity: .25; } }
+.emusnaps { display: flex; flex-direction: column; gap: 6px; }
+.emusnap { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; }
+@media (max-width: 1000px) { .emugrid, .devels { max-height: none; overflow: visible; } }
+.devel .noname { color: var(--muted); font-weight: 400; }
+/* Add an environment: the device card's choices under its profile tiles. */
+.aeprofiles + .anote, .aeprofiles + .aecustom { margin-top: 12px; }
+.aestart { grid-template-columns: minmax(0, 340px); margin: 14px 0 8px; }
+.aestart + .opt, .aestart ~ .opt { display: flex; align-items: baseline; gap: 8px; margin-top: 6px; }
+.aecustom .afields { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); padding: 10px 0 4px; }
+input.aever { width: 100%; max-width: 160px; font: inherit; font-size: 12.5px; padding: 2px 6px; }
+/* A tool's version as a menu, for a tool that says which versions it has. */
+.tchip select.tpvermenu { min-height: 0; padding: 0 4px; font-size: 12px; margin-left: 6px; max-width: 140px; }
+/* Add an environment in steps (as Start): Keep under the versions. */
+.aepage .aekeep { margin-top: 12px; }
+/* An Android version installed already: a mark, not a checkbox; Installed and Remove on its right. */
+.trow.aeinst { cursor: default; }
+.trow.aeinst:hover { background: none; }
+.aeok { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.aeok svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.aeinstacts { display: flex; align-items: center; justify-content: flex-end; gap: 10px; font-family: inherit; overflow: visible; }
+.aeinstd { color: var(--ok); font-size: 12.5px; font-weight: 600; }
+.aeinstacts button { padding: 2px 10px; font-size: 12.5px; }
+/* An engine turned off: its switches outlined, to be noticed. */
+.devswitch { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; }
+.eswitches.off { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+/* wjtest's memory (memBar): the computer's memory in segments, a tick at wjtest's limit; its key a popover. */
+.membar { position: relative; display: inline-flex; height: 7px; min-width: 140px; background: var(--code); border-radius: 99px; overflow: hidden; vertical-align: middle; cursor: default; }
+.membar > i { display: block; height: 100%; flex: none; }
+.ms-other { background: color-mix(in srgb, var(--muted) 55%, transparent); }
+.ms-vm, .ms-cont { background: var(--accent); }
+.ms-cont { opacity: .75; }
+.ms-dev { background: var(--live, #35c6d6); }
+.ms-res { background: repeating-linear-gradient(135deg, var(--accent) 0 2px, transparent 2px 5px); }
+.ms-free { background: var(--code); border: 1px solid var(--line); }
+.membar .ms-limit { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); opacity: .8; }
+.memhelp { display: inline-flex; }
+.memkey { display: grid !important; grid-template-columns: auto auto; gap: 3px 14px; font-size: 12px; }
+.memkey > span:nth-child(even) { text-align: right; font-variant-numeric: tabular-nums; }
+.memkey .mk { display: inline-flex; align-items: center; gap: 7px; }
+.memkey .mk > i, .memkey .mk > b { display: inline-block; width: 12px; height: 8px; border-radius: 2px; }
+.memkey .mk > b.ms-limit { width: 2px; height: 11px; background: var(--text); margin: 0 5px; }
+.nmem .membar { min-width: 80px; width: 80px; }
+.sysstat .memhelp, .sysstat .membar { display: flex; width: 100%; min-width: 0; }
+.lh-meter .membar { min-width: 80px; }
+.memhead { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; white-space: nowrap; }
+/* Add pages' Environment step: environments as rows, their tools as chips. */
+.envrows { max-height: 420px; }
+.envrows .envchips { margin-top: 3px; }
+.envchips { display: flex; flex-wrap: wrap; gap: 4px; }
+.envchip { font-size: 11.5px; padding: 0 7px; border-radius: 999px; background: var(--code); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.envchip.mono { font-family: var(--mono); }
+.envrows .bprow.off { opacity: .6; cursor: default; padding-left: 38px; }
+.envrows .bprow > .badge { margin-left: auto; align-self: center; }
+.envoff > summary { cursor: pointer; list-style: none; }
+.envoff > summary::before { content: "› "; display: inline-block; transition: transform .1s; }
+.envoff[open] > summary::before { transform: rotate(90deg); }
+#ac-env .atiles { margin-bottom: 12px; }
+
+/* Add a device: the phone's own steps, numbered */
+.adsteps { padding-left: 20px; margin: 10px 0 0; }
+.adsteps li { margin: 2px 0; }
+.adnet { display: flex; flex-direction: column; gap: 4px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.adnetrow { display: flex; gap: 6px; align-items: center; }
+.adnetrow input { width: 220px; }
+.adnetrow #ad-code { width: 90px; }
+.adpair { margin-top: 4px; }
+.adpair summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+.adpair .adnetrow { margin: 6px 0 2px; }
+
+/* The Library (library.js): its pages in a row under the header, on its pages only. */
+body.lib { --libh: 41px; }
+.libnav { display: flex; align-items: stretch; gap: 16px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--line);
+  background: var(--panel); overflow-x: auto; scrollbar-width: none; }
+.libnav[hidden] { display: none; }
+.libtabs { display: flex; gap: 2px; }
+.libtabs a { display: flex; align-items: center; gap: 7px; padding: 0 12px; color: var(--muted); white-space: nowrap; font-weight: 500;
+  font-size: 13.5px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.libtabs a:hover { color: var(--text); text-decoration: none; }
+.libtabs a.on { color: var(--text); border-bottom-color: var(--accent); }
+.libtabs a .navico { width: 15px; height: 15px; }
+.libtabs a.on .navico { color: var(--accent); }
+.libabout { align-self: center; margin-left: auto; color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+@media (min-width: 901px) {
+  body.lib .bpshell { height: calc(100vh - var(--toph, 52px) - var(--libh)); height: calc(100dvh - var(--toph, 52px) - var(--libh)); }
+}
+@media (max-width: 900px) {
+  .libnav { padding: 0 4px; }
+  .libabout { display: none; }
+}
+@media (max-width: 520px) {
+  .libtabs a { padding: 0 9px; }
+}
+
+/* The Toolsets page (laid out as Blueprints: .bpshell). */
+.tsfind { padding: 8px 8px 2px; flex: none; }
+.tsfind input { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; color: var(--text); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 7px; padding: 5px 9px; }
+.tsfind input:focus { outline: none; border-color: var(--accent); }
+.tsshell .bpmore.tsgroup.first { border-top: 0; margin-top: 0; padding-top: 10px; }
+.tsshell .tsfind + .bpitems { padding-top: 2px; }
+.tsshell .tslabel { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.tsshell .bpitemhead { align-items: center; }
+.tsshell .bpitemhead .badge { font-size: 11px; line-height: 17px; padding: 0 6px; flex: none; }
+.tsshell .bpitemmeta { flex-wrap: nowrap; min-width: 0; }
+.tsshell .bpitemmeta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tsshell .bpitemmeta .mono { flex: none; max-width: 55%; }
+.tsdev { flex: none; font-size: 10.5px; font-weight: 600; letter-spacing: .02em; padding: 0 6px; line-height: 17px; border-radius: 999px;
+  color: var(--accent); background: var(--accent-soft); }
+.tsdev.big { font: 12.5px var(--mono); padding: 1px 8px; }
+.tsnote { font-size: 12.5px; margin-top: 3px; }
+.tsbanner { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0 2px; padding: 8px 12px; border-radius: 8px;
+  border: 1px solid var(--line); font-size: 13px; }
+.tsbanner.warn { border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 7%, transparent); }
+.tsbanner.bad { border-color: color-mix(in srgb, var(--bad) 40%, transparent); background: color-mix(in srgb, var(--bad) 7%, transparent); }
+.tsbanner.ok { background: color-mix(in srgb, var(--ok) 5%, transparent); }
+table.tswhere { width: auto; min-width: min(100%, 560px); font-size: 13px; }
+table.tswhere td { padding: 4px 10px 4px 0; vertical-align: top; border: 0; }
+table.tswhere td.tssys { width: 210px; max-width: 260px; color: var(--text); padding-left: 10px; }
+table.tswhere tr.tsoff td.tssys { color: var(--muted); }
+table.tswhere tr.tswhereg th { text-align: left; font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
+  color: var(--muted); padding: 12px 0 4px; }
+table.tswhere tr:first-child.tswhereg th { padding-top: 2px; }
+.tswhy { font-size: 12px; color: var(--warn); }
+.tspresetdlg .row { gap: 12px; align-items: flex-start; }
+.tspresetdlg .dlgbody { display: flex; flex-direction: column; gap: 12px; }
+.tspresetdlg label.radio { display: flex; gap: 8px; align-items: baseline; font-weight: 400; min-height: 0; }
+.tspresetdlg label.radio input { min-height: 0; }
+table.tspresets td.tsacts { white-space: nowrap; text-align: right; padding-right: 0; }
+table.tspresets td.tsacts .btn + * { margin-left: 6px; }
+table.tspresets { width: auto; min-width: min(100%, 560px); font-size: 13px; margin-top: 8px; }
+table.tspresets th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 14px 4px 0; border-bottom: 1px solid var(--line); }
+table.tspresets td { padding: 6px 14px 6px 0; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tsdevhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.tscmd { margin-top: 10px; font-size: 13px; }
+.tscmd code, .tsshell .bpbody > code { word-break: break-all; }
+pre.tscode { margin: 0; padding: 10px 12px; font: 12.5px/1.5 var(--mono); background: var(--code); overflow-x: auto; max-height: 520px; }
+/* Its files: the definition and the scripts in a list beside the editor (as a blueprint's). */
+.fvnone { font-size: 12.5px; padding: 3px 8px; }
+.tsidrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; font-size: 13px; }
+.tsidrow > span { font-weight: 600; }
+.tsidrow input { width: 220px; }
+.tsstat { font-size: 12.5px; }
+@media (max-width: 900px) {
+  table.tswhere, table.tswhere tbody, table.tswhere tr, table.tswhere td { display: block; width: auto; min-width: 0; }
+  table.tswhere tr:not(.tswhereg) { padding: 4px 0 6px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+  table.tswhere td.tssys { width: auto; max-width: none; padding: 0 0 2px; font-weight: 500; }
+  table.tswhere td { padding: 0; }
+  table.tswhere tr.tswhereg th { display: block; }
+  table.tspresets { display: block; overflow-x: auto; }
+}
+/* Its review: everything shown, then accepted. */
+dialog.dlg.tsreviewdlg { width: min(920px, calc(100vw - 32px)); }
+.tsreviewdlg .dlgbody { max-height: min(70vh, 720px); overflow-y: auto; }
+.tsreviewdlg pre.tscode { border-radius: 6px; border: 1px solid var(--line); max-height: none; }
+.tsrevh { margin: 14px 0 6px; font-size: 13px; }
+.tsrisk { font-size: 13px; line-height: 1.55; }
+
+/* An environment's Tools tab: its file's parts as fields, and the tool picker, in the page. */
+.envtools { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 20px 12px; min-height: 0; }
+.envfields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.envfields .fld { margin: 0; }
+.envtools .envpick { flex: 1 1 420px; display: flex; min-height: 360px; }
+.envtools .envpick > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.envtools .envpick > div > * { flex: none; }
+.envtools .envpick .tchosen { height: 66px; min-height: 0; overflow-y: auto; align-content: flex-start; align-items: flex-start; }
+.envtools .envpick .tlist { flex: 1 1 0; min-height: 160px; max-height: none; }
+.envtools .bpfoot { flex: none; }
+.envshell .bpbody.fill > .tsbanner, .envshell .bpbody > .tsbanner { margin: 0; }
+@media (max-width: 900px) {
+  .envfields { grid-template-columns: 1fr; }
+  .envtools { padding: 12px 14px; }
+  .envtools .envpick .tother { grid-template-columns: 1fr; }
+}
+
+/* Lab (lab.js): the computers in three rows joined by lines (who uses this computer, this
+   computer, what it uses), and the details of the card picked below them. */
+.labmap { position: relative; display: grid; gap: 34px; padding: 18px 16px 20px; margin: 12px 0 18px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.labtier { display: grid; grid-template-columns: 170px minmax(0, 1fr); align-items: start; gap: 12px; position: relative; z-index: 1; }
+.labtl { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding-top: 12px; }
+.labcards { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 32px 14px; padding: 0 22px; }
+.labcol { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.labcard { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 150px; max-width: 240px; padding: 8px 12px;
+  text-align: left; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 9px; box-shadow: var(--shadow); }
+button.labcard { cursor: pointer; }
+button.labcard:hover { border-color: var(--accent); background: var(--panel); }
+.labcard.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.labcard.me { min-width: 220px; border-width: 2px; }
+.labcard.pending { border-style: dashed; background: transparent; }
+.lcname { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.lcsub { font-size: 12px; color: var(--muted); font-family: var(--mono); overflow-wrap: anywhere; }
+.lcsub:empty { display: none; }
+.lcbadges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; }
+.lcbadges code { font-size: 11.5px; }
+.lcboth { color: var(--accent); font-weight: 700; }
+.lcop .nodeop { margin-top: 2px; max-width: 220px; }
+.lcop:empty { display: none; }
+.labchip { display: inline-block; padding: 1px 8px; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; }
+.labempty { color: var(--muted); font-size: 13px; padding: 8px 0; display: flex; align-items: center; gap: 10px; }
+.labedges { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 0; overflow: visible; }
+.labedges .le { fill: none; stroke-width: 1.6; stroke: var(--line-strong); }
+.labedges .drop { stroke-width: 3; }
+.labedges .le-control { stroke: var(--accent); }
+.labedges .le-test { stroke: color-mix(in srgb, var(--ok) 70%, var(--line-strong)); }
+.labedges .le-paused { stroke: var(--warn); stroke-dasharray: 5 4; }
+.labedges .le-wait { stroke: var(--warn); stroke-dasharray: 3 4; }
+.labedges .le-bad { stroke: var(--bad); stroke-dasharray: 5 4; }
+.labdetail h2 { margin: 0 0 10px; }
+.labdetail h3 { margin: 18px 0 8px; font-size: 15px; }
+.labdetail .panel { margin-bottom: 10px; }
+.labdhead { gap: 8px; align-items: center; margin-bottom: 10px; }
+.labsect { margin-top: 18px; border: 1px solid var(--line); border-top: 3px solid var(--sc, var(--line-strong)); border-radius: var(--radius);
+  background: color-mix(in srgb, var(--sc, var(--muted)) 4%, var(--bg)); overflow: hidden; }
+.labsect > .labdhead { margin: 0; padding: 10px 14px; background: color-mix(in srgb, var(--sc, var(--muted)) 11%, var(--panel)); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.labsect > .labdhead h2 { font-size: 17px; }
+.labsect > .lsbody { padding: 12px 14px 4px; }
+.labsect > .lsbody > h3:first-child { margin-top: 0; }
+.labdhead h2 { margin: 0; }
+.labdhead .ncolor { margin-right: 0; }
+.labdir { display: grid; gap: 8px; margin-bottom: 14px; }
+.labdir label { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; cursor: pointer; }
+.labdir label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.labdir small { display: block; color: var(--muted); }
+@media (max-width: 700px) {
+  .labtier { grid-template-columns: 1fr; }
+  .labtl { justify-self: center; padding: 0 8px; text-align: center; background: var(--panel); }
+  .labtl:empty { display: none; }
+}
+.labtos { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.labto { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; color: var(--text); text-decoration: none;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.labto:hover { border-color: var(--accent); text-decoration: none; }
+.labto .muted { font-size: 12.5px; }
+.ptabs a .navcount { margin-left: 4px; }
+.labcard.compact { min-width: 0; padding: 5px 10px; }
+.labcard.compact .lcname { font-weight: 500; font-size: 13.5px; }
+.lcmark { width: 8px; height: 8px; border-radius: 50%; margin-left: 2px; background: var(--muted); }
+.lcmark.lm-control { background: var(--accent); }
+.lcmark.lm-test { background: var(--ok); }
+.lcmark.lm-paused { background: var(--warn); }
+.labbar { gap: 10px; align-items: center; margin: 12px 0 0; }
+.labbar input[type=search] { max-width: 320px; flex: 1; }
+.labseg { display: inline-flex; }
+.labseg .btn { border-radius: 0; }
+.labseg .btn:first-child { border-radius: 7px 0 0 7px; }
+.labseg .btn:last-child { border-radius: 0 7px 7px 0; margin-left: -1px; }
+.labseg .btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); position: relative; }
+.labtable { margin: 12px 0 18px; }
+.labtable tr.pick { cursor: pointer; }
+.labtable tr.pick:hover td { background: var(--hover); }
+.labtable tr.on td { background: var(--accent-soft); }
+.labsort { all: unset; cursor: pointer; font-weight: inherit; }
+.labsort:hover, .labsort.on { color: var(--text); text-decoration: underline; }
+/* A node's lab: a band of its color under the header, its name in the title, the way back. */
+body.onnode::before { content: ""; position: fixed; left: 0; right: 0; top: var(--toph, 52px); height: 4px; z-index: 6; background: var(--onnode, var(--accent)); }
+.titleback { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; margin: 0 6px 0 -4px; border-radius: 7px;
+  color: var(--muted); font-size: 20px; text-decoration: none; vertical-align: 2px; }
+.titleback:hover { color: var(--text); background: var(--hover); text-decoration: none; }
+.labwho { display: inline-flex; align-items: center; gap: 8px; margin-right: 6px; }
+.labwho .ndot { width: 12px; height: 12px; }
+.labpair .row { gap: 8px; align-items: center; }
+.labpair .labfp { margin-top: 8px; overflow-wrap: anywhere; }
+.labpair pre.log { margin: 8px 0 0; }
+.labsw { gap: 14px; flex-wrap: nowrap; }
+.labsw .switch span:last-child { font-size: 13px; }
+.labsw.labback { margin-top: 6px; }
+/* The Lab's Overview on a wide screen: the page wider, the details of the computer picked in a
+   column beside the map or list, kept in view while the map scrolls. */
+@media (min-width: 1500px) {
+  body.labwide main { max-width: 1900px; }
+  .labsplit { display: grid; grid-template-columns: minmax(0, 1fr) clamp(440px, 30vw, 560px); gap: 18px; align-items: start; }
+  .labsplit > .labdetail { position: sticky; top: calc(var(--toph, 52px) + 12px); max-height: calc(100vh - var(--toph, 52px) - 24px);
+    overflow-y: auto; margin-top: 12px; border-radius: var(--radius); }
+  .labsplit > .labdetail > .labsect { margin-top: 0; }
+  .labsplit .labtier { grid-template-columns: 120px minmax(0, 1fr); }
+  .labsplit .labtos { grid-template-columns: 1fr 1fr; }
+}
+/* Visible (Lab): a breathing dot and its countdown while other computers can find this one. */
+.labvis .row { gap: 8px; align-items: center; }
+.labvis.on { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
+.visdot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); --live: var(--accent); animation: live-pulse 1.8s ease-in-out infinite; }
+#labvisleft { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .visdot { animation: none; } }
+/* Add a computer: the computers a scan finds, each picked with a click. */
+.labscanhead { gap: 8px; align-items: baseline; margin: 14px 0 6px; }
+.labscan { display: grid; gap: 6px; margin-bottom: 14px; min-height: 44px; }
+.labscanrow { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--panel); color: var(--text); cursor: pointer; font: inherit; }
+.labscanrow:hover:not(:disabled) { border-color: var(--accent); background: var(--hover); }
+.labscanrow:disabled { cursor: default; opacity: .65; }
+.labscanrow .lsname { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.labscanrow .lspair { padding: 4px 12px; border-radius: 7px; background: var(--accent); color: #fff; font-weight: 600; font-size: 13px; }
+.labscanempty { padding: 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius); }
+/* The 6-digit code to compare, large. */
+.labbigcode { font-family: var(--mono, ui-monospace, monospace); font-size: 34px; font-weight: 700; letter-spacing: .12em; text-align: center; margin: 14px 0; }
+dialog.labwait { width: min(460px, calc(100vw - 32px)); }

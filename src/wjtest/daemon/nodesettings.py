@@ -21,7 +21,7 @@ from ..host import hostos
 GROUPS = (
     ("capacity", "Capacity", "What this computer gives to the machines it runs."),
     ("leases", "Leases", "How long a leased machine stays, without activity and in all."),
-    ("paired", "Paired computers", "The defaults for every computer paired with this one; Settings › Access sets them per "
+    ("paired", "Paired computers", "The defaults for every computer paired with this one; Lab sets them per "
                                    "computer. This computer's own user is limited by memory only."),
     ("agents", "AI agents", "What an AI agent working through wjtest may start on its own."),
     ("cleanup", "Clean-up", "What's kept, and for how long."),
@@ -185,7 +185,8 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("node", "keep_runs", "cleanup", "Keep at most", "The newest runs; older ones go first.",
             default=1000, unit="runs", low=10, high=1000000),
     Setting("host", "unused_tools_days", "cleanup", "Remove unused tool layers",
-            "A tool layer no name refers to, unused this long, is removed when unused images are.", default=30,
+            "A tool layer no name refers to, or an environment on this computer, unused this long, is removed "
+            "when unused images are.", default=30,
             unit="days", low=1, high=3650, zero="never"),
     Setting("containers", "tools_max_age", "cleanup", "Rebuild tool layers older than",
             "Older ones are marked outdated, and rebuilt on their next use.", default=30, unit="days", low=1,
@@ -203,6 +204,13 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("node", "updates", "policy", "Updates from other computers",
             "Computers with control may send this one a new wjtest (it switches when nothing runs).",
             kind="choice", default="admins", choices=(("admins", "Allowed"), ("off", "Off")), local=True),
+    Setting("node", "licences_from_others", "policy", "Licences accepted on other computers",
+            "A run on this computer for a computer with control of it may use the licences accepted there; "
+            "off, only those accepted here.", kind="switch", default=True, local=True),
+    Setting("node", "toolsets_from_others", "policy", "Toolsets from other computers",
+            "A computer with control of this one may bring its own toolsets to build an environment here "
+            "(their scripts run here as this computer's user); off, only this computer's toolsets.",
+            kind="switch", default=True, local=True),
     Setting("node", "status_users", "policy", "Show who's testing",
             "Other computers' desktop widgets see which computer tests here; off, only that something does.",
             kind="switch", default=True, local=True),
@@ -211,7 +219,7 @@ SETTINGS: tuple[Setting, ...] = (
             default=30, unit="days", low=1, high=3650, local=True),
     # ---- machines' sign-in (catalog/passwords.py: the password itself isn't in config.toml)
     Setting("guests", "password", "guests", "tester's password",
-            "Keeps out people at a machine's screen or on its network; whoever can run wjtest gets in with its SSH key anyway.",
+            "Keeps out people at a machine's screen or on its network; anyone who can run wjtest can still log in, with its SSH key.",
             kind="choice", default="default", choices=(("default", "tester"), ("own", "Custom"), ("random", "Random, per machine")),
             local=True),
     # ---- engines (each engine's page, beside its title)
@@ -219,6 +227,7 @@ SETTINGS: tuple[Setting, ...] = (
     _engine("qemu", "QEMU", "Linux and Windows VMs."),
     _engine("docker", "Docker", "Containers."),
     _engine("physical", "Physical", "Tests on real computers: this one, or others over SSH."),
+    _engine("devices", "Devices", "Android devices on this computer: its emulators, and the phones and tablets joined to it."),
 )
 
 BY_ID = {s.id: s for s in SETTINGS}

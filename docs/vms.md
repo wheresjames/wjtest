@@ -108,8 +108,8 @@ wjtest vm discard <ref>     # delete a stopped VM
 wjtest vm list              # machines, versions, VMs, ports, evaluation expiry
 ```
 
-`down`, `kill`, `reset` and `discard` refuse while a test holds the VM. `--force` does it
-anyway.
+`down`, `kill`, `reset` and `discard` refuse while a test holds the VM. `--force` overrides
+the hold.
 
 All of these run as jobs in wjtestd, so they show on the Activity page, and the UI's buttons
 do the same.
@@ -187,7 +187,7 @@ wjtest compare now.png after.png --out diff.png   # what changed, outlined in re
   When an app doesn't take part, `find` reads the picture instead (OCR, with `tesseract` on this
   computer).
 - **`type`** types as on a US keyboard, over VNC. `--in-session` has the desktop type it
-  instead (containers and Linux VMs on X11), whatever its keyboard layout.
+  instead (containers and Linux VMs on X11), regardless of its keyboard layout.
 - **`wait`** also takes `--change` (until something moves), `--window TITLE` and `--gone TITLE`.
 - `--shot F` on `click`, `type`, `key` and `wait` takes a picture after.
 - The same commands work on a container's desktop: `container:<name>` as the ref.
@@ -257,7 +257,7 @@ down, within those six.
   auditing is still on in it, and the next watch's end sets it back.) Windows' SSH server
   doesn't end a session's programs when the connection closes, so the trace also looks after
   itself: one at a time, and each for at most ten minutes, with wjtest starting the next. A
-  program that has already ended by the time its event comes (a quick `curl.exe`, say) is
+  program that has already ended by the time its event comes (a short-lived `curl.exe`, for example) is
   named from its path, without parents.
 - **macOS:** `tcpdump` on Apple's `pktap` interface, which gives each packet's process, as root
   (tester's `sudo`). A lookup is named after the program that asked: `mDNSResponder` sends

@@ -904,7 +904,7 @@ def test_custom_docker_targets_list_and_go_with_their_blueprint(daemon, monkeypa
     from test_daemon import client_for
 
     from wjtest import util
-    monkeypatch.setattr(util, "engine", lambda: None)           # no engine: nothing built
+    monkeypatch.setattr(util, "engine", lambda any_mode=False: None)           # no engine: nothing built
     blueprints.save("ubu-xfce", {"blueprint": {"extends": "debian-13-xfce", "version": "2"}, "source": {"kind": "container", "image": "ubuntu:22.04"},
                                  "system": {"family": "apt", "distro": "ubuntu-22.04"}})
 

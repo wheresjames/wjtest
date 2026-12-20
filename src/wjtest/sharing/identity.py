@@ -281,7 +281,7 @@ class Identity:
         return True
 
     def client_context(self, node_pem: str) -> ssl.SSLContext:
-        """To a node: present our certificate, trust only the node's pinned one, no host names."""
+        """To a node: present this computer's certificate, trust only the node's pinned one, no host names."""
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_3
         ctx.check_hostname = False

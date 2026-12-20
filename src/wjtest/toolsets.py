@@ -7,7 +7,12 @@ spells it.
 
 An entry is installed by packages where its family has them (`packages`, or the family's own
 list), else by its `script` (a pinned download, checked against its sha256). Neither: not
-available there. `requires` brings other toolsets with it; `libc`, `arch` and `distros` narrow
+available there.
+
+On a host (this computer, a node), toolsets come from conda-forge instead, into a folder of
+wjtest's (an environment on the host): the conda families, one per host system, take an entry's
+`conda` names (`conda_<system>` where that system's differ; [] where it hasn't one), never the
+distributions' `packages`. `requires` brings other toolsets with it; `libc`, `arch` and `distros` narrow
 where it's offered; `path`, `env` and `profile` are what it adds to the image; `check` is run
 after the build."""
 
@@ -25,6 +30,8 @@ FAMILIES = ("apt", "dnf", "zypper", "pacman", "apk")
 # VMs' other systems: no packages, and only what an entry's own table for them says (entry()).
 SYSTEMS = {"windows": "Windows", "macos": "macOS"}
 ALL_FAMILIES = (*FAMILIES, *SYSTEMS)
+# Hosts' environments: conda-forge's packages, per host system (conda_<system> overrides conda).
+CONDA = {"conda-linux": "linux", "conda-macos": "macos", "conda-windows": "windows"}
 PREFIXES = {"windows": "C:\\tools\\{id}"}          # where an installer puts its tool; else /opt/<id>
 ARCHES = ("amd64", "arm64")
 SCRIPTS = RECIPES / "toolsets"
@@ -38,23 +45,49 @@ FETCH = {"apt": ["curl", "ca-certificates", "tar", "gzip"], "dnf": ["tar", "gzip
 
 
 @functools.cache
-def catalog() -> dict[str, dict]:
-    """{id: entry}, in the file's order (docs: the file's header)."""
+def builtin_catalog() -> dict[str, dict]:
+    """wjtest's own toolsets: {id: entry}, in the file's order (docs: the file's header)."""
     return tomllib.loads((RECIPES / "toolsets.toml").read_text())
+
+
+def catalog() -> dict[str, dict]:
+    """Every toolset: the built-in ones, then the user's (usertoolsets.py: this computer's own,
+    and those a request from another computer brought)."""
+    from . import usertoolsets
+    custom = usertoolsets.entries()
+    return {**builtin_catalog(), **custom} if custom else builtin_catalog()
+
+
+def script_path(tid: str, name: str) -> Path:
+    """A toolset's script: recipes/toolsets/'s, or a user toolset's own folder's."""
+    from . import usertoolsets
+    return usertoolsets.script_path(tid, name) or SCRIPTS / name
 
 
 def entry(tid: str, family: str = "") -> dict | None:
     """A toolset as it is on a family: the catalog's entry on Linux; on Windows and macOS its label
-    and group with its own table for that system, and nothing of Linux's."""
+    and group with its own table for that system, and nothing of Linux's. On a host (a conda
+    family) the entry with its conda names, or its own table there ([<id>.conda-macos]: a
+    download installed into the environment, host_table) when it has one."""
     t = catalog().get(tid)
-    if t is None or family not in SYSTEMS:
+    if t is None or (family not in SYSTEMS and not host_table(tid, family)):
         return t
     return {"label": t["label"], "group": t["group"], **(t.get(family) or {})}
 
 
+def host_table(tid: str, family: str) -> bool:
+    """The toolset has its own table for this host family: a download its script installs into
+    the environment's folder, as the user (paths and variables relative to the environment)."""
+    return family in CONDA and isinstance((catalog().get(tid) or {}).get(family), dict)
+
+
 def _listed(table: dict, family: str) -> list[str] | None:
     """A {packages, <family>} table's packages on a family: the family's own list (empty: not
-    there), else `packages`; None when neither says."""
+    there), else `packages`; None when neither says. A conda family: conda_<system>, else
+    `conda`, never `packages` (conda-forge's names are its own)."""
+    if family in CONDA:
+        own = table.get(f"conda_{CONDA[family]}", table.get("conda"))
+        return None if own is None else list(own)
     if family in table:
         return list(table[family])
     return list(table["packages"]) if table.get("packages") else None
@@ -67,7 +100,11 @@ def method(tid: str, family: str) -> str | None:
         return None
     if family in SYSTEMS:
         return "script" if t.get("script") else None
+    if host_table(tid, family):
+        return "script" if t.get("script") else None
     pk = _listed(t, family)
+    if family in CONDA:
+        return "packages" if pk else None
     if pk:
         return "packages"
     if pk is None and t.get("script"):
@@ -80,6 +117,8 @@ def packages(tid: str, family: str, packaged_only: bool = False) -> list[str] | 
     `deps`, and what the download needs); None when it isn't available there (packaged_only:
     or isn't installed by packages there)."""
     m = method(tid, family)
+    if m == "script" and family in CONDA:            # what its script needs from conda-forge first
+        return None if packaged_only else list((entry(tid, family) or {}).get("conda") or [])
     if m == "packages":
         return _listed(catalog()[tid], family)
     if m == "script" and family in SYSTEMS:
@@ -175,6 +214,25 @@ def license_text(x: dict) -> str:
     return f"{x['label']}: check that its license permits this use. {x['note'] + ' ' if x['note'] else ''}{x['url']}"
 
 
+def needs_licences(ids: list[str], family: str = "") -> list[str]:
+    """The licences (licenses.py) these toolsets, and those they bring, can't be installed
+    without: each one's `accept`."""
+    out: list[str] = []
+    bare = [t.split("=")[0] for t in ids]           # qt6=6.12.*: a version asked for
+    for tid in with_required([t for t in bare if t in catalog()], family):
+        lic = str((entry(tid, family) or {}).get("accept") or "")
+        if lic and lic not in out:
+            out.append(lic)
+    return out
+
+
+def need_licences(ids: list[str], family: str = "") -> None:
+    """Before a layer with these toolsets is built (one there already is used as it is): their
+    licences accepted, or asked for (licenses.need); licenses.Needed, a ValueError, if not."""
+    from . import licenses
+    licenses.need(needs_licences(ids, family))
+
+
 @dataclass
 class Step:
     """A script toolset's step in the base build."""
@@ -251,12 +309,23 @@ def plan(ids: list[str], family: str, distro: str = "", arch: str = "", have: li
             sha = sha.get(arch or "amd64", "") if isinstance(sha, dict) else sha
             names = t.get("arch_names", {})
             url = mirrored(str(t.get("url", "")).format(version=t.get("version", ""), arch=names.get(arch or "amd64", arch or "amd64")))
+            prefix = f"opt/{tid}" if family in CONDA else PREFIXES.get(family, "/opt/{id}").format(id=tid)  # CONDA: in the environment
             given = {"ID": tid, "VERSION": str(t.get("version", "")), "URL": url, "SHA256": sha,
-                     "PREFIX": PREFIXES.get(family, "/opt/{id}").format(id=tid), "FAMILY": family, "ARCH": arch or "amd64"}
+                     "PREFIX": prefix, "FAMILY": family, "ARCH": arch or "amd64"}
             if family in SYSTEMS:
                 given["STRIP"] = str(t.get("strip", 0))
                 given.update({k: str(v) for k, v in (t.get("extra") or {}).items()})
+            given.update(_device_vars(tid))
             p.steps.append(Step(tid, t["script"], given, bool(t.get("restart"))))
+        if family in CONDA:                      # its own folder's bin: no /opt paths, no profile.d
+            own = t.get("path", []) if host_table(tid, family) else t.get("conda_path", [])
+            p.path += [x for x in own if x not in p.path]                # relative to the environment
+            if host_table(tid, family):
+                p.env.update(t.get("env", {}))                           # {prefix}: the environment's
+            check = t.get("check_conda", t.get("check"))
+            if check:
+                p.checks.append((tid, check))
+            continue
         p.path += [x for x in t.get("path", []) if x not in p.path]
         p.env.update(t.get("env", {}))
         if t.get("profile"):
@@ -283,38 +352,63 @@ def resolve(ids: list[str], family: str, distro: str = "", arch: str = "") -> li
 
 def _lib(script: str) -> str:
     """The helpers an installer sources. macOS has its own: lib.sh is part of Linux layers' keys."""
-    return "lib.ps1" if script.endswith(".ps1") else "mac-lib.sh" if script.startswith("mac-") else "lib.sh"
+    if script.endswith(".ps1"):
+        return "lib.ps1"
+    return "mac-lib.sh" if script.startswith("mac-") else "host-lib.sh" if script.startswith("host-") else "lib.sh"
 
 
 def script_files(p: Plan, pins: bool = False) -> dict[str, Path]:
-    """The files a plan's steps copy into the build: each script and the helpers they share; and
-    pins.sh when packages are asked for at a version (only then: it's part of a layer's name)."""
+    """The files a plan's steps copy into the build: each script and the helpers they share, a
+    device toolset's make script (MAKE); and pins.sh when packages are asked for at a version
+    (only then: it's part of a layer's name)."""
     out = {lib: SCRIPTS / lib for lib in sorted({_lib(s.script) for s in p.steps})}
     if pins or any("=" in x for x in p.packages):
         out["pins.sh"] = SCRIPTS / "pins.sh"
     for s in p.steps:
-        out[s.script] = SCRIPTS / s.script
+        out[s.script] = script_path(s.id, s.script)
+        if s.env.get("MAKE"):
+            out[s.env["MAKE"]] = script_path(s.id, s.env["MAKE"])
     return out
+
+
+def _device_vars(tid: str) -> dict[str, str]:
+    """A device toolset's step's: its make script and the default preset (mobile/drivers.py)."""
+    from .mobile import drivers
+    try:
+        d = drivers.definition(tid)
+    except drivers.DefinitionError:
+        return {}
+    return drivers.default_vars(d) if d else {}
 
 
 def listing(family: str | None = None, distro: str = "", arch: str = "") -> list[dict]:
     """The catalog for the UI: [{id, label, group, by_family: {family: packages | [] (installed by
     its installer) | None}, notes, why_not: {family: why}, method: {family}, requires, version,
-    size}], and with `family` its packages, note and why_not there."""
+    size, offered: [{version, name}], default_version}], and with `family` its packages, note and
+    why_not there. The families are the containers' and VMs' (ALL_FAMILIES) and the computers'
+    own (CONDA: an environment on this computer or a node, on its system and architecture)."""
     out = []
+    fams = (*ALL_FAMILIES, *CONDA)
+
+    def arch_of(f: str) -> str:
+        if f == "macos" or f == "conda-macos":
+            return "arm64"                  # macOS: Apple silicon only
+        return arch
     for tid, t in catalog().items():
-        meth = {f: method(tid, f) for f in ALL_FAMILIES}
-        row = {"id": tid, "label": t["label"], "group": t["group"],
-               "by_family": {f: (packages(tid, f, packaged_only=True) or [] if meth[f] else None) for f in ALL_FAMILIES},
+        meth = {f: method(tid, f) for f in fams}
+        row = {"id": tid, "label": t["label"], "group": t["group"], "custom": t.get("_origin", ""),
+               "devices": bool(isinstance(t.get("device"), dict)),
+               "by_family": {f: (packages(tid, f, packaged_only=True) or [] if meth[f] else None) for f in fams},
                "method": meth,
-               "notes": {f: note(tid, f) for f in ALL_FAMILIES if note(tid, f)},
-               "why_not": {f: w for f in ALL_FAMILIES if (w := why_not(tid, f, "", "arm64" if f == "macos" else arch))},   # macOS VMs: Apple silicon only
+               "notes": {f: note(tid, f) for f in fams if note(tid, f)},
+               "why_not": {f: w for f in fams if (w := why_not(tid, f, "", arch_of(f)))},
                "distros": t.get("distros", []), "requires": t.get("requires", []),
                "version": str(t.get("version", "")) if t.get("script") else "", "size": t.get("size", "")}
         row["licenses"] = {f: {"note": str(e.get("license_note") or ""), "url": e["license"]}
-                           for f in ALL_FAMILIES if meth[f] and (e := entry(tid, f) or {}).get("license")}
+                           for f in fams if meth[f] and (e := entry(tid, f) or {}).get("license")}
         row["conflicts"] = sorted({c for f in SYSTEMS for c in (t.get(f) or {}).get("conflicts", [])})
-        row["versions"] = {f: str(t[f].get("version", "")) for f in SYSTEMS if t.get(f)}
+        row["versions"] = {f: str(t[f].get("version", "")) for f in (*SYSTEMS, *CONDA) if isinstance(t.get(f), dict)}
+        row["offered"], row["default_version"] = offered(tid), default_version(tid) if t.get("versions") else ""
         row["sizes"] = {f: str(t[f].get("size", "")) for f in SYSTEMS if t.get(f)}
         if family:
             row["packages"] = row["by_family"][family]
@@ -322,6 +416,25 @@ def listing(family: str | None = None, distro: str = "", arch: str = "") -> list
             row["why"] = why_not(tid, family, distro, arch)
         out.append(row)
     return out
+
+
+def offered(tid: str) -> list[dict]:
+    """The versions a toolset declares it can have ([{version, name}], newest first; `versions`
+    and `version_names` in its entry), [] when it takes any version its source has."""
+    t = catalog().get(tid) or {}
+    names = t.get("version_names") or {}
+    return [{"version": str(v), "name": str(names.get(str(v)) or v)} for v in t.get("versions") or []]
+
+
+def default_version(tid: str) -> str:
+    """The version a toolset has when none is asked for: its entry's `version`."""
+    return str((catalog().get(tid) or {}).get("version") or "")
+
+
+def host_family() -> str:
+    """This computer's conda family (its environments on the host)."""
+    from .host import hostos
+    return "conda-windows" if hostos.WINDOWS else "conda-macos" if hostos.MACOS else "conda-linux"
 
 
 def build_arch() -> str:

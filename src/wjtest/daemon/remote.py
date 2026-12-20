@@ -25,6 +25,10 @@ API = "/api/v1"
 API_VERSION = 1
 HEARTBEAT_S = 30
 INFO_TTL_S = 600
+CONNECT_S = 5          # how long a connection to a node may take (TCP's; not its answers)
+WAITING_TTL_S = 5      # how long the nodes' requests to pair are kept (waiting())
+WAITING_ASK_S = 5      # how long each node may take to say them
+RECHECK_S = 10         # how often a node that couldn't be reached is tried again, in the background
 # Node responses whose headers are passed on as they are.
 PASS_HEADERS = ("Content-Type", "Cache-Control", "Content-Disposition", "Content-Length", "X-File-Size", "X-Wjtest-Code")
 
@@ -60,6 +64,11 @@ def explain(node: str, e: BaseException) -> str:
     connection closing right after the handshake."""
     if isinstance(e, NodeError):
         return f"{node}: {e}"
+    # Before OSError: TimeoutError (aiohttp's timeouts included) is one, with no text of its own.
+    if isinstance(e, aiohttp.ConnectionTimeoutError):
+        return f"{node}: can't connect (no answer within {CONNECT_S} s)"
+    if isinstance(e, TimeoutError):
+        return f"{node}: no answer (timeout)"
     if isinstance(e, aiohttp.ClientConnectorCertificateError | ssl.SSLCertVerificationError):
         return (f"{node}: the node's certificate is not the pinned one. If it ran `wjtest cert rotate`, "
                 f"remove and add the node again; otherwise something is in between")
@@ -68,9 +77,7 @@ def explain(node: str, e: BaseException) -> str:
         return (f"{node}: the node closed the connection. This computer may not be paired there (any more): "
                 f"pair again (wjtest pair <host>)")
     if isinstance(e, aiohttp.ClientConnectorError | OSError):
-        return f"{node}: can't connect ({e})"
-    if isinstance(e, asyncio.TimeoutError):
-        return f"{node}: no answer (timeout)"
+        return f"{node}: can't connect ({str(e) or type(e).__name__})"
     return f"{node}: {type(e).__name__}: {e}"
 
 
@@ -86,6 +93,17 @@ class Remotes:
         self.sessions: dict[str, aiohttp.ClientSession] = {}
         self.checked: dict[str, dict] = {}
         self.checked_at: dict[str, float] = {}     # when each was (asked again after INFO_TTL_S)
+        # Nodes that couldn't be reached: {node: why}. Requests to one get the reason at once
+        # until it answers again (watching() tries it every RECHECK_S); those that come while
+        # its /info is being asked wait for that one question. Kept across restarts, so the
+        # first pages after one don't wait on a node that was down (watching() asks it first).
+        self.down: dict[str, str] = {k: str(v) for k, v in (daemon.store.get("remote_down", {}) or {}).items()}
+        self.asking: dict[str, asyncio.Future] = {}
+        # Requests to pair waiting on the nodes it has control of (waiting()): {node: [request]},
+        # and when they were asked; one asking at a time.
+        self._waiting: dict[str, list[dict]] = {}
+        self._waiting_at = 0.0
+        self._waiting_lock = asyncio.Lock()
         # Leases taken on nodes through this daemon: {node: [lease id]} (heartbeats).
         self.leases: dict[str, list[str]] = {k: list(v) for k, v in daemon.store.get("remote_leases", {}).items()}
 
@@ -101,7 +119,7 @@ class Remotes:
         if s is None or s.closed:
             ctx = self.d.identity.client_context(n.cert(self.layout))
             s = aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=ctx, limit=0),
-                                      timeout=aiohttp.ClientTimeout(total=None, sock_connect=15))
+                                      timeout=aiohttp.ClientTimeout(total=None, sock_connect=CONNECT_S))
             self.sessions[n.name] = s
             self.checked.pop(n.name, None)
         return s
@@ -114,8 +132,57 @@ class Remotes:
         since is checked again: its version may no longer suit this one)."""
         if n.name in self.checked and time.time() - self.checked_at.get(n.name, 0) < INFO_TTL_S:
             return self.checked[n.name]
+        # One question at a time per node, in a task of its own: a request that goes away
+        # doesn't end it for the others waiting on it.
+        task = self.asking.get(n.name)
+        if task is None:
+            task = self.asking[n.name] = asyncio.ensure_future(self._ask_info(n, timeout))
+            task.add_done_callback(lambda t, name=n.name: self._asked(name, t))
+        return await asyncio.shield(task)
+
+    def _asked(self, name: str, task: asyncio.Future) -> None:
+        """A node's answer (or none) noted: down, or up again; open pages hear of a change
+        (a "node" event: up or down) and draw it."""
+        self.asking.pop(name, None)
+        e = None if task.cancelled() else task.exception()
+        was = name in self.down
+        if e is None:
+            self.down.pop(name, None)
+            if was:
+                self._save_down()
+                self._said(name, "up")
+        elif isinstance(e, TimeoutError | aiohttp.ClientConnectionError | OSError):
+            self.down[name] = explain(name, e)
+            if not was:
+                self._save_down()
+                self._said(name, "down", self.down[name])
+
+    def _lost(self, name: str, e: BaseException) -> None:
+        """A request that couldn't reach the node (no connection, not a slow answer): it's down
+        now, its /info asked again only by watching(), so the next requests don't wait on it."""
+        if not isinstance(e, aiohttp.ClientConnectorError | aiohttp.ConnectionTimeoutError):
+            return
+        self.checked.pop(name, None)
+        if name not in self.down:
+            self.down[name] = explain(name, e)
+            self._save_down()
+            self._said(name, "down", self.down[name])
+
+    def _save_down(self) -> None:
+        put = getattr(getattr(self.d, "store", None), "put", None)
+        if put:
+            with contextlib.suppress(Exception):
+                put("remote_down", dict(self.down))
+
+    def _said(self, name: str, event: str, why: str = "") -> None:
+        emit = getattr(self.d, "_emit", None)
+        if emit:
+            with contextlib.suppress(Exception):
+                emit("node", {"event": event, "name": name, **({"why": why} if why else {})})
+
+    async def _ask_info(self, n: nodes.Node, timeout: float) -> dict:
         s = self.session(n)
-        async with s.get(self.url(n, "info"), timeout=aiohttp.ClientTimeout(total=timeout)) as r:
+        async with s.get(self.url(n, "info"), timeout=aiohttp.ClientTimeout(total=timeout, sock_connect=CONNECT_S)) as r:
             if r.status != 200:
                 raise NodeError(f"/info: {r.status} {(await r.text())[:200]}")
             info = await r.json()
@@ -127,6 +194,8 @@ class Remotes:
     async def drop(self, name: str) -> None:
         s = self.sessions.pop(name, None)
         self.checked.pop(name, None)
+        if self.down.pop(name, None) is not None:
+            self._save_down()
         if s:
             await s.close()
 
@@ -163,8 +232,9 @@ class Remotes:
         # The code's address: the one chosen on the node for its controllers, and the one that just
         # worked. The node's own idea of its address doesn't hold behind a port forward or NAT
         # (found by the lab of nodes).
-        n = nodes.Node(name=name, address=inv["a"] or data.get("address", ""), fingerprint=inv["f"],
-                       user=data.get("user", ""))
+        # With its port: a code naming a bare host means the main port's default.
+        address = identity.join_address(*identity.split_address(inv["a"] or data.get("address", ""), 7311))
+        n = nodes.Node(name=name, address=address, fingerprint=inv["f"], user=data.get("user", ""))
         nodes.save(n, pem, self.layout)
         return await self._added(n)
 
@@ -191,8 +261,10 @@ class Remotes:
     def requests(self) -> list[dict]:
         return [{k: v for k, v in r.items() if k not in ("secret", "cert")} for r in self._requests().values()]
 
-    async def request(self, name: str | None, address: str, enrol_port: int = 7312) -> dict:
-        """Asks a node to pair: sends this computer's certificate and its name."""
+    async def request(self, name: str | None, address: str, enrol_port: int = 7312, fingerprint: str = "") -> dict:
+        """Asks a node to pair: sends this computer's certificate and its name. fingerprint (from
+        a scan): the pairing port must present that certificate. A node that has this computer
+        paired already says so, and it's added again at once."""
         host, port = identity.split_address(address, 7311)
         if not host:
             raise ui.Fatal("the node's address: host or host:port")
@@ -203,19 +275,26 @@ class Remotes:
         try:
             # Nothing known about the node yet: its certificate comes back, and the verification
             # code (from both fingerprints) is what's compared there before allowing it.
+            pin = aiohttp.Fingerprint(bytes.fromhex(identity.normalize_fp(fingerprint))) if fingerprint else False
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s, \
-                    s.post(f"https://{enrol_at}{API}/enrol/request", json=body, ssl=False) as r:
+                    s.post(f"https://{enrol_at}{API}/enrol/request", json=body, ssl=pin) as r:
                 text = await r.text()
                 if r.status != 200:
                     raise ui.Fatal(f"{host}: the request was refused: {text.strip()[:300]}")
                 data = json.loads(text)
+        except aiohttp.ServerFingerprintMismatch:
+            raise ui.Fatal(f"{host}: its pairing port presented another certificate than the scan found; "
+                           "nothing was sent") from None
         except (TimeoutError, aiohttp.ClientError, OSError) as e:
-            raise ui.Fatal(f"can't reach {enrol_at} ({e}). A node takes pairing requests while its remote access "
-                           "is on (its Settings › Access, or wjtest share on there)") from None
+            raise ui.Fatal(f"can't reach {enrol_at} ({e}). A computer takes requests to pair while it's visible "
+                           "(its Lab, or wjtest share visible there)") from None
         pem = data.get("cert", "")
         fp = identity.fingerprint_pem(pem)
         if fp != data.get("fingerprint"):
             raise ui.Fatal(f"{host}: the node's answer doesn't match its certificate")
+        same = next((m for m in nodes.all_nodes(self.layout) if m.fingerprint == fp), None)
+        if same:
+            raise ui.Fatal(f"{host} is a node here already, as {same.name}")
         name = nodes.check_name(name or data.get("node") or host.split(".")[0].lower())
         if nodes.get(name, self.layout):
             raise ui.Fatal(f"node {name} exists already (wjtest node rm {name} first)")
@@ -223,6 +302,14 @@ class Remotes:
         if code != data.get("code"):
             raise ui.Fatal(f"{host}: the node computed another verification code: something between this computer and it "
                            "changes the connection; nothing was added")
+        if data.get("paired"):
+            # Paired there already (removed here only): added again; its first connection, over
+            # mutual TLS, shows whether that's so.
+            n = nodes.Node(name=name, address=identity.join_address(host, port), fingerprint=fp, user=data.get("user", ""))
+            nodes.save(n, pem, self.layout)
+            out = await self._added(n)
+            return {"id": "", "name": name, "address": n.address, "fingerprint": fp, "code": code, "user": out["user"],
+                    "state": "approved", "again": True, **({"warning": out["warning"]} if out.get("warning") else {})}
         local_id = secrets.token_hex(3)
         reqs = self._requests()
         reqs[local_id] = {"id": local_id, "name": name, "address": identity.join_address(host, port),
@@ -306,21 +393,57 @@ class Remotes:
     async def status(self, n: nodes.Node) -> dict:
         row = {"name": n.name, "address": n.address, "fingerprint": n.fingerprint, "user": n.user,
                "added": n.added, "color": n.color, "leases": len(self.leases.get(n.name, []))}
-        # What it lets this computer do: test, control; neither is paused.
+        # What it lets this computer do: test, control; neither is paused. A node that's down
+        # says so at once: watching() asks it again, and an event says when it's back.
+        if why := self.down.get(n.name):
+            row.update(ok=False, error=why)
+            return row
         try:
             self.checked.pop(n.name, None)
             info = await self.info(n, timeout=5)
-            row.update(ok=True, version=info.get("version"), node=info.get("node"),
-                       capacity_mb=info.get("capacity_mb"), used_mb=info.get("used_mb"), admin=info.get("admin"),
+            row.update(ok=True, version=info.get("version"), code=info.get("code") or "", node=info.get("node"),
+                       capacity_mb=info.get("capacity_mb"), used_mb=info.get("used_mb"),
+                       **{k: info.get(k) for k in ("leases_mb", "containers_mb", "devices_mb", "free_mb", "total_mb", "rss_mb")}, admin=info.get("admin"),
                        control=bool(info.get("control", info.get("admin"))), test=bool(info.get("test", True)),
                        wsl=info.get("wsl") or 0)
         except Exception as e:  # noqa: BLE001
             row.update(ok=False, error=explain(n.name, e))
         return row
 
+    async def waiting(self) -> dict[str, list[dict]]:
+        """Requests to pair waiting on the nodes this computer has control of, {node: [request]}
+        (those with none left out): every node asked at once, WAITING_ASK_S at most each, the
+        answer kept for WAITING_TTL_S, so the Lab costs one request here however many nodes
+        there are. A node that's down, or answers nothing, has none."""
+        async with self._waiting_lock:
+            if time.time() - self._waiting_at < WAITING_TTL_S:
+                return self._waiting
+
+            async def one(n: nodes.Node) -> tuple[str, list[dict]]:
+                if n.name in self.down:
+                    return n.name, []
+                try:
+                    info = await self.info(n, timeout=WAITING_ASK_S)
+                    if not info.get("control", info.get("admin")):
+                        return n.name, []
+                    async with self.session(n).get(self.url(n, "paired"), timeout=aiohttp.ClientTimeout(total=WAITING_ASK_S)) as r:
+                        return n.name, ((await r.json()).get("requests") or []) if r.status == 200 else []
+                except Exception:  # noqa: BLE001 - a node that can't say has none to show
+                    return n.name, []
+            out = await asyncio.gather(*(one(n) for n in nodes.all_nodes(self.layout)))
+            self._waiting = {name: reqs for name, reqs in out if reqs}
+            self._waiting_at = time.time()
+            return self._waiting
+
+    def waiting_changed(self) -> None:
+        """A request answered from here: the next waiting() asks again."""
+        self._waiting_at = 0.0
+
     # ---- forwarding ------------------------------------------------------------------------
     async def forward(self, request: web.Request, name: str, tail: str) -> web.StreamResponse:
         n = self.node(name)
+        if why := self.down.get(name):
+            raise web.HTTPBadGateway(text=why)
         try:
             await self.info(n)
         except Exception as e:  # noqa: BLE001
@@ -334,6 +457,8 @@ class Remotes:
         # memory here, nor held to the app's 1 MB limit on bodies; JSON is read first.
         stream = request.can_read_body and request.content_type == "application/octet-stream"
         body = request.content if stream else await request.read() if request.can_read_body else None
+        if request.method != "GET" and tail.startswith("paired"):
+            self.waiting_changed()                  # a request allowed or denied there, a pairing changed
         new_lease = request.method == "POST" and tail.strip("/") == "leases"
         if new_lease:
             # The node gets no local environment, and this daemon renews the lease.
@@ -353,6 +478,7 @@ class Remotes:
         try:
             r = await s.request(request.method, self.url(n, tail), params=_params(request), data=body, headers=headers)
         except (TimeoutError, aiohttp.ClientError, OSError) as e:
+            self._lost(n.name, e)
             raise web.HTTPBadGateway(text=explain(n.name, e)) from None
         try:
             if agent and r.status == 403 and r.headers.get("X-Wjtest-Perm"):
@@ -398,6 +524,7 @@ class Remotes:
         except aiohttp.WSServerHandshakeError as e:
             raise _status(e.status, e.message) from None
         except (TimeoutError, aiohttp.ClientError, OSError) as e:
+            self._lost(n.name, e)
             raise web.HTTPBadGateway(text=explain(n.name, e)) from None
         ws = web.WebSocketResponse(protocols=protocols, max_msg_size=0, heartbeat=30)
         await ws.prepare(request)
@@ -449,6 +576,24 @@ class Remotes:
                 return             # unreachable: its other leases wait for the next round too
             except Exception:  # noqa: BLE001 - one lease's odd answer: the others still go
                 continue
+
+    async def probe(self, n: nodes.Node) -> None:
+        """The node's /info asked afresh: down, or up again, as it answers (_asked)."""
+        self.checked.pop(n.name, None)
+        with contextlib.suppress(Exception):
+            await self.info(n, timeout=CONNECT_S + 5)
+
+    async def watching(self) -> None:
+        """Every node asked once at the start, so a page's first requests already know which
+        are down; then the ones down, every RECHECK_S, so no request waits on one."""
+        with contextlib.suppress(Exception):
+            await asyncio.gather(*(self.probe(n) for n in nodes.all_nodes(self.layout)))
+        while not self.d.stopping.is_set():
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.d.stopping.wait(), RECHECK_S)
+            with contextlib.suppress(Exception):
+                down = [n for n in nodes.all_nodes(self.layout) if n.name in self.down]
+                await asyncio.gather(*(self.probe(n) for n in down))
 
     async def heartbeats(self) -> None:
         while not self.d.stopping.is_set():

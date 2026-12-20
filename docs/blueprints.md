@@ -49,8 +49,8 @@ format = 1
 [blueprint]
 name = "my-debian"
 version = "1"                  # bump it on changes; part of what the base is built from
-description = "Debian 13 with our certificates"
-author = "me"
+description = "Debian 13 with the organization's certificates"
+author = "Platform team"
 licence = "MIT"                # of the blueprint's own files, not of the OS
 extends = "debian-13"          # optional: a layer over another blueprint (below)
 
@@ -73,7 +73,7 @@ kind = "cloud-init"            # cloud-init | unattended | bootstrap | none
 os = "linux"                   # linux | windows | macos
 family = "apt"                 # apt | dnf | other
 repos = []                     # commands run before any package (adding EPEL, say)
-packages = []                  # installed in the base, whatever the desktop
+packages = []                  # installed in the base, for every desktop
 firmware = "uefi"              # uefi | uefi-secure | bios
 hardware = "modern"            # modern | compatible
 disk = "32G"
@@ -199,7 +199,7 @@ when present. They are the escape hatch, and the UI marks them "replaces wjtest'
 - **A layer** (`extends = "debian-13"`): only what it sets overrides the original. Its
   tables merge over the original's (a value or a list replaces the original's), and its files
   over the original's files of the same path. It follows the original's changes. This is
-  usually what is wanted: "Debian 13, plus our certificates and a proxy".
+  usually what is wanted: "Debian 13, plus the organization's certificates and a proxy".
 
 ```sh
 wjtest blueprint copy debian-13 ./my-debian    # a copy, as files to edit
@@ -218,7 +218,7 @@ original's address whole, and keeps the rest of its source (its kind, a drivers 
 `macos` and `windows` are **family blueprints** (`[blueprint] abstract = true`): what an OS's
 versions share, not machines of their own. They aren't offered by Add a machine, have no
 Preview and aren't verified; the Blueprints page marks them **family**. Each version extends
-its family and adds its own image and whatever differs.
+its family and adds its own image and any differences.
 
 Everything that changes from one OS version to the next is a blueprint file, so a new
 version is a new blueprint (**Make a layer…** on the family or on the newest version), not a

@@ -443,6 +443,36 @@ def test_daemon_starts_runs_within_limits(daemon, monkeypatch, tmp_path):
     asyncio.run(go())
 
 
+def test_a_kept_device_is_rebuilt_onto_and_belongs_to_the_newest_run(daemon, monkeypatch):
+    """POST /runs/<try>/rebuild: its set's build again (a git source at its ref's newest), tried
+    on the device the try kept (attached: installed over); a run that kept no device, 409. A
+    device is one run's: the newest to record it."""
+    async def go():
+        c, h = await client_for(daemon)
+        try:
+            src = {"kind": "git", "url": "https://e.com/org/app", "commit": "abc123", "ref": "main"}
+            daemon.runs.create({"id": "r-0000b1", "set": "s1", "source": src, "target": {"kind": "host", "name": "lab1/host"},
+                                "options": {"on": ["lab1/host"], "command": "./gradlew assembleDebug", "keep": 86400.0,
+                                            "git": "https://e.com/org/app#abc123"}}, "u")
+            daemon.runs.create({"id": "r-0000c1", "set": "s1", "source": {"kind": "none"}, "target": {"kind": "android"},
+                                "options": {"no_src": True}}, "u")
+            daemon.runs.update("r-0000c1", {"state": "done", "kept": {"device": "android-35", "ref": "lab1/host/emulator-5600"}})
+            daemon.runs.update("r-0000b1", {"state": "done"})
+            j = await (await c.post("/api/v1/runs/r-0000c1/rebuild", headers=h)).json()
+            o = core.parse(j["argv"][1:])
+            assert (o.try_on, o.git, o.on, o.command, o.keep) == (
+                ["lab1/android-35@host/emulator-5600"], "https://e.com/org/app#main", ["lab1/host"], "./gradlew assembleDebug", None)
+            r = await c.post("/api/v1/runs/r-0000b1/rebuild", headers=h)
+            assert r.status == 409 and "no Android device" in await r.text()
+            # the rebuild's try records the device: the run before lets go of it
+            daemon.runs.create({"id": "r-0000c2", "set": "s2", "source": {"kind": "none"}}, "u")
+            daemon.runs.update("r-0000c2", {"state": "done", "kept": {"device": "android-35", "ref": "lab1/host/emulator-5600"}})
+            assert daemon.runs.get("r-0000c1")["kept"] is None and daemon.runs.get("r-0000c2")["kept"]["ref"] == "lab1/host/emulator-5600"
+        finally:
+            await c.close()
+    asyncio.run(go())
+
+
 def test_jobs_run_without_local_and_know_their_id(tmp_path):
     from wjtest.daemon.jobs import Jobs
     from wjtest.daemon.store import Store
@@ -656,11 +686,16 @@ def test_every_example_says_what_it_is_and_where_it_runs():
         assert meta["title"] and meta["summary"] and meta["makes"] and meta["try"] and meta["home"], name
         assert meta["targets"] and r["on"][0] in {t["on"] for t in meta["targets"]}, name
         for t in meta["targets"]:
-            assert t["os"] in {"linux", "windows", "macos"} and t["label"], (name, t)
+            assert t["os"] in {"linux", "windows", "macos", "android"} and t["label"], (name, t)
             assert not t.get("tried") or t.get("time"), (name, t)
         if any(t["os"] == "windows" for t in meta["targets"]):
             assert (r.get("on_os") or {}).get("windows", {}).get("command") \
                 or any("windows" in [st.get("os") or "windows"][0] for st in steps), f"{name}: a Windows target needs a PowerShell command"
+        if any(t["os"] == "android" for t in meta["targets"]):
+            # Built on Linux, its APK tried on a device: [install] android, [stages] try one.
+            from wjtest.mobile import android
+            assert (r.get("install") or {}).get("android"), f"{name}: an Android target names its APK"
+            assert any(android.parse(x) for x in (r.get("stages") or {}).get("try") or []), f"{name}: tried on a device"
 
 
 def test_examples_use_only_built_in_environments():

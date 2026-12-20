@@ -67,7 +67,7 @@ class Routes:
         """A one-time pairing code (10 minutes) and the addresses to open it at."""
         self.this_machine(request)
         if not self.d.lan_site:
-            raise Refused("the web UI isn't on the local network: turn it on first (Sharing › Paired devices, or wjtest lan on)")
+            raise Refused("the web UI isn't on the local network: turn it on first (Lab › Browsers, or wjtest lan on)")
         code, expires = self.d.devices.new_code()
         info = await self.loop_run().run_in_executor(None, self.d.lan_info)
         return web.json_response({"code": code, "expires_in": int(expires - time.time()),
