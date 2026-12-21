@@ -5,6 +5,7 @@ wjtestd (a node's too, with <node>/ in front of the machine), which owns the ins
     wjtest vm save-layer <ref> <name> [--note T] [--continue]
     wjtest vm checkpoint <ref> <name> [--note T]
     wjtest vm keep <ref> on|off
+    wjtest vm port <ref> [list | add | on | off | rm | network]
     wjtest layer list [<machine>]
     wjtest layer note <machine> <name> <text>
     wjtest layer expires <machine> <name> <YYYY-MM-DD>|never
@@ -16,6 +17,7 @@ wjtestd (a node's too, with <node>/ in front of the machine), which owns the ins
 from __future__ import annotations
 
 import datetime as dt
+import sys
 
 from .. import config
 from ..catalog import guests
@@ -63,6 +65,61 @@ def vm(argv: list[str], c: Client, layout: config.Layout) -> int:
     if job.get("layer") and job["layer"] != a.name:
         ui.log(f"the layer is named {job['layer']}")
     return c.follow(job, at)
+
+
+PORT_USAGE = """\
+usage: wjtest {0} port {1} [list]        its ports opened on this computer, and what listens in it
+       wjtest {0} port {1} add <port> [<port here>]
+       wjtest {0} port {1} on|off|rm <port>
+       wjtest {0} port {1} network on|off     on this computer's network too, or on 127.0.0.1 alone
+"""
+
+
+def port(argv: list[str], c: Client, layout: config.Layout) -> int:
+    """wjtest vm port, wjtest container port: ports opened on this computer (daemon/ports.py)."""
+    from urllib.parse import quote
+    box = argv[0] == "container"
+    usage = PORT_USAGE.format(argv[0], "<container>" if box else "<ref>")
+    a = argv[2:]
+    if not a:
+        print(usage, end="", file=sys.stderr)
+        return 2
+    if box:
+        base = f"/docker/containers/{quote(a[0].removeprefix('container:'), safe='')}/ports"
+    else:
+        at, name, inst = _where(a[0], layout)
+        base = f"{at}/instances/{name}/{inst}/ports"
+    sub, rest = a[1] if len(a) > 1 else "list", a[2:]
+    one = len(rest) == 1 and rest[0].isdigit()
+    try:
+        if sub == "list" and not rest:
+            x = c.request("GET", base)
+        elif sub == "add" and len(rest) in (1, 2):
+            x = c.request("POST", base, {"port": rest[0], "host": rest[1] if len(rest) > 1 else None})
+        elif sub in ("on", "off") and one:
+            x = c.request("PATCH", f"{base}/{rest[0]}", {"on": sub == "on"})
+        elif sub == "rm" and one:
+            x = c.request("DELETE", f"{base}/{rest[0]}")
+        elif sub == "network" and rest in (["on"], ["off"]):
+            x = c.request("PUT", f"{base}/network", {"on": rest == ["on"]})
+        else:
+            print(usage, end="", file=sys.stderr)
+            return 2
+        here = (x["address"] or "*") if x["network"] else "127.0.0.1"
+        for p in x["ports"]:
+            print(f"{p['port']:<6} {here + ':' + str(p['host']):<22} {p['state']}" + (f": {p['why']}" if p["why"] else ""))
+        for p in x["fixed"]:
+            print(f"{p['port']:<6} {'127.0.0.1:' + str(p['host']):<22} set at its start")
+        if x["network"] and x.get("firewall"):
+            ui.log(f"{x['firewall']} is active: other computers reach only the ports it allows")
+        if sub == "list" and x["running"]:
+            have = {p["port"] for p in x["ports"]}
+            for p in c.request("GET", f"{base}/listening"):
+                if p["port"] not in have and not p["system"]:
+                    print(f"{p['port']:<6} not opened: {p['program'] or 'a program'} listens on it")
+    except DaemonError as e:
+        ui.die(e.args[0])
+    return 0
 
 
 def layer(argv: list[str], layout: config.Layout) -> int:

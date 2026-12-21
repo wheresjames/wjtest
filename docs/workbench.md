@@ -57,7 +57,9 @@ wjtest vm down debian-13-xfce/dbg
 wjtest vm up debian-13-xfce/dbg --forwards 8080:80,5432:5432           # from now on, two
 ```
 
-Forwards are for the computer's own users, not for someone using it as a node.
+Forwards are for the computer's own users, not for someone using it as a node. To open and close
+ports while the VM runs, or to reach a program on the VM's own `127.0.0.1`, see
+[the Ports tab](vms.md#the-ports-tab).
 
 In the UI, every disk in a machine's tree has **Start VM…**. It takes a name, a lifetime
 and memory. VMs start headless, watched in the browser, where the screen can be popped out

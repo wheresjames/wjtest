@@ -90,10 +90,10 @@ The user runs these in a terminal. They're refused when an agent runs them.
 | Permission | Lets agents |
 |---|---|
 | `others` | Stop and delete VMs, containers, images, runs, layers and pack repositories they didn't make |
-| `change` | Change machines, images, environments, aliases, recipes and settings they didn't make |
+| `change` | Change machines, images, environments, aliases, recipes and settings they didn't make; open a VM's or container's ports on this computer |
 | `keep` | Keep VMs with no time limit, extend them, start kept ones; kept Android devices |
 | `screen` | Use this computer's own screen, physical machines and phones |
-| `admin` | Sharing, nodes, users, services, setting up physical machines, joining phones, `--local` |
+| `admin` | Sharing, nodes, users, services, setting up physical machines, joining phones, sharing opened ports on the network, `--local` |
 
 ### Asking the user
 

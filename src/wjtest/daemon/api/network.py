@@ -9,7 +9,7 @@ from aiohttp import web
 
 from ...catalog import guests
 from ... import util
-from ..server import API, Caller, Daemon, Helpers, Refused, caller, header_name, may_input, run_terminal
+from ..server import API, Caller, Daemon, Helpers, Refused, caller, header_name, may_input, request_client, run_terminal
 
 
 class Routes:
@@ -32,6 +32,7 @@ class Routes:
         r.delete(API + "/instances/{guest}/{inst}/net/recordings/{name}")(self.net_recording_delete)
         r.get(API + "/instances/{guest}/{inst}/console")(self.console)
         r.get(API + "/instances/{guest}/{inst}/terminal")(self.terminal)
+        r.get(API + "/instances/{guest}/{inst}/terminals")(self.terminals)
         r.get(API + "/guest-key")(self.guest_key)
         r.get(API + "/guest-keys")(self.guest_keys)
 
@@ -236,19 +237,33 @@ class Routes:
     async def terminal(self, request):
         """A shell in the guest for the browser (xterm.js): SSH with a terminal, as tester.
         Binary frames carry the bytes both ways; a text frame {"resize": [cols, rows]}
-        resizes. Only for who may give the instance input."""
-        g = self.instance(request)
-        c = caller(request)
-        if not may_input(c, self.d.leases.by_ref(g.ref)):
-            raise web.HTTPForbidden(text=f"{g.ref}: only its lease's holder gets a terminal")
+        resizes. Only for who may give the instance input. ?session=: one that outlives the
+        page (daemon/terminals.py); never this computer's own shell (transport = "local")."""
+        g, c = self._terminal_of(request)
+        cwd = request.query.get("cwd") or ""
+        if request.query.get("session") and self.d._running(g) and g.conf.get("GUEST_TRANSPORT") != "local":
+            return await self.d.terminals.serve(request, f"vm:{g.ref}", c, request_client(request, c).get("agent", ""),
+                                                lambda s, stop: run_terminal(s, self.d, g, cwd, stop), cwd)
         ws = web.WebSocketResponse(heartbeat=30)
         await ws.prepare(request)
         if not self.d._running(g):
             await ws.send_bytes(f"{g.ref} is not running\r\n".encode())
             await ws.close()
             return ws
-        await run_terminal(ws, self.d, g, request.query.get("cwd") or "")
+        await run_terminal(ws, self.d, g, cwd)
         return ws
+
+    def _terminal_of(self, request):
+        g = self.instance(request)
+        c = caller(request)
+        if not may_input(c, self.d.leases.by_ref(g.ref)):
+            raise web.HTTPForbidden(text=f"{g.ref}: only its lease's holder gets a terminal")
+        return g, c
+
+    async def terminals(self, request):
+        """Its pinned terminals: [{id, n, pinned, cwd, size}]."""
+        g, c = self._terminal_of(request)
+        return web.json_response(self.d.terminals.pinned(f"vm:{g.ref}", request_client(request, c).get("agent", "")))
 
     async def guest_key(self, request):
         """The key the guests trust, for a remote CLI's SSH through the relay. Guests' SSH is

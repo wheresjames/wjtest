@@ -120,7 +120,8 @@ previews the files and cloud-init, and builds. **Custom image** starts from a di
 ISO supplied by the user.
 
 Clicking a VM opens its page: the live screen (with input for its holder or owner), the
-serial console, a terminal, its lease and hold, and every action for it (see
+serial console, terminals (a pinned one stays without the page), its ports opened on this
+computer, its lease and hold, and every action for it (see
 [Using VMs](vms.md#a-vms-page-in-the-ui)).
 
 #### Docker
@@ -265,7 +266,8 @@ computer: it shows every computer.
     gets a tab, and so does a computer's Screen or Terminal opened from its links. A tab on
     another computer shows that computer's name, and its actions go to that computer.
   - **Switching:** each page stays alive while another is shown. Its terminals, console and
-    output go on; only the screen of the tab shown is connected.
+    output go on; only the screen of the tab shown is connected. After a reload the terminals
+    [come back](vms.md#a-vms-page-in-the-ui).
   - **Keeping and closing:** tabs stay, in this browser, until closed (×). A tab whose
     machine stopped shows it greyed; one whose machine is gone is crossed out; one whose
     computer doesn't answer is marked. Closing a tab leaves the machine running.

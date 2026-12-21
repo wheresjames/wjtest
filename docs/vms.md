@@ -240,11 +240,23 @@ Click a VM on the Machines page (QEMU or Apple Virt) to open it in a tab of the 
 - **A terminal**: a shell over SSH in the browser, for whoever may give it input. Ctrl+Shift+C
   copies the selection, as does Ctrl+C while there is one; Ctrl+Shift+V and Shift+Insert paste.
   Ctrl+V goes to the program. The Copy and Paste buttons do the same.
+  - **It comes back** after the page is reloaded or left for up to a minute, with its recent output.
+    Only the browser tab that opened it has it.
+  - **Pinned** (the pin on its tab), it stays without any page, and every view of the VM shows it.
+    Holding its × ends it for all of them.
+  - Shown in several views, it has the size of the one last typed in or clicked; in a smaller one
+    it scrolls.
+  - It ends with its shell, the VM or wjtestd, and when the VM's lease changes hands. A terminal,
+    pinned or not, doesn't keep a leased VM from being stopped for being idle.
+  - A physical machine that is this computer itself (`transport = "local"`) has plain terminals, which
+    end with the page.
+  - On another computer's VM, that computer keeps it, and needs wjtest 1.3.5 or later.
 - What holds it now ("myapp check by alice"), with progress, and the lease's time left.
 - **Up**, **Down**, **Kill**, **Reset**, **Discard**, **Release**, **Extend**, **Suspend**, and
   for the [workbench](workbench.md) **Save as layer…**, **Checkpoint…**, **Keep** / **Make
   temporary**.
 - **Network**: what the guest talks to while it runs (see below).
+- **Ports**: the VM's ports opened on this computer ([below](#the-ports-tab)).
 
 ### The Network tab
 
@@ -322,12 +334,52 @@ from the tab. Only recording keeps packet contents, and only when requested.
 [network is blocked](machines.md#network-access): their network card is then wjtest's, so it sees
 everything the guest sends. On Apple's NAT (the network allowed) wjtest can't see the traffic, and the tab says so.
 
+### The Ports tab
+
+A program in a VM is reached from this computer through a port opened here. The tab lists the
+VM's ports, each with a switch that opens and closes it while the VM runs. Closing one ends its
+connections. **Listening in the VM** offers the ports programs listen on there (the system's own
+left out); any other is typed in.
+
+- **How it works:** SSH carries each connection to the VM's own `127.0.0.1`, so a program that
+  listens on that address alone is reached too. The machine's network may be blocked. TCP only.
+- **On this computer** the port has the same number, or the next free one (a port below 1024 has
+  8000 added: 80 becomes 8080). Another can be typed in.
+- **The list is the VM's.** The ports that are on open again at its next start, and after wjtestd
+  restarts. A copy of the VM on another computer starts without any.
+- **An open port counts as use:** a leased VM isn't stopped for being idle while one is open.
+- **A VM on another computer** has the tab too, for its lease's holder. Its ports open on the computer
+  whose UI is used, through the connection to the other one, and the list is kept there. The other
+  computer needs no particular version.
+- **Share on the network** (off by default) opens them on every IPv4 address of this computer
+  instead of `127.0.0.1` alone. Whoever reaches this computer then reaches them, without a
+  password. A firewall here still applies: wjtest names an active ufw or firewalld, and leaves its
+  rules alone.
+- **Paired browsers:** a device paired with [the web UI on the local network](sharing.md#the-ui-on-the-local-network) sends its
+  pairing cookie to any HTTPS port of the same address, so on such a device shared ports are for
+  plain HTTP, or for VMs whose programs are trusted.
+- Ports given at the VM's start (`vm up --forwards`, [the workbench](workbench.md)) are listed
+  too. They reach the VM's network card, not its `127.0.0.1`, and change at its next start.
+
+The tab is there for whoever may use the VM's terminal. A
+[container's page](containers.md#a-containers-ports) has one as well. AI agents need the `change`
+permission, and `admin` to share on the network. From the command line:
+
+```sh
+wjtest vm port debian-13-xfce/dbg                 # its ports, and what listens in it
+wjtest vm port debian-13-xfce/dbg add 9876        # or: add 9876 19876
+wjtest vm port debian-13-xfce/dbg off 9876        # on, rm
+wjtest vm port debian-13-xfce/dbg network on
+wjtest vm port lab1/debian-13-xfce/dbg add 9876   # a VM on another computer, opened here
+```
+
 ## Where VMs keep their files
 
 ```
 ~/.local/share/wjtest/instances/<machine>/<name>/
 ├── disk.qcow2        its overlay (backed by a layer)
 ├── instance.json     what it was made on, its owner, its lifetime
+├── ports.json        its ports opened on this computer
 ├── qmp.sock          QEMU's control socket
 ├── vnc.sock          QEMU's screen (relayed to the UI)
 ├── console.log       the serial console
@@ -337,4 +389,5 @@ everything the guest sends. On Apple's NAT (the network allowed) wjtest can't se
 ```
 
 QEMU's VNC and control sockets are Unix sockets, and each VM's SSH is forwarded to a port on
-`127.0.0.1` only. Nothing of a VM listens on the network.
+`127.0.0.1` only. Nothing of a VM listens on the network, except ports
+[shared there](#the-ports-tab).

@@ -7,6 +7,7 @@ does. Skipped without a browser."""
 import asyncio
 import base64
 import contextlib
+import functools
 import json
 import os
 import shutil
@@ -15,12 +16,15 @@ import subprocess
 import tempfile
 import re
 import time
+import types
 from pathlib import Path
 
 import pytest
 
 aiohttp = pytest.importorskip("aiohttp")
 from aiohttp import web  # noqa: E402
+
+from wjtest.daemon import ptys, terminals  # noqa: E402
 
 UI = Path(__file__).resolve().parents[1] / "src" / "wjtest" / "ui"
 BROWSER = next((shutil.which(b) for b in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable") if shutil.which(b)), None)
@@ -122,9 +126,18 @@ class Device:
         app.router.add_get(base + "/crashes", self.crashes)
         app.router.add_get(base + "/audio", self.audio)
         app.router.add_get("/api/v1/term", self.term)
+        app.router.add_get("/api/v1/sh/terminal", self.kept_terminal)
+        app.router.add_get("/api/v1/sh/terminals", self.answer_with(lambda: self.kept.pinned("vm:m/a", "")))
         app.router.add_post("/api/v1/ui/ticket", self.answer({"ticket": "t"}))
         app.router.add_get("/api/v1/instances/m/a/clipboard", self.answer_with(lambda: self.clip_state))
         app.router.add_post("/api/v1/instances/m/a/clipboard/{do}", self.clipboard)
+        app.router.add_get("/api/v1/docker/containers/box", self.answer_with(lambda: self.box))
+        app.router.add_get("/api/v1/docker/containers/box/logs", self.box_logs)
+        app.router.add_get("/api/v1/docker/containers/box/ports", self.answer({"running": True, "network": False, "address": "", "fixed": [], "ports": []}))
+        app.router.add_get("/api/v1/instances/m/a/ports", self.answer_with(lambda: self.port_state))
+        app.router.add_get("/api/v1/instances/m/a/ports/listening", self.answer([
+            {"port": 22, "program": "sshd", "system": True}, {"port": 9876, "program": "rerun", "system": False}, {"port": 3000, "program": "node", "system": False}]))
+        app.router.add_route("*", "/api/v1/instances/m/a/ports{rest:.*}", self.port_change)
         app.router.add_get("/api/v1/envs", self.answer_with(lambda: self.envs))
         app.router.add_get("/api/v1/toolsets", self.answer(TOOLSETS))
         app.router.add_get("/api/v1/toolsets/own", self.answer([]))
@@ -175,6 +188,15 @@ class Device:
     clip = "from the guest"
     clip_state = {"ok": True, "why": "", "missing": False}
 
+    # Terminals the daemon keeps (its own code, a shell of this computer).
+    @functools.cached_property
+    def kept(self):
+        return terminals.Terminals(types.SimpleNamespace(_emit=lambda *_: None))
+
+    async def kept_terminal(self, r):
+        return await self.kept.serve(r, "vm:m/a", None, "", lambda s, stop: ptys.run_pty(
+            s, ["sh"], {**os.environ, "PS1": "$ ", "ENV": ""}, stop=stop, hang_up=True))
+
     async def term(self, r):
         ws = web.WebSocketResponse()
         await ws.prepare(r)
@@ -189,6 +211,35 @@ class Device:
             return web.json_response({"text": self.clip})
         self.clip = (await r.json())["text"]
         return web.json_response({"ok": True})
+
+    # A container without a screen, and its output.
+    box = {"name": "box", "id": "abc", "image": "alpine", "image_id": "def", "state": "running", "running": True, "exit_code": 0,
+           "started": "", "finished": "", "created": "2026-12-01T10:00:00", "entrypoint": [], "cmd": ["sh"], "auto_remove": False,
+           "ports": [], "wjtest": False, "started_here": False, "vnc_port": None, "vnc_password": None, "headless": False}
+
+    async def box_logs(self, _r):
+        return web.Response(text="hello from it\n")
+
+    # A VM's ports, and what was asked of them.
+    port_state = {"running": True, "network": False, "address": "", "fixed": [{"port": 80, "host": 8080}],
+                  "ports": [{"port": 9876, "host": 9876, "on": True, "state": "open", "why": ""}]}
+    port_calls: list[tuple] = []
+
+    async def port_change(self, r):
+        body = await r.json() if r.can_read_body else None
+        self.port_calls = [*self.port_calls, (r.method, r.match_info["rest"], body)]
+        s = self.port_state = json.loads(json.dumps(self.port_state))
+        if r.match_info["rest"] == "/network":
+            s.update(network=body["on"], address="192.0.2.5" if body["on"] else "", firewall="ufw")
+        elif r.method == "POST":
+            if body["port"] == "1":
+                raise web.HTTPConflict(text="refused")
+            s["ports"].append({"port": int(body["port"]), "host": int(body.get("host") or body["port"]), "on": True, "state": "open", "why": ""})
+        elif r.method == "PATCH":
+            s["ports"][0].update(on=body["on"], state="open" if body["on"] else "off")
+        elif r.method == "DELETE":
+            s["ports"] = [p for p in s["ports"] if f"/{p['port']}" != r.match_info["rest"]]
+        return web.json_response(s)
 
     async def events(self, r):
         """The daemon's events: what the test puts in self.events_q, sent as it comes."""
@@ -1247,7 +1298,7 @@ def test_adding_the_same_environment_again_uses_the_one_there_is():
         dev.envs = [*dev.envs, {**dev.envs[0], "name": "here-cmake", "toolsets": ["cmake"], "base": "here", "toml": 'base = "here"\n'}]
         await b.js(ENVTO)
         await b.js("type('#pe-full', 'cmake@here'); q('#pe-full').blur()")
-        assert await b.js("q('.st-msg').textContent") == "Uses your environment here-cmake"
+        assert await b.js("q('.st-msg').textContent") == "Uses the existing environment here-cmake"
         await b.js("q('[data-pestep=review]').click()")
         assert await b.js("[q('#pe-name').value, q('#pe-desc').closest('.afld').hidden]") == ["here-cmake", True]
         # Another name: one of its own.
@@ -1335,6 +1386,154 @@ def test_an_environment_is_added_on_another_and_on_another_computers_machine():
         assert await b.js("[q('#pe-full').value, q('.pelayers .pelayer strong').textContent]") == ["here", "here"]
         await b.js(f"{page}('gone')")
         assert "No environment or tool gone" in await b.js("q('.st-msg').textContent")
+    run_page(test)
+
+
+TABS = """(async () => {
+  document.getElementById('main').innerHTML = `<div id="tabs" data-memo="vm:m/a"><div class="tabbar" id="tabbar"><button class="tab on" data-tab="console">Console</button>
+    <button class="tab add" id="addterm">+ Terminal</button><div class="spacer"></div></div>
+    <div id="tabpanes"><div class="pane" data-pane="console"></div></div></div>`;
+  const act = await import('/ui/app/activity.js'), tools = await import('/ui/app/screentools.js');
+  await act.loadScript('/ui/vendor/xterm/xterm.js');
+  if (!window.xts) {
+    window.xts = [];
+    const T = window.Terminal;
+    window.Terminal = class extends T { constructor(o) { super(o); xts.push(this); } };
+    window.text = (t = xts.at(-1)) => { let s = ''; for (let y = 0; y < t.buffer.active.length; y++) s += t.buffer.active.getLine(y).translateToString(true) + '\\n'; return s; };
+    window.names = () => [...document.querySelectorAll('div.tab')].map((t) => t.textContent.replace(/\\s+/g, ' ').trim() + (t.classList.contains('on') ? ' on' : ''));
+  }
+  window.look = act.wireTabs((el, cb, cwd, keep) => act.terminalAt('/sh/terminal', el, cb, '', keep), '/sh/terminals');
+  tools.restoreTab('vm:m/a');
+})()"""
+
+
+def test_terminals_come_back_after_a_reload_and_pinned_ones_show_in_every_view():
+    async def test(b, dev):
+        async def reload():
+            await b.send("Page.reload")
+            await asyncio.sleep(0.3)
+            await b.until("window.ready === true && !window.xts")
+            await b.js(TABS)
+
+        async def typed(text):
+            for ch in text:
+                await b.send("Input.dispatchKeyEvent", type="char", text=ch)
+        await b.js(TABS)
+        await b.js("document.getElementById('addterm').click()")
+        await b.until("names()[0] === 'Terminal 1 × on' && document.activeElement.closest('.term') && text().includes('$')")
+        # A program's question is answered once, not again by the page that shows it later.
+        await typed("printf '\\033[c'; X=kept; echo $X-1\r")
+        await b.until("text().includes('kept-1')")
+        await typed("\x15")                                       # what the answer typed at the prompt
+        await reload()
+        await b.until("names()[0] === 'Terminal 1 × on' && text().includes('kept-1')")
+        await b.until("!!document.activeElement.closest('.term')")
+        await typed("echo $X-2\r")
+        await b.until("text().includes('kept-2')")
+        [s] = dev.kept.sessions.values()
+        assert s.out.data.count(b"[?1;2c") <= 1 and (await b.js("xts.at(-1).cols")) == s.size[0]
+        # Pinned: another view (one that remembers nothing) has it as well.
+        assert dev.kept.pinned("vm:m/a", "") == []
+        await b.js("document.querySelector('[data-pin]').click()")
+        await b.until("!!document.querySelector('[data-pin][aria-pressed=true]') && !!document.querySelector('div.tab button.hold')")
+        await b.js("window.addEventListener('pagehide', () => setTimeout(() => sessionStorage.clear())); sessionStorage.clear()")
+        await reload()
+        await b.until("names()[0] === 'Terminal 1 ×' || names()[0] === 'Terminal 1 × on'")
+        # A plain click on its x only says to hold it; held, it ends for all.
+        await b.js("document.querySelector('div.tab button.hold').click()")
+        assert dev.kept.sessions
+        await b.js("(() => { const x = document.querySelector('div.tab button.hold'); x.dataset.held = '1'; x.click(); })()")
+        await b.until("names().length === 0 && document.querySelector('#tabbar .on').dataset.tab === 'console'")
+        for _ in range(60):
+            if not dev.kept.sessions:
+                break
+            await asyncio.sleep(0.1)
+        assert not dev.kept.sessions
+    run_page(test)
+
+
+def test_a_terminal_ended_before_it_is_connected_ends():
+    async def test(b, dev):
+        await b.js(TABS)
+        await b.js("document.getElementById('addterm').click()")
+        await b.until("names()[0] === 'Terminal 1 × on' && !!document.querySelector('[data-pin]')")
+        await b.js("document.querySelector('[data-pin]').click()")
+        await b.until("!!document.querySelector('[data-pin][aria-pressed=true]')")
+        [s] = dev.kept.sessions.values()
+        # Another view of it, whose connection is only being made.
+        await b.js(f"""(async () => {{
+          const el = document.createElement('div');
+          document.body.append(el);
+          const t = await (await import('/ui/app/activity.js')).terminalAt('/sh/terminal', el, () => {{}}, '', {{ id: '{s.id}', told() {{}} }});
+          t.end();
+          t.close();
+        }})()""")
+        await b.until("names().length === 0")
+        assert not dev.kept.sessions
+    run_page(test)
+
+
+def test_a_terminals_rows_and_columns_all_fit_at_every_size():
+    async def test(b, dev):
+        cut = await b.js("""(async () => {
+          document.getElementById('main').innerHTML = '<div class="pane"><div class="term"></div></div>';
+          const el = document.querySelector('.term'), pane = el.parentElement;
+          await (await import('/ui/app/activity.js')).terminalAt('/term', el, () => {});
+          const cut = [], frame = () => new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 30)));
+          for (let i = 0; i < 24; i++) {
+            pane.style.height = `${200 + i}px`; pane.style.width = `${500 + i}px`;
+            await frame(); await frame();
+            const s = el.querySelector('.xterm-screen').getBoundingClientRect(), r = el.getBoundingClientRect();
+            if (s.height < 100 || s.bottom > r.bottom || s.right > r.right) cut.push([200 + i, s.bottom - r.bottom, s.right - r.right]);
+          }
+          return cut;
+        })()""")
+        assert cut == []
+    run_page(test)
+
+
+def test_a_container_without_a_screen_shows_its_output_and_follows_its_state():
+    async def test(b, dev):
+        await b.js("import('/ui/app/containers.js').then((m) => m.viewContainer('box'))")
+        await b.until("document.getElementById('console')?.textContent.includes('hello from it')")
+        dev.box = {**dev.box, "state": "paused"}
+        await b.js("import('/ui/app/core.js').then((c) => { c.state.refresh(); })")
+        await b.until("document.getElementById('ihead')?.textContent.includes('paused')")
+    run_page(test)
+
+
+def test_a_vms_ports_are_added_turned_off_and_shared():
+    async def test(b, dev):
+        await b.js("""(async () => {
+          document.getElementById('main').innerHTML = '<div id="tabbar"><button data-tab="ports"><span class="tdot"></span></button></div><div class="pane"><div id="iports"></div></div>';
+          (await import('/ui/app/ports.js')).portsPane('/instances/m/a', 'VM', document.getElementById('iports')); })()""")
+        q = "document.querySelector('#iports {}')".format
+        rows = "[...document.querySelectorAll('#iports tbody tr')].map((r) => [...r.cells].slice(1, 5).map((c) => c.innerText.trim()))"
+        await b.until(f"!!{q('[data-portadd]')}")
+        assert await b.js(rows) == [["9876", "rerun", "127.0.0.1:9876", "open"], ["80", "nothing listens", "127.0.0.1:8080", "set at its start"]]
+        assert await b.js(f"{q('tbody a')}.href") == "http://127.0.0.1:9876/"
+        assert await b.js("[...document.querySelectorAll('#iports [data-portadd]')].map((x) => x.textContent)") == ["3000 node"]
+        # What listens, with one click; a refused one leaves what was typed.
+        await b.js(f"{q('[data-portadd]')}.click()")
+        await b.until(f"({rows}).length === 3 && !{q('[data-portadd]')}")
+        await b.js(f"{{ const f = {q('form')}; f.port.value = '1'; f.requestSubmit(); }}")
+        await b.until("!!document.querySelector('.toast')")
+        assert await b.js(f"{q('form')}.port.value") == "1"
+        await b.js(f"{{ const f = {q('form')}; f.port.value = '5000'; f.host.value = '5001'; f.requestSubmit(); }}")
+        await b.until(f"({rows}).length === 4 && !{q('form')}.port.value")
+        # Off, shared, removed.
+        await b.js(f"{q('[data-porton]')}.click()")
+        await b.until(f"({rows})[0][3] === 'off'")
+        await b.js(f"{q('[data-portnet]')}.click()")
+        await b.until(f"({rows})[1][2] === '192.0.2.5:3000'")
+        assert await b.js("document.querySelector('#tabbar .tdot').className") == "tdot warn"
+        assert await b.js(f"{q('[data-portwall]')}.textContent") == "ufw active"
+        assert (await b.js(rows))[3][2] == "127.0.0.1:8080"
+        await b.js(f"{q('[data-portrm]')}.click()")
+        await b.until(f"({rows}).length === 3")
+        assert dev.port_calls == [("POST", "", {"port": "3000"}), ("POST", "", {"port": "1", "host": None}),
+                                  ("POST", "", {"port": "5000", "host": "5001"}), ("PATCH", "/9876", {"on": False}),
+                                  ("PUT", "/network", {"on": True}), ("DELETE", "/9876", None)]
     run_page(test)
 
 

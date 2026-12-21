@@ -12,6 +12,7 @@ import { nodeDot } from "./settings.js";
 import { licenceNoteHtml } from "./licences.js";
 import { labNote, labSeen } from "./labactivity.js";
 import { route, routeLeft, routeNow } from "./routing.js";
+import { portsPane } from "./ports.js";
 import { hwPane, netPane, pageRfb, setPageRfb, toolsPane } from "./workbench.js";
 import { sizeTxt } from "./disks.js";
 import { clipMenu, termButtons, termCopy, termKeys, termPaste } from "./clipboard.js";
@@ -638,12 +639,15 @@ export function loadScript(src) {
 // A shell in the guest (xterm.js over the daemon's terminal WebSocket: SSH with a pty), in
 // `el`; onStatus hears connected/closed. Returns {close, focus}.
 // cwd: a terminal that starts in that folder (Start's project folder).
-const terminal = (guest, inst, el, onStatus, cwd = "") =>
-  terminalAt(`/instances/${guest}/${inst}/terminal${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`, el, onStatus);
+const terminal = (guest, inst, el, onStatus, cwd = "", keep = null) =>
+  terminalAt(`/instances/${guest}/${inst}/terminal${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`, el, onStatus, "", keep);
 // A terminal on any of the daemon's terminal WebSockets (a VM's SSH, a container's exec, the
 // computer's own shell). typeText: typed in once it's up (not Enter: whoever looks presses it).
-// Returns {close, focus, type(text), copy, paste}.
-export async function terminalAt(path, el, onStatus, typeText = "") {
+// keep: {id, told(x)}: one that outlives the page (daemon/terminals.py), a new one without an id;
+// told hears what it is ({session}), {pinned}, {gone} and {ended}. From a wjtest that keeps none,
+// a plain one. Returns {close, focus, type(text), copy, paste, claim, pin(on), end}.
+export async function terminalAt(path, el, onStatus, typeText = "", keep = null) {
+  const { base, cleanup } = state;             // this page's (another may be showing after a wait)
   if (!document.querySelector('link[href$="xterm.css"]')) {
     const css = document.createElement("link");
     css.rel = "stylesheet";
@@ -661,28 +665,98 @@ export async function terminalAt(path, el, onStatus, typeText = "") {
   term.loadAddon(fit);
   term.open(el);
   termKeys(term);
-  const ws = new WebSocket(await wsUrl(`${state.base}${path}`));
-  ws.binaryType = "arraybuffer";
   const enc = new TextEncoder();
+  // kept: wjtestd keeps it. active: its size and keyboard are this view's (else another's, of
+  // the size it said). quiet: its earlier output is being drawn, whose questions were answered then.
+  let ws = null, kept = false, active = true, quiet = false, over = false, tries = 0;
+  const send = (x) => { if (ws?.readyState === 1) ws.send(typeof x === "string" ? enc.encode(x) : x instanceof Uint8Array ? x : JSON.stringify(x)); };
   // Only while it is shown: a hidden tab has no size to fit.
   const resize = () => {
-    if (!el.offsetWidth) return;
-    try { fit.fit(); } catch (_) { return; }
-    if (ws.readyState === 1) ws.send(JSON.stringify({ resize: [term.cols, term.rows] }));
+    if (!el.offsetWidth || quiet) return;
+    let d;
+    try { d = fit.proposeDimensions(); } catch (_) { return; }
+    if (!d || !d.cols || !d.rows) return;
+    if (active) fit.fit();
+    send({ resize: [d.cols, d.rows] });
   };
-  const typeIn = (text) => { if (text && ws.readyState === 1) ws.send(enc.encode(text)); };
-  // A shell prints its prompt first: what's typed comes after it.
-  ws.onopen = () => { onStatus("connected"); resize(); term.focus(); if (typeText) setTimeout(() => typeIn(typeText), 700); };
-  ws.onmessage = (m) => term.write(typeof m.data === "string" ? m.data : new Uint8Array(m.data));
-  ws.onclose = () => { onStatus("closed"); term.write("\r\n[closed]\r\n"); };
-  term.onData((data) => { if (ws.readyState === 1) ws.send(enc.encode(data)); });
-  term.onBinary((data) => { if (ws.readyState === 1) ws.send(Uint8Array.from(data, (c) => c.charCodeAt(0))); });
+  const claim = () => {
+    if (active || !kept) return;
+    active = true;
+    el.classList.remove("others");
+    send({ active: true });
+    resize();
+  };
+  const typeIn = (text) => { if (text) { claim(); send(text); } };
+  const heard = (x) => {
+    if (x.session) {
+      kept = true;
+      quiet = true;
+      tries = 0;
+      keep.id = x.session.id;
+      term.reset();
+      term.resize(...x.session.size);
+    } else if (x.live) {
+      term.write("", () => { quiet = false; resize(); });
+    } else if (x.size) {
+      active = x.active;
+      el.classList.toggle("others", !active);
+      if (!active) term.resize(...x.size);
+    } else if (x.gone || x.ended) over = true;
+    keep.told(x);
+  };
+  const connect = async () => {
+    let url;
+    const at = keep ? `${path}${path.includes("?") ? "&" : "?"}session=${encodeURIComponent(keep.id || "new")}` : path;
+    try { url = await wsUrl(`${base}${at}`); } catch (_) { gone(); return; }
+    if (over) return;
+    ws = new WebSocket(url);
+    ws.binaryType = "arraybuffer";
+    // A shell prints its prompt first: what's typed comes after it.
+    ws.onopen = () => {
+      onStatus("connected");
+      if (!keep?.id) resize();
+      if (!keep) term.focus();
+      if (typeText) { const t = typeText; typeText = ""; setTimeout(() => typeIn(t), 700); }
+    };
+    ws.onmessage = (m) => {
+      if (typeof m.data !== "string") term.write(new Uint8Array(m.data));
+      else if (keep) heard(JSON.parse(m.data));
+      else term.write(m.data);
+    };
+    ws.onclose = gone;
+  };
+  // The connection went, not the terminal: a few tries to reach it again.
+  const gone = () => {
+    if (kept && !over && tries < 6) { onStatus(""); tries += 1; setTimeout(() => { if (!over) connect(); }, 1000 * tries); return; }
+    over = true;
+    onStatus("closed");
+    term.write("\r\n[closed]\r\n");
+  };
+  term.onData((data) => { if (!quiet) send(data); });
+  term.onBinary((data) => { if (!quiet) send(Uint8Array.from(data, (c) => c.charCodeAt(0))); });
+  ["keydown", "pointerdown", "paste"].forEach((t) => el.addEventListener(t, claim, true));
   const ro = new ResizeObserver(resize);
   ro.observe(el);
-  const close = () => { ro.disconnect(); ws.onclose = null; ws.close(); term.dispose(); };
-  state.cleanup.push(close);
-  return { close, focus: () => { resize(); term.focus(); }, type: (text) => { typeIn(text); term.focus(); },
-    copy: () => termCopy(term), paste: () => termPaste(term) };
+  const close = () => { over = true; ro.disconnect(); if (ws) { ws.onclose = null; ws.close(); } term.dispose(); };
+  // Not connected (yet, or again): it's ended as soon as a connection is there.
+  const end = async () => {
+    if (!keep || over) return;
+    let w = ws;
+    ws = null;
+    over = true;
+    if (!w || w.readyState > 1) {
+      if (!keep.id) return;
+      try { w = new WebSocket(await wsUrl(`${base}${path}${path.includes("?") ? "&" : "?"}session=${encodeURIComponent(keep.id)}`)); } catch (_) { return; }
+    }
+    const bye = () => { w.send(JSON.stringify({ end: true })); w.close(); };
+    w.onmessage = w.onclose = null;
+    if (w.readyState === 1) bye(); else w.onopen = bye;
+  };
+  cleanup.push(close);
+  await connect();
+  return { close, claim, end, focus: () => { resize(); term.focus(); }, type: (text) => { typeIn(text); term.focus(); },
+    copy: () => termCopy(term), paste: () => { claim(); return termPaste(term); },
+    pin: (on) => send({ pin: on }) };
 }
 
 // How the screen is shown: a word in the bar, the sentence in its tooltip and the Info tab.
@@ -751,7 +825,7 @@ export function wireDragbar() {
   });
 }
 
-// The VM page's tabs. Terminals are numbered; each is its own SSH session, closed with its ×.
+// The VM page's tabs. Terminals are numbered; each is its own SSH session, ended with its ×.
 export let terms = new Map();               // the page's (a Running tab's: swapped with it, ctxEnter)
 export function showTab(name) {
   const page = document.getElementById("tabs")?.dataset.memo;
@@ -762,46 +836,107 @@ export function showTab(name) {
   if (clip) clip.hidden = !/^term\d/.test(name);
   terms.get(name)?.focus();
 }
-// openTerm(el, onStatus): a new terminal in el (a VM's, a container's).
-export function wireTabs(openTerm) {
+const PIN = '<svg viewBox="0 0 16 16"><path d="M5.5 2h5M6.3 2v4.2L4 9h8L9.7 6.2V2M8 9v5"/></svg>';
+// openTerm(el, onStatus, cwd, keep): a terminal in el (a VM's, a container's). list: the API path of
+// its pinned ones. They outlive the page: its own come back when it's loaded again (this browser
+// tab remembers them), pinned ones show in every view. Returns what looks for those again.
+export function wireTabs(openTerm, list = "") {
   terms = new Map();
   if (state.ctx) state.ctx.terms = terms;
-  let n = 0;
-  const bar = document.getElementById("tabbar");
+  const mine = terms, tabs = new Map();        // a terminal's tab: name -> {id, n, pinned, cwd, st}
+  let n = 0, left = false;
+  const bar = document.getElementById("tabbar"), panes = document.getElementById("tabpanes");
+  const memo = document.getElementById("tabs")?.dataset.memo, stored = `wjtest.terms:${state.base}:${memo}`;
+  const tabOf = (name) => bar.querySelector(`[data-tab="${name}"]`);
+  const save = () => {
+    if (!list || left) return;
+    const on = tabs.get(bar.querySelector(".tab.on")?.dataset.tab)?.id;
+    const all = [...tabs.values()].filter((k) => k.id && !k.over).map(({ id, n: no, pinned, cwd }) => ({ id, n: no, pinned, cwd }));
+    try { if (all.length) sessionStorage.setItem(stored, JSON.stringify({ all, on })); else sessionStorage.removeItem(stored); } catch (_) { /* no storage */ }
+  };
+  const draw = (name) => {
+    const k = tabs.get(name), t = tabOf(name);
+    if (!t) return;
+    t.innerHTML = `<span class="dot ${k.st}"></span>Terminal${k.n ? ` ${k.n}` : ""}${k.cwd ? ` <span class="muted">${esc(k.cwd)}</span>` : ""}
+      ${k.id && !k.over ? `<button type="button" class="tpin" data-pin="${name}" aria-pressed="${!!k.pinned}" title="${k.pinned
+        ? "Pinned: stays without this page, in every view" : "Pin: keep it without this page, and show it in every view"}">${PIN}</button>` : ""}
+      ${k.pinned && !k.over ? holdBtn("×", { close: name, title: "Ends this terminal in every view." }) : `<button type="button" class="x" data-close="${name}" title="close">×</button>`}`;
+  };
+  const drop = (name) => {
+    mine.get(name)?.close();
+    mine.delete(name);
+    tabs.delete(name);
+    tabOf(name)?.remove();
+    panes.querySelector(`[data-pane="${name}"]`)?.remove();
+    if (!bar.querySelector(".tab.on")) showTab([...mine.keys()].pop() || "console");
+    save();
+  };
   bar.querySelector(".spacer")?.insertAdjacentHTML("afterend", `<span id="termclip" hidden>${termButtons("tab")}</span>`);
   bar.addEventListener("click", async (ev) => {
     const clip = ev.target.closest("[data-termclip]");
-    if (clip) { await terms.get(bar.querySelector(".tab.on")?.dataset.tab)?.[clip.dataset.termclip](); return; }
+    if (clip) { await mine.get(bar.querySelector(".tab.on")?.dataset.tab)?.[clip.dataset.termclip](); return; }
     const x = ev.target.closest("[data-close]");
-    if (x) {
-      const name = x.dataset.close;
-      terms.get(name)?.close();
-      terms.delete(name);
-      bar.querySelector(`[data-tab="${name}"]`)?.remove();
-      document.querySelector(`#tabpanes [data-pane="${name}"]`)?.remove();
-      if (!bar.querySelector(".tab.on")) showTab([...terms.keys()].pop() || "console");
-      return;
-    }
+    if (x) { mine.get(x.dataset.close)?.end(); drop(x.dataset.close); return; }
+    const p = ev.target.closest("[data-pin]");
+    if (p) { mine.get(p.dataset.pin)?.pin(!tabs.get(p.dataset.pin).pinned); return; }
     const t = ev.target.closest("[data-tab]");
-    if (t) { showTab(t.dataset.tab); return; }
+    if (t) { showTab(t.dataset.tab); mine.get(t.dataset.tab)?.claim(); save(); return; }
     if (ev.target.closest("#addterm")) await newTerm();
   });
-  // A terminal tab; cwd: one that starts in that folder (Start's handover).
-  async function newTerm(cwd = "") {
+  bar.addEventListener("keydown", (ev) => {
+    if (ev.target.matches("div.tab") && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); showTab(ev.target.dataset.tab); }
+  });
+  // A terminal tab; cwd: one that starts in that folder (Start's handover). was: one wjtestd keeps.
+  async function newTerm(cwd = "", was = null) {
     if (!bar.querySelector("#addterm")) return;
     n += 1;
     const name = `term${n}`;
+    const k = { id: "", n: list ? 0 : n, pinned: false, cwd, st: "", over: false, ...was };
+    tabs.set(name, k);
     bar.querySelector("#addterm").insertAdjacentHTML("beforebegin",
-      `<button class="tab" data-tab="${name}"${cwd ? ` title="${esc(cwd)}"` : ""}><span class="dot"></span>Terminal ${n}${cwd ? ` <span class="muted">${esc(cwd)}</span>` : ""}<span class="x" data-close="${name}" title="close">×</span></button>`);
-    document.getElementById("tabpanes").insertAdjacentHTML("beforeend", `<div class="pane" data-pane="${name}" hidden><div class="term"></div></div>`);
-    showTab(name);
-    const pane = document.querySelector(`#tabpanes [data-pane="${name}"] .term`);
-    const dot = bar.querySelector(`[data-tab="${name}"] .dot`);
-    const t2 = await openTerm(pane, (st) => { if (dot) dot.className = `dot ${st}`; }, cwd);
-    terms.set(name, t2);
-    if (bar.querySelector(".tab.on")?.dataset.tab === name) t2.focus();
+      `<div class="tab" role="tab" tabindex="0" data-tab="${name}"${k.cwd ? ` title="${esc(k.cwd)}"` : ""}></div>`);
+    panes.insertAdjacentHTML("beforeend", `<div class="pane" data-pane="${name}" hidden><div class="term"></div></div>`);
+    draw(name);
+    if (!was) showTab(name);
+    k.told = (x) => {
+      if (x.gone || (x.ended && x.by)) { if (mine.has(name)) drop(name); else k.over = "gone"; return; }
+      if (x.session) Object.assign(k, { n: x.session.n, pinned: x.session.pinned, cwd: x.session.cwd });
+      else if ("pinned" in x) k.pinned = x.pinned;
+      else if (x.ended) k.over = true;
+      else return;
+      draw(name);
+      save();
+    };
+    const t2 = await openTerm(panes.querySelector(`[data-pane="${name}"] .term`), (st) => {
+      k.st = st;
+      const dot = tabOf(name)?.querySelector(".dot");
+      if (dot) dot.className = `dot ${st}`;
+      if (st && !k.id && !k.n) setTimeout(() => { if (!k.n) { k.n = n; draw(name); } }, 1500);   // a wjtest that keeps none
+    }, k.cwd, list ? k : null);
+    if (!tabs.has(name)) { t2.end(); t2.close(); return; }        // closed meanwhile
+    mine.set(name, t2);
+    if (k.over === "gone") { drop(name); return; }
+    if (tabOf(name)?.classList.contains("on")) t2.focus();
   }
   state.addTerm = newTerm;
+  if (!list) return () => {};
+  let was = null, on = "";
+  try { was = JSON.parse(sessionStorage.getItem(stored) || "null"); } catch (_) { /* no storage */ }
+  for (const s of was?.all || []) {
+    newTerm("", s);
+    if (s.id === was.on) on = `term${n}`;
+  }
+  if (on || /^term\d/.test(instTabs.get(memo) || "")) instTabs.set(memo, on || "console");
+  addEventListener("pagehide", save);
+  state.cleanup.push(() => { save(); left = true; removeEventListener("pagehide", save); });
+  const where = state.where;
+  const look = async () => {
+    const all = await api(list, { where, quiet: true }).catch(() => []);       // a wjtest that keeps none
+    if (left) return;
+    all.filter((s) => ![...tabs.values()].some((k) => k.id === s.id)).forEach((s) => newTerm("", s));
+  };
+  look();
+  return look;
 }
 
 // A VM page's heading and its panel of facts and buttons: redrawn on events without touching
@@ -825,6 +960,7 @@ const instPanel = (i) => {
 export async function viewInstance(guest, inst) {
   const redraw = pageRedraw(), root = pageRoot();
   const i = await api(`/instances/${guest}/${inst}`);
+  let lookTerms = () => {};
   state.refresh = async () => {
     let j;
     try { j = await api(`/instances/${guest}/${inst}`); } catch (e) { return; }
@@ -840,8 +976,12 @@ export async function viewInstance(guest, inst) {
     if ((j.lease?.info?.setup_job || "") !== (i.lease?.info?.setup_job || "")) { redraw(); return; }
     document.getElementById("ihead").innerHTML = instHead(j);
     document.getElementById("ipanel").innerHTML = instPanel(j);
+    lookTerms();
     layoutStage();
   };
+  // For whoever may use its terminal; a VM on another computer: its ports open on this one,
+  // whatever wjtest that one has.
+  const ports = (i.ports ?? !!state.where) && i.input;
   // The screen first and as big as fits; below it, tabs: the serial console, the output of
   // what was started here, and any number of terminals.
   root.innerHTML = `
@@ -855,7 +995,7 @@ export async function viewInstance(guest, inst) {
     <div class="dragbar" id="dragbar" title="drag to resize"></div>
     <div class="tabs" id="tabs" data-memo="vm:${esc(i.ref)}">
       <div class="tabbar" id="tabbar">
-        <button class="tab on" data-tab="console">Console</button><button class="tab" data-tab="output">Output<span class="tmark"></span></button><button class="tab" data-tab="hardware">Hardware</button><button class="tab" data-tab="tools">Tools<span class="tdot" title="wjtest tools"></span></button>${i.netwatch ? '<button class="tab" data-tab="network">Network<span class="tdot" title="Network activity"></span></button>' : ""}
+        <button class="tab on" data-tab="console">Console</button><button class="tab" data-tab="output">Output<span class="tmark"></span></button><button class="tab" data-tab="hardware">Hardware</button><button class="tab" data-tab="tools">Tools<span class="tdot" title="wjtest tools"></span></button>${i.netwatch ? '<button class="tab" data-tab="network">Network<span class="tdot" title="Network activity"></span></button>' : ""}${ports ? '<button class="tab" data-tab="ports">Ports<span class="tdot" title="No port open"></span></button>' : ""}
         ${i.running && i.input ? '<button class="tab add" id="addterm" title="a shell in the guest, as tester (SSH)">+ Terminal</button>' : ""}
         <div class="spacer"></div><button class="tab" data-tab="info">Info</button>
       </div>
@@ -866,6 +1006,7 @@ export async function viewInstance(guest, inst) {
         <div class="pane info" data-pane="hardware" hidden><div id="ihw"><span class="muted">…</span></div></div>
         <div class="pane info" data-pane="tools" hidden><div id="itools"><span class="muted">…</span></div></div>
         ${i.netwatch ? '<div class="pane info" data-pane="network" hidden><div id="inet"><span class="muted">…</span></div></div>' : ""}
+        ${ports ? '<div class="pane info" data-pane="ports" hidden><div id="iports"><span class="muted">…</span></div></div>' : ""}
         <div class="pane info" data-pane="info" hidden><p class="muted" id="viewlong"></p></div>
       </div>
     </div>`;
@@ -875,7 +1016,8 @@ export async function viewInstance(guest, inst) {
   hwPane(i, document.getElementById("ihw"));
   toolsPane(i, document.getElementById("itools"));
   if (i.netwatch) netPane(i, document.getElementById("inet"));
-  wireTabs((el, cb, cwd) => terminal(guest, inst, el, cb, cwd));
+  if (ports) portsPane(`/instances/${encodeURIComponent(guest)}/${encodeURIComponent(inst)}`, "VM", document.getElementById("iports"));
+  lookTerms = wireTabs((el, cb, cwd, keep) => terminal(guest, inst, el, cb, cwd, keep), i.input ? `/instances/${guest}/${inst}/terminals` : "");
   // Redrawn (the VM stopped or started): the tab it was on, and its task if one is under way or
   // just ended (one that ended over 10 minutes ago is let go).
   const task = pageTasks.get(i.ref);

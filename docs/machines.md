@@ -225,6 +225,17 @@ wjtest term --on mac1/macos-27/installtest                           # a named V
   terminal brings the folder only with `--map` or `--copy`. When the shell ends, a folder still in use is unmounted by force, and `term` names the
   programs that held it (they're left in a folder that's gone): start programs that should
   outlast the shell from another folder (`cd ~ && ...`).
+- **`--x11`** (a Linux VM, here or on a node): graphical programs started in the shell open on this
+  desktop, over the shell's SSH connection (X11 forwarding). For example:
+  `wjtest term --on debian-13-xfce/work --no-map --x11`.
+  - It needs an X11 display where `term` runs: an X11 desktop, a Wayland one with XWayland, or
+    XQuartz on a Mac; and `xauth`. In the VM, `xauth` is installed and sshd's forwarding turned on
+    when missing.
+  - While the shell is open, programs in the VM can see this desktop's screen and keys. It's only
+    on when asked for, and refused to AI agents.
+  - The programs still run in the VM, without this computer's GPU, and each picture goes over the
+    connection: it suits ordinary windows, not 3D or video. For a program that serves a port, the
+    [Ports tab](vms.md#the-ports-tab) lets its viewer run on this computer instead.
 - **A macOS VM** has the folder at `~/work/<name>`, mapped the way `--map` says:
   - `nfs` (the default): macOS's own NFS client (`mount_nfs`; no portmapper or lock manager,
     locks kept in the VM). It asks about a file each time it's opened, so a file changed here

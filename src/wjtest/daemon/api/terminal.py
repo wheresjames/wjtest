@@ -22,7 +22,8 @@ from ...host import hostos
 from ... import util
 from ...providers.container import TARGETS as CONTAINER_TARGETS
 from .. import server
-from ..server import API, CONTAINER_MB, Caller, Daemon, Helpers, Refused, caller, hold_run, run_pty, shell_refusal
+from ..server import (API, CONTAINER_MB, Caller, Daemon, Helpers, Refused, caller, hold_run, request_client, run_pty,
+                      shell_refusal)
 
 
 def no_new_privileges() -> bool:
@@ -72,6 +73,7 @@ class Routes:
         r.get(API + "/host/terminal")(self.host_terminal)
         r.get(API + "/host/terminal/folder")(self.host_folder)
         r.get(API + "/docker/containers/{name}/terminal")(self.docker_terminal)
+        r.get(API + "/docker/containers/{name}/terminals")(self.docker_terminals)
         r.post(API + "/docker/containers/{name}/{action:start|stop|restart|pause|unpause}")(self.docker_action)
         r.delete(API + "/docker/containers/{name}")(self.docker_remove)
         r.post(API + "/containers/{target}/stop")(self.container_stop)
@@ -318,25 +320,56 @@ class Routes:
 
     async def docker_terminal(self, request):
         """A shell in a running container for the browser (xterm.js): docker exec on a
-        pseudo-terminal, bash where it has it, else sh."""
+        pseudo-terminal, bash where it has it, else sh. ?session=: one that outlives the page
+        (daemon/terminals.py)."""
         self.need_admin(request)
         self.containers_from(request)
         name = request.match_info["name"]
         info = await self.container_for(request, name)
+        e = await self.loop_run().run_in_executor(None, util.engine)
+        # ?cwd=: a terminal that starts there (Start's /work/<name>).
+        cwd = request.query.get("cwd") or ""
+        workdir = ["-w", cwd] if cwd.startswith("/") and "\x00" not in cwd else []
+
+        async def shell(ws, stop=None):
+            tag = f"WJTEST_TERMINAL={secrets.token_hex(8)}"
+            exited = False
+            try:
+                code = await run_pty(ws, [e, "exec", "-it", *workdir, "-e", "TERM=xterm-256color", "-e", tag, name, "sh", "-c",
+                                          "command -v bash >/dev/null 2>&1 && exec bash -l || exec sh -l"],
+                                     {**os.environ, "TERM": "xterm-256color"}, stop=stop, hang_up=True)
+                exited = code is not None and not (stop and stop.is_set())
+            finally:
+                if not exited:
+                    self.loop_run().run_in_executor(None, self._hang_up, e, name, tag)
+        if request.query.get("session") and info["running"]:
+            c = caller(request)
+            return await self.d.terminals.serve(request, f"container:{name}", c, request_client(request, c).get("agent", ""), shell, cwd)
         ws = web.WebSocketResponse(heartbeat=30)
         await ws.prepare(request)
         if not info["running"]:
             await ws.send_bytes(f"{name} is not running\r\n".encode())
             await ws.close()
             return ws
-        e = await self.loop_run().run_in_executor(None, util.engine)
-        # ?cwd=: a terminal that starts there (Start's /work/<name>).
-        cwd = request.query.get("cwd") or ""
-        workdir = ["-w", cwd] if cwd.startswith("/") and "\x00" not in cwd else []
-        await run_pty(ws, [e, "exec", "-it", *workdir, "-e", "TERM=xterm-256color", name, "sh", "-c",
-                           "command -v bash >/dev/null 2>&1 && exec bash -l || exec sh -l"],
-                      {**os.environ, "TERM": "xterm-256color"})
+        await shell(ws)
         return ws
+
+    @staticmethod
+    def _hang_up(e: str, name: str, tag: str) -> None:
+        """What still runs in a terminal of the container that was closed (docker exec's end leaves
+        it running): hung up on, as a closed terminal does. tag: the variable it was started with."""
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run([e, "exec", name, "sh", "-c", 'for p in /proc/[0-9]*; do grep -q "$0" "$p/environ" 2>/dev/null '
+                            '&& kill -HUP "${p#/proc/}" 2>/dev/null; done; true', tag], capture_output=True, timeout=20)
+
+    async def docker_terminals(self, request):
+        """A container's pinned terminals: [{id, n, pinned, cwd, size}]."""
+        self.need_admin(request)
+        self.containers_from(request)
+        name = request.match_info["name"]
+        await self.container_for(request, name)
+        return web.json_response(self.d.terminals.pinned(f"container:{name}",
+                                                         request_client(request, caller(request)).get("agent", "")))
 
     async def docker_action(self, request):
         self.need_admin(request)

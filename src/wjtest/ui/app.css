@@ -439,7 +439,12 @@ button.dledit .dltext { min-width: 0; overflow: hidden; text-overflow: ellipsis;
 button.dledit .apen { flex: none; font-style: normal; opacity: .6; }
 button.dledit:hover, button.dledit:focus-visible { color: var(--text); background: var(--hover); }
 button.dledit:hover .apen, button.dledit:focus-visible .apen { opacity: 1; }
-.term { height: 420px; border-radius: 8px; overflow: hidden; background: #0e1116; padding: 6px; }
+.term { height: 420px; border-radius: 8px; overflow: hidden; background: #0e1116; }
+/* The space around the text is xterm's own padding: its fit addon counts that, not its parent's. */
+.xterm { padding: 6px; }
+/* In another view's size: more than fits here scrolls. */
+.term.others { overflow: auto; }
+.term.others .xterm { width: max-content; padding-right: 20px; }
 pre.console { max-height: 320px; font-size: 11.5px; }
 .lrow.disk .lname a { flex: none; white-space: nowrap; }
 /* Inside disks: the tools row, the file browser, diffs. */
@@ -460,8 +465,13 @@ details > summary { cursor: pointer; margin: 6px 0; font-weight: 600; }
   display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .tab.on { background: var(--panel); border-color: var(--line); color: var(--text); margin-bottom: -1px; }
 .tab.add { color: var(--accent); }
-.tab .x { opacity: .6; padding: 0 2px; border-radius: 4px; }
-.tab .x:hover { opacity: 1; background: var(--line); }
+div.tab { cursor: pointer; user-select: none; }
+.tab .x, .tab .tpin, .tab .hold { border: 0; background: none; color: inherit; opacity: .6; padding: 0 3px; border-radius: 4px; line-height: 1.4; }
+.tab .x:hover, .tab .tpin:hover, .tab .hold:hover { opacity: 1; background: var(--line); }
+.tab .hold::after { left: 3px; right: 3px; bottom: 0; }
+.tab .tpin svg { width: 13px; height: 13px; display: block; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.tab .tpin[aria-pressed="true"] { opacity: 1; color: var(--accent); }
+.tab .tpin[aria-pressed="true"] svg { fill: currentColor; }
 .tab .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 .tab .dot.connected { background: var(--ok); }
 .tab .dot.closed { background: var(--muted); }
@@ -1376,6 +1386,13 @@ h3.bpsub { font-size: 12.5px; text-transform: uppercase; letter-spacing: .05em; 
 .tdot.ok { background: var(--ok); }
 .tdot.warn { background: var(--warn); }
 .tdot.bad { background: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 25%, transparent); }
+/* A VM page's Ports tab. */
+.portbar { flex-wrap: wrap; gap: 8px 14px; margin-bottom: 10px; }
+.portbar form { flex-wrap: wrap; }
+.portbar .switch { align-items: center; }
+.portbar .switch .track { margin-top: 0; }
+table.ports td { padding: 6px 8px; vertical-align: middle; }
+.portfound { flex-wrap: wrap; }
 .tpane { max-width: 900px; }
 .thead { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .tsteps { margin: 6px 0 10px; padding-left: 20px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
@@ -2813,7 +2830,7 @@ pre.devlog { height: calc(100vh - 290px); min-height: 240px; overflow: auto; mar
 .devapp { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .devapp .lname { flex: 1 1 220px; min-width: 0; overflow-wrap: break-word; }
 .devapp .lact { display: flex; flex: none; gap: 6px; }
-.devterm { height: calc(100vh - 260px); min-height: 240px; border-radius: 8px; padding: 6px; overflow: hidden; }
+.devterm { height: calc(100vh - 260px); min-height: 240px; border-radius: 8px; overflow: hidden; }
 /* The device page's Elements (highlighted on the screen), Crashes, Emulator and app permissions. */
 .devscr { position: relative; display: inline-block; line-height: 0; }
 .devhl { position: absolute; border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 3px; pointer-events: none; }

@@ -206,6 +206,8 @@ async def serve(layout: config.Layout, *, ui: bool = True) -> None:
     cevents.cancel()
     beats.cancel()
     watching.cancel()
+    await d.ports.close()
+    await d.terminals.close()
     d.looks.close_all()
     d.cfs.close_all()
     await d.close_enrolment()

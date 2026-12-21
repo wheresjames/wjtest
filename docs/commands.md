@@ -28,7 +28,7 @@ records.
 | `recipes [list]` / `recipes add URL [--name N]` / `recipes update\|remove N` / `recipes show R` | Recipes, pack repositories (run as `N:<recipe>`) and templates; see [Runs](runs.md#packs-templates-and-project-files). |
 | `shell <run>` | A shell in what a run kept. |
 | `term --on T [--keep] [--desktop] [--copy\|--map\|--no-map] [--root] [-- command]` | A shell in a container (a target, or an image such as `debian:13`) with this folder mapped in at the same path (`--copy`: a copy; `--no-map`: none; an AI agent: only with `--map` or `--copy`). `--desktop`: its desktop too. See [Containers](containers.md#a-terminal-in-a-container). |
-| `term --on VM [--copy\|--map [nfs\|webdav\|sync]\|--no-map] [--keep] [-- command]` | A shell in a fresh VM in this folder (`--no-map`: without it); `VM/<name>`: a named VM, kept and come back to; `--map`: how a macOS VM has the folder. See [Machines](machines.md#a-terminal-in-a-vm). |
+| `term --on VM [--copy\|--map [nfs\|webdav\|sync]\|--no-map] [--keep] [--x11] [-- command]` | A shell in a fresh VM in this folder (`--no-map`: without it); `VM/<name>`: a named VM, kept and come back to; `--map`: how a macOS VM has the folder; `--x11`: a Linux VM's programs open on this desktop. See [Machines](machines.md#a-terminal-in-a-vm). |
 | `term --on <node> [--map\|--copy] [--shell S] [-- command]` | A shell on a node's computer itself, in its user's home; `--map`: in this folder, mapped there (sshfs on the node); `--copy`: in a copy; `[project] exclude` left out. See [Sharing](sharing.md#a-shell-on-a-node). |
 | `term --on <env>@host [--shell S] [-- command]` | A shell here, in this folder, with an environment's tools only (built in wjtest's store when missing). See [Containers](containers.md#on-this-computer-wjtest-hostenv). |
 | `registry status\|start\|stop\|clean` | The Docker Hub mirror VMs pull through. |
@@ -118,6 +118,7 @@ holds the instance.
 | `vm save-layer <ref> <name> [--note T] [--continue]` | Shut it down and make it a saved layer. |
 | `vm checkpoint <ref> <name> [--note T]` | A running VM's writes so far as a saved layer. |
 | `vm keep <ref> on\|off` | Keep a VM until discarded, or make it temporary. |
+| `vm port <ref> [list \| add <port> [<port here>] \| on\|off\|rm <port> \| network on\|off]` | A VM's ports opened on this computer ([the Ports tab](vms.md#the-ports-tab)). |
 | `layer list [<machine>]` | Project and saved layers. |
 | `layer note\|expires\|rm <machine> <name> [...]` | Describe, expire (`YYYY-MM-DD` or `never`) or delete a layer (`rm --with`). |
 | `disk ls\|cat <machine> <disk> [path]` | Browse a disk's files, read-only. |
@@ -160,6 +161,7 @@ holds the instance.
 | `container rm-image <target> <id>` | Remove an older base or setup, with what's on it. |
 | `container tools <name> <toolset>... [--packages "a b"] [--env ENV]` | A tools layer on a target's setup (or on any name); `--env` keeps it as this computer's `[envs.ENV]`, named ENV. |
 | `container tools --list \| --update KEY \| --rebuild KEY \| --rm KEY` | The tools layers; one built again; one on the current setup; one removed. |
+| `container port <container> [list \| add <port> [<port here>] \| on\|off\|rm <port> \| network on\|off]` | A container's ports opened on this computer ([its Ports tab](containers.md#a-containers-ports)). |
 | `container save <container> [--alias NAME]` | A container saved as a layer, checked by wjtest's session check. |
 | `container ps [--all]` | wjtest's running containers (`--all`: stopped ones too). |
 | `container stop <container>` | Stop and remove a running container. |

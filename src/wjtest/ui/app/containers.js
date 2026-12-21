@@ -1,4 +1,5 @@
 // wjtest's web UI: Containers: started from an image, watched (Docker page). (ui/app.js loads the modules.)
+import { portsPane } from "./ports.js";
 import { API, wsUrl, link, state } from "./core.js";
 import { api, esc, layoutCtl, toast } from "./helpers.js";
 import { badge, btn, holdBtn, infoTip, restoreTab, screenTools } from "./screentools.js";
@@ -189,27 +190,23 @@ export async function viewContainer(name) {
     ${screen ? '<div class="dragbar" id="dragbar" title="drag to resize"></div>' : ""}
     <div class="tabs ctabs${screen ? "" : " cfull"}" id="tabs" data-memo="container:${esc(name)}">
       <div class="tabbar" id="tabbar">
-        <button class="tab on" data-tab="console">Console</button>
+        <button class="tab on" data-tab="console">Console</button>${state.where ? "" : '<button class="tab" data-tab="ports">Ports<span class="tdot" title="No port open"></span></button>'}
         ${x.running ? '<button class="tab add" id="addterm" title="a shell in the container (docker exec)">+ Terminal</button>' : ""}
         <div class="spacer"></div><button class="tab" data-tab="info">Info</button>
       </div>
       <div class="tabpanes" id="tabpanes">
         <div class="pane" data-pane="console"><pre class="log" id="console"></pre></div>
+        ${state.where ? "" : '<div class="pane info" data-pane="ports" hidden><div id="cports"><span class="muted">…</span></div></div>'}
         <div class="pane info" data-pane="info" hidden id="cinfo">${facts(x)}</div>
       </div>
     </div>`;
   document.body.classList.add("fill");
-  wireTabs((el, cb, cwd) => terminalAt(`/docker/containers/${encodeURIComponent(name)}/terminal${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`, el, cb));
+  const lookTerms = wireTabs((el, cb, cwd, keep) => terminalAt(`/docker/containers/${encodeURIComponent(name)}/terminal${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`,
+    el, cb, "", keep), `/docker/containers/${encodeURIComponent(name)}/terminals`);
+  if (!state.where) portsPane(`/docker/containers/${encodeURIComponent(name)}`, "container", document.getElementById("cports"));
   if (x.running) startHandoverContainer(name);
   restoreTab(`container:${name}`);           // drawn again (it started or stopped): the tab it was on
   if (screen) { wireDragbar(); wireStage(); }
-  if (!screen) { layoutCtl(`container:${name}`, null); return; }
-  const viewer = document.getElementById("cviewer");
-  const ctl = containerScreen(name, viewer);
-  const st = screenTools({ path: `screenpop/container/${encodeURIComponent(name)}`, viewer, bar: document.getElementById("scrtools"),
-    clip: { input: true, rfb: () => ctl.rfb(), path: `/docker/containers/${encodeURIComponent(name)}`, what: "container" },
-    note: (t) => { const el = document.getElementById("cnote"); if (el) el.textContent = t; } });
-  layoutCtl(`container:${name}`, st.wrap(ctl));
   const out = document.getElementById("console");
   streamText(`${API}${state.base}/docker/containers/${encodeURIComponent(name)}/logs?follow=1`, out).then(() => {
     if (!out.textContent) out.innerHTML = '<span class="muted">No output (yet).</span>';
@@ -227,8 +224,16 @@ export async function viewContainer(name) {
     document.getElementById("ihead").innerHTML = head(x);
     document.getElementById("ipanel").innerHTML = panel(x);
     document.getElementById("cinfo").innerHTML = facts(x);
+    lookTerms();
     if (screen) layoutStage();
   };
+  if (!screen) { layoutCtl(`container:${name}`, null); return; }
+  const viewer = document.getElementById("cviewer");
+  const ctl = containerScreen(name, viewer);
+  const st = screenTools({ path: `screenpop/container/${encodeURIComponent(name)}`, viewer, bar: document.getElementById("scrtools"),
+    clip: { input: true, rfb: () => ctl.rfb(), path: `/docker/containers/${encodeURIComponent(name)}`, what: "container" },
+    note: (t) => { const el = document.getElementById("cnote"); if (el) el.textContent = t; } });
+  layoutCtl(`container:${name}`, st.wrap(ctl));
 }
 
 // A container's screen (its VNC, relayed by wjtestd); the desktop may still be starting. Its

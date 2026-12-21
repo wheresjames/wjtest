@@ -298,7 +298,7 @@ function refresh() {
   put(root.querySelector(".stchips"), [chip("source", pe.kind === "copy" && d ? `Copy of ${d.from}` : pe.kind === "env" && x ? picksName() : KIND_LABEL[pe.kind]),
     tools.length ? chip("tools", tools.length <= 3 ? tools.join(", ") : `${tools.length} tools${tools.length > x.toolsets.length ? " and packages" : ""}`, tools.join(", ")) : "",
     x?.name && making() ? chip("review", x.name) : "", pe.alias ? chip("review", pe.alias, "Its alias") : ""].join(""));
-  put(root.querySelector(".st-msg"), no ? (no.bad ? `${badge("problem", "bad")} ${esc(no.text)}` : esc(no.text)) : same ? `Uses ${same.builtin ? "the" : "your"} environment ${esc(same.name)}` : `Adds ${esc(x.name)} to ${esc(placeName(pe.target))}`);
+  put(root.querySelector(".st-msg"), no ? (no.bad ? `${badge("problem", "bad")} ${esc(no.text)}` : esc(no.text)) : same ? `Uses the ${same.builtin ? "built-in" : "existing"} environment ${esc(same.name)}` : `Adds ${esc(x.name)} to ${esc(placeName(pe.target))}`);
   // One there is already has its description; its name in the field, until another is typed.
   const nameIn = root.querySelector("#pe-name"), desc = root.querySelector("#pe-desc")?.closest(".afld");
   if (nameIn && document.activeElement !== nameIn && nameIn.value !== d.name) nameIn.value = d.name;

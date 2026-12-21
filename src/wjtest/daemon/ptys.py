@@ -19,10 +19,12 @@ from ..host import hostos
 
 if TYPE_CHECKING:
     from .server import Daemon
+    from .terminals import Session
 
 
 
-async def run_terminal(ws: web.WebSocketResponse, d: Daemon, g: guests.Guest, cwd: str = "") -> None:
+async def run_terminal(ws: web.WebSocketResponse | Session, d: Daemon, g: guests.Guest, cwd: str = "",
+                       stop: asyncio.Event | None = None) -> None:
     """SSH into the guest on a pseudo-terminal, its bytes to and from the WebSocket, until
     either side ends. `cwd`: a login shell that starts there (Start's terminal in a project's
     folder; not on Windows, whose shell is its own)."""
@@ -31,7 +33,7 @@ async def run_terminal(ws: web.WebSocketResponse, d: Daemon, g: guests.Guest, cw
     vm = qemu.VM(g, d.layout)
     command = launch.terminal_command(cwd) if cwd and not g.windows else None
     await run_pty(ws, vm.argv(command, "-tt", ("-o", "ServerAliveInterval=30")),
-                  {**qemu.ssh_env(), "TERM": "xterm-256color"})
+                  {**qemu.ssh_env(), "TERM": "xterm-256color"}, stop=stop, hang_up=True)
 
 
 # The pty made the new session's controlling terminal (TIOCSCTTY), then the command run in its
@@ -52,14 +54,25 @@ def with_ctty(argv: list[str]) -> list[str]:
     return [sys.executable, "-I", "-c", CTTY, *argv]
 
 
-async def run_pty(ws: web.WebSocketResponse, argv: list[str], env: dict[str, str], cwd: str | None = None,
+async def _write(fd: int, data: bytes) -> None:
+    """All of data into a pty, which takes a few KB at a time: a long paste waits for its reader."""
+    left = memoryview(data)
+    while left:
+        try:
+            left = left[os.write(fd, left):]
+        except BlockingIOError:
+            await asyncio.sleep(0.01)
+
+
+async def run_pty(ws: web.WebSocketResponse | Session, argv: list[str], env: dict[str, str], cwd: str | None = None,
                   exit_frame: bool = False, on_output: Callable[[bytes], None] | None = None,
-                  stop: asyncio.Event | None = None) -> int | None:
+                  stop: asyncio.Event | None = None, hang_up: bool = False) -> int | None:
     """A command on a pseudo-terminal, its bytes to and from the WebSocket (binary frames; a
     text frame {"resize": [cols, rows]} resizes), until either side ends. exit_frame: when the
     command ends, a last text frame {"exit": its code} (for wjtest term, not xterm.js, which
     would show it). on_output: each chunk of its output, as it's sent. stop: when set, the
-    command is ended (its process group). Its exit code, None when it didn't end by itself."""
+    command is ended (its process group); hang_up: as by a closed terminal, for a shell (an
+    interactive one ignores SIGTERM). Its exit code, None when it didn't end by itself."""
     if hostos.WINDOWS:
         return await run_conpty(ws, argv, env, cwd, exit_frame, on_output, stop)
     import fcntl
@@ -101,12 +114,14 @@ async def run_pty(ws: web.WebSocketResponse, argv: list[str], env: dict[str, str
         import signal
         await stop.wait()
         with contextlib.suppress(ProcessLookupError, PermissionError):
+            if hang_up:
+                os.killpg(proc.pid, signal.SIGHUP)
             os.killpg(proc.pid, signal.SIGTERM)
 
     async def from_browser() -> None:
         async for msg in ws:
             if msg.type == WSMsgType.BINARY:
-                os.write(master, msg.data)
+                await _write(master, msg.data)
             elif msg.type == WSMsgType.TEXT:
                 with contextlib.suppress(ValueError, KeyError, TypeError, OSError):
                     cols, rows = json.loads(msg.data)["resize"]
@@ -139,7 +154,7 @@ async def run_pty(ws: web.WebSocketResponse, argv: list[str], env: dict[str, str
     return code
 
 
-async def run_conpty(ws: web.WebSocketResponse, argv: list[str], env: dict[str, str], cwd: str | None,
+async def run_conpty(ws: web.WebSocketResponse | Session, argv: list[str], env: dict[str, str], cwd: str | None,
                      exit_frame: bool = False, on_output: Callable[[bytes], None] | None = None,
                      stop: asyncio.Event | None = None) -> int | None:
     """run_pty on Windows: the command on a pseudo console (conpty.py), read by a thread (its

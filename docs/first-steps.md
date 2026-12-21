@@ -75,6 +75,7 @@ wjtest vm reset debian-13-xfce              # throw away its changes: back to th
 ```
 
 In the UI, click the VM to see its screen live, its serial console, and a terminal.
+Its [Ports tab](vms.md#the-ports-tab) opens a program's port in the VM on this computer.
 
 ## 3. Lease a fresh one
 

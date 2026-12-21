@@ -2,7 +2,7 @@
 with --copy, copied in; with --no-map, neither: the shell in the home folder there).
 
     wjtest term --on <target|image:ref> [--keep] [--desktop] [--copy|--map|--no-map] [--root] [--shell S] [-- command...]
-    wjtest term --on <machine|env@vm:machine|alias> [--copy|--map|--no-map] [--keep] [--shell S] [-- command...]
+    wjtest term --on <machine|env@vm:machine|alias> [--copy|--map|--no-map] [--keep] [--x11] [--shell S] [-- command...]
 
 The folder goes along by default for a person; an AI agent's terminal brings it only when the
 agent asks (--map or --copy), so a command of its in the guest can't reach the user's files by
@@ -30,7 +30,8 @@ first time; macOS: its own WebDAV client, nothing installed: sshmap.py). --copy 
 the folder to work/<name> in its user's home instead (in a git repository: git's files, not the
 ignored ones; never .git), and nothing comes back.
 It's released when the shell ends, unless --keep (then it stays until released or idle, as a
-lease does).
+lease does). --x11 (a Linux VM, named or not): programs started in the shell open on this
+desktop (x11.py).
 
     wjtest term --on <machine|env@vm:machine|alias>/<name> [--copy] [--shell S] [-- command...]
 
@@ -87,6 +88,7 @@ from pathlib import Path
 
 from ..host import hostos
 from .. import ui, util
+from . import x11
 
 HOME = "/tmp/home"           # HOME in the container (any image, any user id: writable)
 LABEL = "wjtest.started=term"
@@ -113,6 +115,8 @@ def parse(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
                         "client), webdav (its WebDAV client), sync (WebDAV, and a copy of its files at "
                         "~/sync/<name> kept up to date by wjtest-sync); each has wjtest-remount")
     p.add_argument("--no-map", action="store_true", help="no folder: the shell in the home folder there")
+    p.add_argument("--x11", action="store_true", help="a Linux VM: programs started in the shell open on this desktop "
+                                                      "(those in the VM can see its screen and keys meanwhile)")
     p.add_argument("--root", action="store_true", help="as root, not as the current user")
     p.add_argument("--shell", metavar="PATH", help="the shell (default: bash if there, else sh)")
     a = p.parse_args(argv)
@@ -250,6 +254,8 @@ def image_target(e: str, image: str) -> str | None:
 
 def run(argv: list[str]) -> int:
     a, cmd = parse(argv)
+    if a.x11 and not is_vm(a.on):
+        ui.die(f"--x11: for a Linux VM, and {a.on} isn't one here (a machine by that name: vm:{a.on})", code=ui.USAGE)
     if a.on.endswith("@host") and a.on != "@host":
         return run_hostenv(a, cmd)
     node = host_node(a.on)
@@ -452,7 +458,7 @@ def prompt_env(label: str) -> str:
 
 def vm_shell(vm, dest: str, windows: bool, shell: str | None, cmd: list[str], *, port: int = 0,
              extra: tuple[str, ...] = (), mac: bool = False, label: str = "", drive: str = "",
-             mac_map: str = "nfs") -> int:
+             mac_map: str = "nfs", x11_on: bool = False) -> int:
     """A shell (or the command) in the VM, in the copy or the mapped folder; its exit code. With
     a port, the folder is mounted over this connection first (sshmap.py): at dest (Linux, under
     the home folder) or as the drive (Windows), and on Linux unmounted when the shell ends. A
@@ -486,6 +492,8 @@ def vm_shell(vm, dest: str, windows: bool, shell: str | None, cmd: list[str], *,
             remote = f"{mount}; cd {where} && {run}; wjrc=$?; {unmount}; exit $wjrc"
         else:
             remote = f"cd {shlex.quote(dest)} && {{ {run}; }}" if label and not cmd else f"cd {shlex.quote(dest)} && exec {run}"
+    if x11_on:
+        remote, extra = x11.CHECK + remote, (*x11.OPTS, *extra)
     return subprocess.run(vm.argv(remote, tty, ("-o", "ServerAliveInterval=30", *extra)), env=ssh_env()).returncode
 
 
@@ -582,6 +590,8 @@ def run_vm(a, cmd: list[str]) -> int:
     folder = Path.cwd().resolve()
     mode = folder_mode(a, "map")
     how = mode if mode != "map" else map_how(*vm_machine(a.on))
+    if a.x11:
+        x11.check_here(vm_machine(a.on)[1])
     if a.desktop:
         ui.die("--desktop: a VM's screen is in the UI (Running); leave it out")
     if a.root:
@@ -639,6 +649,8 @@ def open_in(vm, a, cmd: list[str], how: str, folder: Path, layout, ref: str, at:
     mac_map = mac_map or "nfs"
     if not vm.wait_ssh(900 if windows else 300):
         ui.die(f"{ref}: no SSH after boot")
+    if a.x11:
+        x11.ready(vm)
     port, extra, served = 0, (), None
     try:
         if how == "none":
@@ -674,9 +686,11 @@ def open_in(vm, a, cmd: list[str], how: str, folder: Path, layout, ref: str, at:
                                  "wjtest-sync brings it up to date, one way; wjtest-remount mounts the folder afresh)",
                          "nfs": "; over NFS; wjtest-remount mounts it afresh)"}[mac_map]
         ui.log(f"{ref}: {said}{said_after}")
+        if a.x11:
+            ui.log("programs started here open on this desktop; those in the VM can see its screen and keys until the shell ends")
         ui.emit({"vm": ref, **(emit or {}), "folder": where})
         return vm_shell(vm, dest, windows, a.shell, cmd, port=port, extra=extra, mac=how == "ssh" and vm.g.macos,
-                        label="/".join(ref.split("/")[:2]) if at else "", drive=drive, mac_map=mac_map)
+                        label="/".join(ref.split("/")[:2]) if at else "", drive=drive, mac_map=mac_map, x11_on=a.x11)
     finally:
         if served:
             served.close()
@@ -732,6 +746,8 @@ def run_own(a, cmd: list[str], ref: str, named) -> int:
     g = guests.load(ref, layout)
     mode = folder_mode(a, "map")
     how = mode if mode != "map" else map_how(None, g)
+    if a.x11:
+        x11.check_here(g)
     c = Client(layout)
     c.ensure()
     if how == "virtiofs":
@@ -798,6 +814,8 @@ def run_own_remote(a, cmd: list[str], node: str, ref: str, named) -> int:
         ui.die("--desktop: a VM's screen is in the UI (Running); leave it out")
     if a.root:
         ui.die("--root: in a VM the session runs as its user (tester), an administrator; leave it out")
+    if a.x11:
+        x11.check_here()
     layout = config.Layout()
     nodes.need(node, layout)
     folder = Path.cwd().resolve()

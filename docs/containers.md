@@ -131,6 +131,30 @@ last one leaves.
 
 The target's network and appearance settings apply, as for its other containers.
 
+## A container's terminals
+
+**+ Terminal** on a running container's page opens a shell in it (`docker exec`). It comes back after
+a reload and can be pinned, as [a VM's](vms.md#a-vms-page-in-the-ui) can. Closing it hangs up
+on what still runs in it, except what was started with `nohup`.
+
+## A container's ports
+
+A running container's page has a **Ports** tab, as [a VM's](vms.md#the-ports-tab) has: ports of
+programs in it opened on this computer, turned on and off while it runs, and shared on the network
+only when that is switched on. It works for any container of this computer's engine, wjtest's or not.
+
+- Docker publishes ports only as a container starts, so each connection goes through a `docker exec`
+  of its own to the container's `127.0.0.1`. The container's network may be blocked.
+- The container needs one of `python3`, `socat`, `bash` or `nc`.
+- Ports it was started with (`docker run -p`) are listed too, and can't be changed.
+- The list belongs to that container: another one of the same name starts without.
+- Containers on another computer have no Ports tab.
+
+```sh
+wjtest container port <container>              # its ports, and what listens in it
+wjtest container port <container> add 8000     # on, off, rm, network on|off
+```
+
 ## Checks in containers: wjtest test
 
 ```sh
@@ -360,9 +384,10 @@ wjtest env rm gui
 ```
 
 One can go on a Linux or Windows VM too (`--on vm:debian-13`): [Environments on VMs](machines.md#environments-on-vms).
-On the Docker page each has a row under the image's setup: **+ Add environment** adds one (**Add
-environment here…** in an environment's menu: in a layer on that one), built or not: an environment there is, several in layers, tools or packages in a layer on top, a copy of one
-with its tools changed, or a new one. The page shows the whole as one full name
+On the Docker page each has a row under the image's setup: **+ Add environment** adds one, built or
+not: an existing environment, several in layers, tools or packages in a layer on top, a copy of one
+with its tools changed, or a new one. **Add environment here…** in an environment's menu adds one in a
+layer on that environment. The page shows the whole as one full name
 (`tool:conda@toolbox`), to copy or to type. Layers of one's own are kept as an environment built on
 the others. **Build** makes its image; **Delete image** removes only that. After a change to its tools, or
 a rebuilt setup, the row says *out of date* until it's rebuilt, or next run (which builds it first).

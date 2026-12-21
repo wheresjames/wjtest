@@ -178,7 +178,9 @@ def test_wjtestd_holds_agents_to_it(layout, monkeypatch):
                                  ("DELETE", "/containers/debian-13-xfce"), ("POST", "/storage/clean"), ("PUT", "/aliases/x"),
                                  ("POST", f"/instances/{M}/default/kill"), ("POST", f"/instances/{M}/default/input"), ("POST", "/paired"),
                                  ("DELETE", "/leases/l-1"), ("POST", "/some/new/thing"), ("POST", "/nodes/n1/paired"),
-                                 ("POST", f"/instances/{M}/x/keep"), ("POST", "/host/screen/lease")):
+                                 ("POST", f"/instances/{M}/x/keep"), ("POST", "/host/screen/lease"),
+                                 ("POST", f"/instances/{M}/x/ports"), ("PUT", f"/instances/{M}/x/ports/network"),
+                                 ("POST", f"/nodes/n1/instances/{M}/x/ports"), ("DELETE", "/docker/containers/c/ports/80")):
                 st, text, code = await ask(method, path, me, json={})
                 assert (st, code) == (403, "refused") and "AI agent" in text, (path, st, text)
             for argv in (["vm", "rm", M], ["vm", "kill", M], ["container", "rm", "debian-13-xfce"], ["clean"]):

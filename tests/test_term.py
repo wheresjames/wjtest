@@ -822,3 +822,42 @@ def test_a_container_without_the_folder_is_never_the_one_with_it(tmp_path):
     with_it = termcmd.container_name("debian-13-xfce", "wjtest/debian-13-xfce", tmp_path / "notes")
     without = termcmd.container_name("debian-13-xfce", "wjtest/debian-13-xfce", tmp_path / "notes", bare=True)
     assert with_it != without and without.startswith("wjtest-debian-13-xfce-term-notes-nomap-")
+
+
+def test_x11_opens_a_linux_vms_programs_on_this_desktop(tmp_path, monkeypatch):
+    from wjtest import agents
+    from wjtest.cli import x11
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(agents, "current", lambda: "")
+    monkeypatch.setattr(x11.shutil, "which", lambda *a, **k: "/usr/bin/xauth")
+    monkeypatch.setattr(termcmd, "is_vm", lambda on: on != "xfce")
+    on = [_g()]
+    monkeypatch.setattr(termcmd, "vm_machine", lambda _on: ("lab1", on[0]))
+    vm = FakeVM(False)
+    asked = []
+    vm.ssh = lambda script, **k: asked.append(script) or subprocess.CompletedProcess([], 0, "wjtest: installing xauth\n", "")
+    requests, leased = _fake_lease(monkeypatch, vm, {}, at="/nodes/lab1")
+    monkeypatch.setattr(remotevm, "vm", lambda ref, layout, c: vm)
+    shells = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, **k: shells.append(argv) or subprocess.CompletedProcess(argv, 0))
+    go = ["--on", "lab1/m", "--no-map", "--x11"]
+    assert termcmd.run(go) == 0
+    assert asked == [x11.GUEST] and "-Y" in shells[-1] and any(x11.CHECK in x for x in shells[-1])
+    assert termcmd.run(go[:-1]) == 0 and "-Y" not in shells[-1] and len(asked) == 1        # only when asked
+    # Refused before anything is leased.
+    leased.clear()
+
+    def refused(match, argv=go):
+        with pytest.raises(ui.Fatal, match=match):
+            termcmd.run(argv)
+        assert leased == []
+    refused("isn't one", ["--on", "xfce", "--x11"])
+    on[0] = _g(windows=True)
+    refused("isn't one")
+    on[0] = _g()
+    monkeypatch.setattr(agents, "current", lambda: "claude-code")
+    refused("AI agent")
+    monkeypatch.setattr(agents, "current", lambda: "")
+    monkeypatch.delenv("DISPLAY")
+    refused("no X11 display")

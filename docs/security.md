@@ -89,7 +89,8 @@ are kept shut:
   the browser's storage and sent as a header. A session ends after 30 days unused;
   `wjtest ui --sign-out` ends them all.
 - The UI on the local network (off by default) needs a paired device's cookie; see
-  [Sharing](sharing.md#the-ui-on-the-local-network).
+  [Sharing](sharing.md#the-ui-on-the-local-network). A browser sends that cookie to every HTTPS
+  port of the same address, a VM's port [shared on the network](vms.md#the-ports-tab) included.
 - A compromised computer is a compromised user: it can do whatever that user could do on
   their nodes. The answer is revocation, on each node.
 
@@ -108,6 +109,8 @@ are kept shut:
 - Other computers' environments are ignored: their VMs get no window or sound on the node.
 - A node's own list of nodes isn't offered on the network, so access never chains.
 - A node's physical machines are for its own users only.
+- A pinned terminal of a VM or container shows to everyone who may open one there, with what was
+  typed and printed in it. An AI agent is given only those it opened.
 - A shell on the node itself (the UI's Terminal tab, `GET /host/terminal`) is for computers
   with control only, never for devices paired over the network, and is logged. `[node] host_terminal =
   "off"` turns it off. It runs as the user the node's wjtestd runs as, so it can do what that

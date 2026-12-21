@@ -182,3 +182,17 @@
 - `!` An environment on another one is built on another computer's Linux and Windows VMs (that computer
   needs this version)
 - `*` The Lab list has why a computer is unreachable under an icon
+
+## 1.3.5
+
+- `+` A VM's page and a container's have a **Ports** tab: its ports opened on this computer, each turned on
+  and off while it runs, those of programs listening in it offered, and optionally shared on the network
+  (`wjtest vm port`, `wjtest container port`). A VM on another computer too: its ports open on this one
+- `*` A leased VM isn't stopped for being idle while one of its ports is open
+- `!` The page of a container without a screen shows its output in Console, and follows its state
+- `!` A terminal's last row and column aren't cut off at some sizes
+- `+` The terminals of a VM's or container's page come back after a reload. **Pinned**, one stays without
+  the page and shows in every view, until it's ended or the VM, container or wjtestd stops
+- `!` Closing a container's terminal ends what still runs in it
+- `!` A long paste into a terminal arrives whole
+- `+` `wjtest term --on <Linux VM> --x11`: graphical programs started in the shell open on this desktop

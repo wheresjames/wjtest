@@ -49,10 +49,10 @@ EXAMPLES = {
     "compare": ["wjtest compare before.png after.png --out diff.png"],
     "key": ["wjtest key debian-13/l-ab12cd ctrl+s", "wjtest key container:c1 alt+f4"],
     "term": ["wjtest term --on debian-13-xfce -- make test", "wjtest term --on debian-13-xfce --desktop --keep -- true",
-             "wjtest term --on pi -- uptime"],
+             "wjtest term --on pi -- uptime", "wjtest term --on debian-13-xfce/work --no-map --x11"],
     "env": ["wjtest env set build-tools cmake ninja --on debian-13-xfce"],
     "machine": ["wjtest machine add debian-13 --desktop xfce", "wjtest machine remove old --images --dry-run"],
-    "vm": ["wjtest vm list --json", "wjtest vm rm old --dry-run"],
+    "vm": ["wjtest vm list --json", "wjtest vm rm old --dry-run", "wjtest vm port debian-13-xfce/work add 8000"],
     "agent": ["wjtest agent status", "wjtest agent allow others --for 30m", "wjtest agent limits --vms 2 --hours 1"],
 }
 

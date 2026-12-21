@@ -32,7 +32,7 @@ Any project, no wjtest.toml needed (wjtest run --help for all options):
                                   folder mapped in at the same path; removed on exit unless
                                   --keep (the same folder comes back to it); --desktop: its
                                   desktop too (the Docker page shows it, apps open there)
-  term --on VM [--copy|--map [nfs|webdav|sync]|--no-map] [--keep] [-- command]
+  term --on VM [--copy|--map [nfs|webdav|sync]|--no-map] [--keep] [--x11] [-- command]
                                   a shell in a fresh VM (a machine, env@vm:machine or an alias:
                                   win11-msys2) in this folder: mapped in (Windows: W:; Linux,
                                   macOS: ~/work/<name>; from another computer over SSH) or with
@@ -40,7 +40,8 @@ Any project, no wjtest.toml needed (wjtest run --help for all options):
                                   exit unless --keep; VM/<name>: a persistent one by
                                   that name, kept, come back to (on a node too: mac1/macos-27/x);
                                   --map (macOS): NFS (default), WebDAV, or sync (WebDAV
-                                  and a copy at ~/sync/<name>: wjtest-sync); wjtest-remount
+                                  and a copy at ~/sync/<name>: wjtest-sync); wjtest-remount;
+                                  --x11 (Linux): its programs open on this desktop
   alias list | set <name> <value> | rm <name> | log [name]
                                   custom short names: a target, a machine, or a container layer
                                   (env:<env>@<target>, image:<id>); every change logged
@@ -165,6 +166,8 @@ Instances, images and containers (run by wjtestd):
                                   this computer's environments ([envs] in config.toml)
   container ps [--all]            wjtest's running containers (--all: stopped ones too)
   container stop <container>      stop and remove a running container (term --keep's, Start's)
+  container port <container> [list | add <port> [<port here>] | on|off|rm <port> | network on|off]
+                                  a running container's ports opened on this computer
   container save <container> [--alias NAME]
                                   a container saved as a layer (checked by wjtest's session)
                                   the container images: a clean desktop base, wjtest's setup on it
@@ -197,6 +200,8 @@ The workbench: VMs on any layer, and layers saved from them:
   vm checkpoint <ref> <name> [--note T]
                                   a running VM's writes so far as a saved layer; it carries on
   vm keep <ref> on|off            keep a VM until discarded, or make it temporary again
+  vm port <ref> [list | add <port> [<port here>] | on|off|rm <port> | network on|off]
+                                  a VM's ports opened on this computer (another computer's VM too)
   layer list [<machine>]          project and saved layers
   progress <ref> [PERCENT] [STATUS...] | --clear
   report [RUN] [--pdf] [--rebuild] [--print]   a run's report (wjtest-report.pdf/.html), the latest by default
@@ -580,6 +585,10 @@ def _main(argv: list[str]) -> int:
         if argv[:1] == ["android"]:
             from . import androidcmds
             return androidcmds.command(argv[1:], config.Layout())
+        if argv[:2] == ["container", "port"]:
+            from ..client import Client
+            from . import workbench
+            return workbench.port(argv, Client(config.Layout()).ensure(), config.Layout())
         if argv[:2] == ["container", "ps"]:
             from . import containercmds
             return containercmds.ps(argv[2:], config.Layout())
@@ -606,6 +615,9 @@ def _main(argv: list[str]) -> int:
             force = "--force" in argv
             c = Client(config.Layout()).ensure()
             argv = [a for a in argv if a != "--force"]
+            if argv[:2] == ["vm", "port"]:
+                from . import workbench
+                return workbench.port(argv, c, config.Layout())
             if argv[0] == "vm" and len(argv) > 2 and argv[1] in ("save-layer", "checkpoint", "keep"):
                 from . import workbench
                 return workbench.vm(argv, c, config.Layout())
@@ -1088,6 +1100,8 @@ usage: wjtest vm create|update|setup|up|down|suspend|kill|reset|rm|discard <ref>
   checkpoint <ref> <name> [--note T]
            save what a running instance has written so far as a layer; it carries on on top
   keep     <ref> on|off: keep a named instance until discarded, or make it temporary again
+  port     <ref> [list | add <port> [<port here>] | on|off|rm <port> | network on|off]:
+           its ports opened on this computer, on 127.0.0.1 alone unless network is on
   setup    build the setup layer again on the newest base (after it failed)
   update   provision a new version of the image; instances keep theirs until reset
   down     shut the guest down (ACPI, then hard after 60 s)

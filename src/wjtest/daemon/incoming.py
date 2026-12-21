@@ -528,6 +528,7 @@ def _land(layout: config.Layout, st: Path, m: dict, kind: str, machine: str, nam
         meta.pop("lab", None)                     # this computer's lab network isn't the other's
         meta.pop("forwards", None)                # nor its ports
         f.write_text(json.dumps(meta, indent=2) + "\n")
+        (files / "ports.json").unlink(missing_ok=True)
     else:
         f = files / "layer.json"
         with contextlib.suppress(OSError, ValueError):
@@ -537,7 +538,7 @@ def _land(layout: config.Layout, st: Path, m: dict, kind: str, machine: str, nam
     dest = copyunits.unit_dir(layout, kind, machine, name)
     dest.parent.mkdir(parents=True, exist_ok=True)
     files.rename(dest)
-    copyunits.remember_sums(layout, kind, machine, name, [x for x in m["files"] if x["path"] not in ("instance.json", "layer.json")])
+    copyunits.remember_sums(layout, kind, machine, name, [x for x in m["files"] if x["path"] not in ("instance.json", "layer.json", "ports.json")])
     shutil.rmtree(st, ignore_errors=True)
     with contextlib.suppress(OSError):
         st.parent.rmdir()

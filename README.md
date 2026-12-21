@@ -26,7 +26,8 @@ and check the app on all of them, with a report at the end.
 - **A report every time.** HTML and PDF, with every target's verdict, screenshots, test
   results, network activity and output, ready to pass on.
 - **A web console.** Watch any screen live, take over the keyboard and mouse, open a
-  terminal, follow runs as they happen, and manage machines, all in the browser.
+  terminal and pin it to keep it, reach a port of a program in a VM or container, follow runs as they
+  happen, and manage machines, all in the browser.
 - **Share machines.** Pair computers securely (no passwords, no accounts) and use each
   other's VMs as if they were local.
 - **Made for AI agents too.** `wjtest mcp` gives agents such as Claude Code the same

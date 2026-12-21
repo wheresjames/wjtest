@@ -738,6 +738,8 @@ def needs(argv: list[str]) -> list[Need]:
             out.append(("others", m, f"deleting {ref}, which it didn't make"))
         elif sub in ("update", "setup", "bootstrap", "session", "make-current", "appearance", "tools-update"):
             out.append(("change", m, f"changing {ref}, which it didn't make"))
+        elif sub == "port" and words[2:3] and words[2] != "list":
+            out.append(("admin" if words[2] == "network" else "change", "", f"opening {ref}'s ports on this computer"))
         elif sub == "tools" and "--rebuild" in rest:
             # An environment's layer replaced (and the old one removed when nothing uses it).
             at = rest[rest.index("--rebuild") + 1] if rest.index("--rebuild") + 1 < len(rest) else ""
@@ -754,6 +756,9 @@ def needs(argv: list[str]) -> list[Need]:
             return [*out, *[("others", f"container:{w.removeprefix('container:')}", f"stopping the container {w}, which it didn't make") for w in words[1:]]]
         if sub in ("build", "list", "ps", "tree", "save", "aliases") or sub == "tools" and not {"--rm", "--rebuild", "--update"} & set(rest):
             return out
+        if sub == "port":
+            return [*out, *([("admin" if words[2] == "network" else "change", "", f"opening {t}'s ports on this computer")]
+                            if words[2:3] and words[2] != "list" else [])]
         perm = "others" if sub in ("rm", "rm-image") or "--rm" in rest else "change"
         # Only the whole of a target it built; never one of its versions.
         return [*out, (perm, f"image:{t}" if sub in ("rm", "setup", "update") and t else "", f"container {sub} {t}".strip() + ", which it didn't make")]
@@ -910,6 +915,9 @@ def check_request(method: str, path: str, layout: config.Layout, agent: str, own
         if SCREEN_READS.fullmatch(path):
             need("screen", "this computer's own screen and terminal")
         return
+    if re.fullmatch(r"(/nodes/[^/]+)?/instances/[^/]+/[^/]+/ports(/.*)?|/docker/containers/[^/]+/ports(/.*)?", path):
+        # A way into a VM or a container from this computer; on its network, for everyone there.
+        return need("admin" if path.endswith("/network") else "change", "opening a VM's or container's ports on this computer")
     m = re.fullmatch(r"/nodes/([^/]+)/(.*)", path)
     if m and not m.group(2).startswith("update"):
         if not re.match(r"(leases|instances|jobs|images|machines|layers|uploads|host-devices)(/|$)", m.group(2)):

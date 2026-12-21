@@ -60,7 +60,7 @@ from ..catalog import layers, machines
 from ..network import netwatch
 from .. import ui, util
 from ..providers.container import TARGETS as CONTAINER_TARGETS
-from . import agentlog, devicelease, hostscreen, lan, pools, rfb
+from . import agentlog, devicelease, hostscreen, lan, pools, ports, rfb, terminals
 
 # Split out of this module (2026-12-09 review, R2); every name stays importable from here.
 from .commands import Commands, core_duration, form_extras, form_options, has_build  # noqa: F401
@@ -431,6 +431,8 @@ class Daemon(Commands, Holds, Transfers):
         self.node_name = str(cfg.get("name") or socket.gethostname().split(".")[0])
         self.peers: dict[str, set] = {}
         self.remote = Remotes(self)
+        self.ports = ports.Ports(self)      # VMs' and containers' ports opened here
+        self.terminals = terminals.Terminals(self)     # the pages' terminals
         self.looks = diskinfo.Sessions()     # disks being browsed (libguestfs)
         self.cfs = containerfs.Readers()     # container images being browsed
         self._python: dict[str, bool] = {}   # other containers: has python3 (by container id)
@@ -1059,7 +1061,10 @@ class Daemon(Commands, Holds, Transfers):
                 self._lease_events(devicelease.gone(self))
             with contextlib.suppress(Exception):
                 # Looking at the pid files off the event loop; acting on what changed on it.
-                self.watch_instances(await asyncio.get_running_loop().run_in_executor(None, self.running_refs))
+                running = await asyncio.get_running_loop().run_in_executor(None, self.running_refs)
+                self.watch_instances(running)
+                self.ports.tick(running)
+                self.terminals.tick()
             with contextlib.suppress(Exception):
                 await asyncio.get_running_loop().run_in_executor(None, self.looks.reap)
             with contextlib.suppress(Exception):
@@ -1710,7 +1715,7 @@ class Daemon(Commands, Holds, Transfers):
                 "forwards": m.get("forwards") or [], "lab": m.get("lab"),
                 "progress": self.progress.get(g.ref),
                 "vnc": running and g.vnc.exists(), "uptime_s": uptime,
-                "netwatch": netwatch_ok(g),
+                "netwatch": netwatch_ok(g), "ports": not g.physical,
                 "lease": lease.to_dict(time.time()) if lease else None, "hold": asdict(hold) if hold else None}
 
     def machine_hw(self, g: guests.Guest) -> dict:
