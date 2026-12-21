@@ -112,6 +112,9 @@ elif [ -d /etc/runit ] || have sv; then
   ln -sf /etc/sv/sshd /var/service/ 2>/dev/null || true
 fi
 
+#@CLIPBOARD@
+if command -v wjtest_clipboard_tools >/dev/null; then wjtest_clipboard_tools || true; fi
+
 # Which tools these are, for wjtest to tell when they need updating.
 mkdir -p /usr/local/share/wjtest
 echo "$VERSION" >/usr/local/share/wjtest/tools-version

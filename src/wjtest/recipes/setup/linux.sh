@@ -139,6 +139,10 @@ fi
 # The Network tab's process names (netwatch.py traces connections with eBPF): wanted, not
 # needed; a distribution without it still sets up.
 net_trace_tools
+# The screen's clipboard menu: wanted, not needed, as well.
+. "$here/clipboard.sh"
+wjtest_clipboard_tools || true
+! command -v apt-get >/dev/null || apt-get clean
 # The agent and the checks' drivers can't do without these.
 for tool in python3 xdotool; do
   command -v $tool >/dev/null || { echo "wjtest: $tool did not install" >&2; exit 1; }

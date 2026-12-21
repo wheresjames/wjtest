@@ -13,7 +13,7 @@ import { copyText } from "./errors.js";
 import { route } from "./routing.js";
 import { browseDisk, diffDisks, exportDisk, sizeTxt, waitJob } from "./disks.js";
 import { refreshSoon } from "./theme.js";
-import { typeInto } from "./install.js";
+import { typeInto } from "./clipboard.js";
 
 // ---- the workbench dialogs --------------------------------------------
 // A modal form outside #main, so the page refreshing underneath doesn't take it away.
@@ -413,7 +413,7 @@ export async function toolsPane(i, el) {
     const d = b.dataset;
     if (d.tcopy) await copyText(d.tcopy);
     if (d.ttype && !pageRfb) toast("No screen here to type into (hidden, or in a window of its own): Copy, then paste it there", true);
-    if (d.ttype && pageRfb) { typeInto(pageRfb, d.ttype); pageRfb.focus(); toast("typed into its screen: check it there, then press Enter"); }
+    if (d.ttype && pageRfb) { pageRfb.focus(); if (await typeInto(pageRfb, d.ttype)) toast("typed into its screen: check it there, then press Enter"); }
     if (d.tcheck) { b.disabled = true; await toolsPane(i, el); }
     if (d.tterm) document.getElementById("addterm")?.click();
     if (d.tupdate) {

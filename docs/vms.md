@@ -223,10 +223,23 @@ Click a VM on the Machines page (QEMU or Apple Virt) to open it in a tab of the 
   - **Pop out** opens the screen in a browser window of its own, for a second monitor.
     The page's copy disconnects until that window closes, or until **Show it here** is clicked.
 
+  - **Clipboard** (for whoever may give the screen input):
+    - **Type clipboard** enters this computer's clipboard text as keystrokes, so it works at a
+      login prompt, in an installer or on a text console. The guest needs a US keyboard layout,
+      and only that layout's characters can be typed. Text of several lines is shown first, as
+      each line end presses Enter. A long text can be stopped.
+    - **Copy to VM** and **Copy from VM** put text on the clipboard of the desktop session of
+      `tester`, and fetch it, up to 512 KiB. Nothing is copied unless asked. Linux uses `xclip`
+      (X11), `wl-clipboard` (Wayland) or wjtest's GNOME Shell extension, which the setup and the
+      wjtest tools install; **Update** in the Tools tab adds them to a VM that lacks them. On
+      Windows each copy takes about 5 seconds.
+
   Container screens and the host's Screen tab have the same buttons; an install's screen
-  has Full screen and Pop out.
+  has Full screen, Pop out and Clipboard. The host's and an install's only type.
 - **The serial console**, live.
-- **A terminal**: a shell over SSH in the browser, for whoever may give it input.
+- **A terminal**: a shell over SSH in the browser, for whoever may give it input. Ctrl+Shift+C
+  copies the selection, as does Ctrl+C while there is one; Ctrl+Shift+V and Shift+Insert paste.
+  Ctrl+V goes to the program. The Copy and Paste buttons do the same.
 - What holds it now ("myapp check by alice"), with progress, and the lease's time left.
 - **Up**, **Down**, **Kill**, **Reset**, **Discard**, **Release**, **Extend**, **Suspend**, and
   for the [workbench](workbench.md) **Save as layer…**, **Checkpoint…**, **Keep** / **Make

@@ -114,8 +114,32 @@ class Device:
         app.router.add_get(base + "/elements", self.elements)
         app.router.add_get(base + "/crashes", self.crashes)
         app.router.add_get(base + "/audio", self.audio)
+        app.router.add_get("/api/v1/term", self.term)
+        app.router.add_post("/api/v1/ui/ticket", self.answer({"ticket": "t"}))
+        app.router.add_get("/api/v1/instances/m/a/clipboard", self.answer_with(lambda: self.clip_state))
+        app.router.add_post("/api/v1/instances/m/a/clipboard/{do}", self.clipboard)
         app.router.add_static("/ui/", UI)
         return app
+
+    # A terminal that keeps what's typed, and a VM's clipboard.
+    typed = b""
+    clip = "from the guest"
+    clip_state = {"ok": True, "why": "", "missing": False}
+
+    async def term(self, r):
+        ws = web.WebSocketResponse()
+        await ws.prepare(r)
+        await ws.send_bytes(b"\x1b[?2004hhello world")          # bracketed paste on, as a shell has it
+        async for m in ws:
+            if m.type == web.WSMsgType.BINARY:
+                self.typed += m.data
+        return ws
+
+    async def clipboard(self, r):
+        if r.match_info["do"] == "get":
+            return web.json_response({"text": self.clip})
+        self.clip = (await r.json())["text"]
+        return web.json_response({"ok": True})
 
     async def events(self, r):
         """The daemon's events: what the test puts in self.events_q, sent as it comes."""
@@ -949,4 +973,134 @@ def test_a_node_back_up_shows_on_the_lab_by_its_event_alone_and_old_addresses_le
         text = await b.until("(t => t && t.includes('phone') && t)(document.getElementById('labbrowsers')?.innerText)", timeout=8)
         assert "Pair a browser" in text and "Paired browsers" in text and "192.0.2.40" in text
         assert await b.js("document.querySelector('.ptabs a.on')?.textContent") == "Browsers"
+    run_page(t)
+
+
+async def _clipboard_allowed(b):
+    origin = await b.js("location.origin")
+    await b.send("Browser.grantPermissions", origin=origin, permissions=["clipboardReadWrite", "clipboardSanitizedWrite"])
+    await b.send("Page.bringToFront")
+    await b.js(SHELL)
+    await b.js("import('/ui/app/theme.js').then((m) => m.start())")
+
+
+async def _press(b, key, code, vk, ctrl=False, shift=False):
+    for kind in ("rawKeyDown", "keyUp"):
+        await b.send("Input.dispatchKeyEvent", type=kind, key=key, code=code, windowsVirtualKeyCode=vk,
+                     modifiers=(2 if ctrl else 0) + (8 if shift else 0))
+
+
+def test_a_terminal_copies_its_selection_and_pastes_and_ctrl_c_interrupts_without_one():
+    async def t(b, dev):
+        await _clipboard_allowed(b)
+        await b.js("document.getElementById('main').innerHTML = '<div id=t style=\"width:800px;height:300px\"></div>'")
+        # xterm.js's own Terminal, kept for the test to select in.
+        await b.js("""(async () => {
+          const act = await import('/ui/app/activity.js');
+          await act.loadScript('/ui/vendor/xterm/xterm.js');
+          const T = window.Terminal;
+          window.Terminal = class extends T { constructor(o) { super(o); window.xt = this; } };
+          window.term = await act.terminalAt('/term', document.getElementById('t'), (s) => { window.st = s; });
+        })()""")
+        await b.until("window.st === 'connected' && xt.buffer.active.getLine(0).translateToString().includes('hello')")
+        await b.js("term.focus()")
+
+        async def got(want):
+            for _ in range(60):
+                if dev.typed == want:
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError(dev.typed)
+        await _press(b, "c", "KeyC", 67, ctrl=True)
+        await got(b"\x03")
+        await b.js("window.kept = []; document.addEventListener('keydown', (e) => kept.push(e.defaultPrevented))")
+        # A selection: Ctrl+C copies it, sends nothing and lets it go; the next one interrupts.
+        await b.js("xt.select(0, 0, 5)")
+        await _press(b, "c", "KeyC", 67, ctrl=True)
+        await b.until("navigator.clipboard.readText().then((x) => x === 'hello')")
+        await b.until("!xt.hasSelection()")
+        assert dev.typed == b"\x03"
+        await b.js("xt.select(6, 0, 5)")
+        await _press(b, "C", "KeyC", 67, ctrl=True, shift=True)
+        await b.until("navigator.clipboard.readText().then((x) => x === 'world')")
+        assert await b.js("kept") == [True, True]                # the browser's inspector stays shut
+        # Pasted in brackets, so its lines don't run one by one.
+        dev.typed = b""
+        await b.js("navigator.clipboard.writeText('a\\nb')")
+        await _press(b, "V", "KeyV", 86, ctrl=True, shift=True)
+        await got(b"\x1b[200~a\rb\x1b[201~")
+        dev.typed = b""
+        await _press(b, "Insert", "Insert", 45, shift=True)
+        await got(b"\x1b[200~a\rb\x1b[201~")
+        dev.typed = b""
+        await _press(b, "v", "KeyV", 86, ctrl=True)               # the program's
+        await got(b"\x16")
+    run_page(t)
+
+
+FAKE_RFB = """window.rfb = Object.assign(new EventTarget(), {keys: [], focus() {}, sendKey(k, c, d) { this.keys.push([k, d ?? null]); }})"""
+
+
+def test_a_screens_clipboard_menu_types_and_copies_both_ways():
+    async def t(b, dev):
+        await _clipboard_allowed(b)
+        await b.js(FAKE_RFB)
+        await b.js("document.getElementById('main').innerHTML = '<div id=bar></div>'")
+        await b.js("import('/ui/app/clipboard.js').then((m) => { window.cb = m; m.clipMenu(document.getElementById('bar'), "
+                   "{input: true, rfb: () => window.rfb, path: '/instances/m/a', what: 'VM'}); })")
+        item = "document.querySelector('.clipmenu [data-clip={}]')".format
+
+        async def pick(do):
+            await b.until("!document.querySelector('.clipmenu [data-menu]').disabled")
+            await b.js("document.querySelector('.clipmenu [data-menu]').click()")
+            await b.until(f"{item(do)}.offsetWidth && !{item(do)}.disabled")
+            await b.js(f"{item(do)}.click()")
+        await b.js("navigator.clipboard.writeText('aB')")
+        await pick("type")
+        await b.until("rfb.keys.length === 4")
+        assert await b.js("rfb.keys") == [[97, None], [0xffe1, True], [66, None], [0xffe1, False]]
+        # Several lines are shown first; characters a US keyboard lacks can't be typed.
+        await b.js("rfb.keys = []; navigator.clipboard.writeText('x\\ny')")
+        await pick("type")
+        await b.until("document.querySelector('dialog [data-about]')?.textContent === 'Presses Enter once'")
+        assert await b.js("rfb.keys.length") == 0
+        await b.js("(t => { t.value = 'é'; t.dispatchEvent(new Event('input')); })(document.querySelector('dialog textarea'))")
+        assert await b.js("document.querySelector('dialog button[value=ok]').disabled")
+        assert "é" in await b.js("document.querySelector('dialog [data-about]').textContent")
+        await b.js("(t => { t.value = 'x\\ny'; t.dispatchEvent(new Event('input')); })(document.querySelector('dialog textarea'))")
+        await b.js("document.querySelector('dialog button[value=ok]').click()")
+        await b.until("rfb.keys.length === 3")
+        assert await b.js("rfb.keys.map((k) => k[0])") == [120, 0xff0d, 121]
+        # Both ways, any text.
+        await b.js("navigator.clipboard.writeText('größe')")
+        await pick("set")
+        for _ in range(60):
+            if dev.clip == "größe":
+                break
+            await asyncio.sleep(0.05)
+        assert dev.clip == "größe"
+        dev.clip = "zurück"
+        await pick("get")
+        await b.until("navigator.clipboard.readText().then((x) => x === 'zurück')")
+        # A desktop that can't: said, its items off, typing still there.
+        dev.clip_state = {"ok": False, "why": "xclip isn't installed there", "missing": True}
+        await b.until("!document.querySelector('.clipmenu [data-menu]').disabled")
+        await b.js("document.querySelector('.clipmenu [data-menu]').click()")
+        await b.until("document.querySelector('.clipmenu .mnote').textContent.includes('xclip')")
+        assert await b.js(f"[{item('set')}.disabled, {item('get')}.disabled, {item('type')}.disabled]") == [True, True, False]
+    run_page(t)
+
+
+def test_a_long_text_is_typed_no_faster_than_qemu_plays_it_and_can_be_stopped():
+    async def t(b, dev):
+        await b.js(FAKE_RFB)
+        await b.js("import('/ui/app/clipboard.js').then((m) => { window.done = null; window.t0 = performance.now(); "
+                   "m.typeInto(rfb, 'x'.repeat(2000)).then((r) => { window.done = r; }); })")
+        await b.until("!!document.querySelector('.toast.typing')")
+        await asyncio.sleep(1)
+        sent, ms = await b.js("[rfb.keys.length, performance.now() - t0]")
+        assert 5 < sent <= ms / 24 + 2                            # 12 ms for each of a key's two events
+        await b.js("document.querySelector('.toast.typing button').click()")
+        await b.until("done === false")
+        assert await b.js("rfb.keys.length") < 2000 and not await b.js("!!document.querySelector('.toast.typing')")
     run_page(t)

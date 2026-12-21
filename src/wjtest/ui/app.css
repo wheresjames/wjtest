@@ -1397,6 +1397,13 @@ body.fill .istage.side .ibar > .ibarstart { align-self: stretch; flex-wrap: wrap
 body.fill .istage.side .ibar { overflow-x: hidden; }
 .laysw { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; flex: none; }
 .laysw:empty { display: none; }
+.clipmenu > button { border: 1px solid var(--line-strong); border-radius: 7px; padding: 3px 7px; background: transparent; display: grid; place-items: center; }
+.clipmenu > button:disabled { opacity: .4; }
+.clipmenu svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+#termclip { display: inline-flex; }
+#termclip[hidden] { display: none; }
+textarea.cliptext { width: 100%; box-sizing: border-box; resize: vertical; font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.toast.typing { display: flex; align-items: center; gap: 12px; z-index: 20; }
 .laysw button { border: 0; border-radius: 0; padding: 3px 7px; background: transparent; display: grid; place-items: center; }
 .laysw button + button { border-left: 1px solid var(--line-strong); }
 .laysw button.on { background: var(--accent-soft); color: var(--accent); }

@@ -69,6 +69,10 @@ class Routes:
         r.post(API + "/instances/{guest}/{inst}/track")(self.track_paths)
         r.get(API + "/instances/{guest}/{inst}/screenshot")(self.screenshot)
         r.post(API + "/instances/{guest}/{inst}/input")(self.instance_input)
+        r.get(API + "/instances/{guest}/{inst}/clipboard")(self.instance_clipboard)
+        r.post(API + "/instances/{guest}/{inst}/clipboard/{do:get|set}")(self.instance_clipboard)
+        r.get(API + "/docker/containers/{name}/clipboard")(self.container_clipboard)
+        r.post(API + "/docker/containers/{name}/clipboard/{do:get|set}")(self.container_clipboard)
         r.get(API + "/instances/{guest}/{inst}/screen-wait")(self.instance_screen_wait)
         r.get(API + "/docker/containers/{name}/screen-wait")(self.container_screen_wait)
         r.post(API + "/docker/containers/{name}/input")(self.container_input)
@@ -212,6 +216,53 @@ class Routes:
         r = await pools.long(screencmds.play, kind, where, password, steps, "macos" if g.macos else "windows" if g.windows else "linux")
         self.d.agent_action(g.ref, steps)
         return web.json_response(r)
+
+    async def clipboard(self, request, on):
+        """GET .../clipboard: {ok, why}, whether its desktop's clipboard can be used now. POST
+        .../clipboard/get: {text}; .../clipboard/set {text}. Text only, and not logged."""
+        from ...screen import clipboard
+        do = request.match_info.get("do")
+        if not do:
+            return web.json_response(await pools.long(clipboard.state, on))
+        try:
+            if do == "get":
+                return web.json_response({"text": await pools.long(clipboard.get, on)}, headers={"Cache-Control": "no-store"})
+            text = (await request.json()).get("text")
+            if not isinstance(text, str) or not text:
+                raise web.HTTPBadRequest(text="text: what to put on the clipboard")
+            size = len(text.encode("utf-8", "replace"))
+            if size > clipboard.LIMIT:
+                raise Refused(f"{size // 1024} KiB of text: at most {clipboard.LIMIT // 1024} KiB")
+            await pools.long(clipboard.put, on, text)
+        except clipboard.ClipboardError as e:
+            raise Refused(str(e)) from None
+        return web.json_response({"ok": True})
+
+    async def instance_clipboard(self, request):
+        """A VM's or physical machine's clipboard: for whoever may type into its screen."""
+        from ...providers.physical import PhysicalVM
+        from ...providers.qemu import VM
+        from ...screen import clipboard
+        g = self.instance(request)
+        lease = self.d.leases.by_ref(g.ref)
+        if not may_input(caller(request), lease):
+            raise web.HTTPForbidden(text=f"{g.ref} is {lease.user if lease else 'another user'}'s: only they use its clipboard")
+        if not self.d._running(g):
+            raise Refused(f"{g.ref} is not running")
+        if lease and request.method == "POST":
+            self.d.leases.touch(lease)
+        return await self.clipboard(request, clipboard.machine((PhysicalVM if g.physical else VM)(g, self.d.layout)))
+
+    async def container_clipboard(self, request):
+        """The same for a container's desktop."""
+        from ...screen import clipboard
+        self.need_admin(request)
+        self.containers_from(request)
+        x = await self.container_for(request, request.match_info["name"])
+        if not x.get("running"):
+            raise Refused(f"{x['name']} is not running")
+        engine = await self.loop_run().run_in_executor(None, util.engine)
+        return await self.clipboard(request, clipboard.container(engine, x["name"]))
 
     def wait_times(self, request) -> tuple[float, float]:
         try:

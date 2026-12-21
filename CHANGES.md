@@ -141,3 +141,12 @@
 - `!` `wjtest ssh` and `wjtest cp` keep their lease alive while they run
 - `!` `wjtest test` without a `[checks]` folder says so first
 - `!` Detecting a build system in a missing folder finds nothing, not an error
+
+## 1.3.1
+
+- `+` Terminals in the UI copy and paste: Ctrl+Shift+C, Ctrl+Shift+V, Shift+Insert, Ctrl+C with a
+  selection, and Copy and Paste buttons
+- `+` A clipboard menu beside each screen: types the clipboard's text into it, and copies text to
+  and from the clipboard of a VM's or container's desktop
+- `*` Linux setups and container images have xclip and wl-clipboard: existing ones show as outdated
+- `!` The Tools tab of a Windows VM no longer says "not answering" when SSH starts PowerShell there

@@ -19,10 +19,24 @@ LINES = {"linux": f"curl -fsSL http://{GUEST_ADDR}/bootstrap | sudo sh",
          "windows": f"irm http://{GUEST_ADDR}/bootstrap.ps1 | iex"}
 # Where the script leaves its version in the guest.
 VERSION_FILE = {"linux": "/usr/local/share/wjtest/tools-version", "windows": r"C:\ProgramData\wjtest\tools-version"}
+# In a Linux machine wjtest built, once its tools were updated: they aren't bootstrap.sh's.
+BUILT_IN = "/usr/local/share/wjtest/tools-kind"
 
 
 def _source(windows: bool) -> str:
-    return (RECIPES / "bootstrap" / ("bootstrap.ps1" if windows else "bootstrap.sh")).read_text()
+    if windows:
+        return (RECIPES / "bootstrap" / "bootstrap.ps1").read_text()
+    return (RECIPES / "bootstrap" / "bootstrap.sh").read_text().replace("#@CLIPBOARD@\n", _clipboard())
+
+
+def _clipboard() -> str:
+    return (RECIPES / "bootstrap" / "clipboard.sh").read_text()
+
+
+def built_in_script() -> str:
+    """What a tools update runs, as root, in a Linux machine wjtest built."""
+    return (f"set -eu\n{_clipboard()}wjtest_clipboard_tools || true\nmkdir -p /usr/local/share/wjtest\n"
+            f"echo built-in >{BUILT_IN}\necho {version()} >{VERSION_FILE['linux']}\n")
 
 
 def version() -> str:

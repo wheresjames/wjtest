@@ -7,6 +7,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -28,6 +29,8 @@ const XML = `<node><interface name="${NAME}">
   <method name="Screenshot"><arg type="i" direction="in"/><arg type="i" direction="in"/>
     <arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="s" direction="in"/>
     <arg type="b" direction="out"/></method>
+  <method name="ClipboardSet"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
+  <method name="ClipboardGet"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
   <method name="Env"><arg type="s" direction="out"/></method>
   <method name="Actors"><arg type="s" direction="out"/></method>
 </interface></node>`;
@@ -162,6 +165,30 @@ class Service {
         } catch (e) {
             invocation.return_gerror(e);
         }
+    }
+
+    // The clipboard's text, from and into a file of the caller's (screen/clipboard.py): a
+    // command line is too short for it, and others can read one.
+    ClipboardSet(path) {
+        const [ok, bytes] = GLib.file_get_contents(path);
+        if (ok)
+            St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, new TextDecoder().decode(bytes));
+        return ok;
+    }
+
+    ClipboardGetAsync([path], invocation) {
+        St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, (_clipboard, text) => {
+            // No text: the caller's file stays empty (GIO takes no empty contents from GJS).
+            let ok = !text;
+            try {
+                if (text)
+                    [ok] = Gio.File.new_for_path(path).replace_contents(new TextEncoder().encode(text), null, false,
+                        Gio.FileCreateFlags.PRIVATE, null);
+            } catch (e) {
+                logError(e, 'wjtest: clipboard');
+            }
+            invocation.return_value(new GLib.Variant('(b)', [ok]));
+        });
     }
 
     /** The window group's children (diagnostics: where things are in the stacking). */

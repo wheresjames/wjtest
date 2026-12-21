@@ -7,24 +7,12 @@ import { runDur } from "./start.js";
 import { copyText, dlProgress } from "./errors.js";
 import { route } from "./routing.js";
 import { dialog } from "./workbench.js";
+import { typeInto } from "./clipboard.js";
 
 // ---- installing by hand -----------------------------------------
 // A machine's install VM: its screen, the bootstrap line to run in it once installed, what it
 // reported. The build (vm create) waits for the VM to power off after the bootstrap.
 let installRfb = null;
-// Text typed into a VNC screen: QEMU's VNC server takes keys as keys, so a capital or a shifted
-// symbol needs Shift held (a US keyboard's: what the bootstrap lines are written in).
-const SHIFTED = '~!@#$%^&*()_+{}|:"<>?';
-export function typeInto(rfb, text) {
-  const XK_Shift_L = 0xffe1, XK_Return = 0xff0d;
-  for (const ch of text) {
-    if (ch === "\n") { rfb.sendKey(XK_Return, "Enter"); continue; }
-    const shift = (ch >= "A" && ch <= "Z") || SHIFTED.includes(ch);
-    if (shift) rfb.sendKey(XK_Shift_L, "ShiftLeft", true);
-    rfb.sendKey(ch.codePointAt(0), null);
-    if (shift) rfb.sendKey(XK_Shift_L, "ShiftLeft", false);
-  }
-}
 export async function viewInstall(guest) {
   const x = await api(`/images/${encodeURIComponent(guest)}/install`);
   const t = (state.targets?.vms || []).find((v) => v.guest === guest);
@@ -65,9 +53,8 @@ export async function viewInstall(guest) {
     if (b?.dataset.itype && !installRfb) toast("Its screen is in a window of its own: type it there (Copy, then paste)", true);
     if (b?.dataset.itype && installRfb) {
       // Typed key by key (the machine's clipboard isn't this browser's); Enter is the person's.
-      typeInto(installRfb, b.dataset.itype);
       installRfb.focus();
-      toast("typed into its screen: check it there, then press Enter");
+      if (await typeInto(installRfb, b.dataset.itype)) toast("typed into its screen: check it there, then press Enter");
     }
     if (b?.dataset.ifinish) {
       const blankNote = x.blank ? `<p>${badge("blank disk", "warn")} Nothing is installed on its disk yet: without the ISO, its VMs boot nothing.</p>` : "";
@@ -107,7 +94,8 @@ export async function viewInstall(guest) {
     };
     const stop = () => { on = false; installRfb = null; if (rfb && !gone) rfb.disconnect(); };
     // Full screen and its own window (no focus: the page has no tabs to fold).
-    const ctl = screenTools({ path: `screenpop/install/${encodeURIComponent(guest)}`, viewer, bar: document.getElementById("scrtools") }).wrap({ start, stop });
+    const ctl = screenTools({ path: `screenpop/install/${encodeURIComponent(guest)}`, viewer, bar: document.getElementById("scrtools"),
+      clip: { input: true, rfb: () => (gone ? null : installRfb) } }).wrap({ start, stop });
     state.cleanup.push(() => ctl.stop());
     ctl.start();
   }

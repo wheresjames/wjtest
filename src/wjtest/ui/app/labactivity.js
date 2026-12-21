@@ -5,6 +5,7 @@ import { fullTitle, popKey, SCREEN_ICONS, screenChan, screenFull, screenKey, set
 import { hubSideCounts, hubSideRefresh } from "./machines.js";
 import { route, routeLeft, routeNow } from "./routing.js";
 import { fitNav, navTip } from "./disks.js";
+import { clipMenu } from "./clipboard.js";
 
 // ---- the lab's activity, for the header: Running's count, and each computer's in the picker ----
 // From this computer's /status?lab=1 (its own and its nodes' summaries, cached there for a few
@@ -145,7 +146,7 @@ export async function viewScreenPop(kind, a, b) {
   document.title = `${title} · wjtest`;
   $main.innerHTML = `<div class="popbar"><strong>${esc(title)}</strong>${state.where ? `<span class="muted">on ${esc(state.where)}</span>` : ""}
       <span class="muted" id="popnote">${esc(why || "connecting…")}</span><div class="spacer"></div>
-      <div class="laysw"><button type="button" id="popfull" aria-label="full screen" title="${esc(fullTitle())}">${SCREEN_ICONS.full}</button></div>
+      <div class="laysw" id="poptools"><button type="button" id="popfull" aria-label="full screen" title="${esc(fullTitle())}">${SCREEN_ICONS.full}</button></div>
       <button type="button" id="popclose" title="Close this window: the screen shows on its page again">Close</button></div>
     <div class="popview" id="popview"></div>`;
   screenChan?.postMessage({ out: popKey });
@@ -176,4 +177,6 @@ export async function viewScreenPop(kind, a, b) {
     again(3000);
   });
   state.cleanup.push(() => { if (!gone) rfb.disconnect(); });
+  clipMenu(document.getElementById("poptools"), { input, rfb: () => (gone ? null : rfb), what: kind === "vm" ? "VM" : "container",
+    path: kind === "vm" ? `/instances/${ea}/${eb}` : kind === "container" ? `/docker/containers/${ea}` : "" });
 }

@@ -205,9 +205,11 @@ export async function viewContainer(name) {
   if (screen) { wireDragbar(); wireStage(); }
   if (!screen) { layoutCtl(`container:${name}`, null); return; }
   const viewer = document.getElementById("cviewer");
+  const ctl = containerScreen(name, viewer);
   const st = screenTools({ path: `screenpop/container/${encodeURIComponent(name)}`, viewer, bar: document.getElementById("scrtools"),
+    clip: { input: true, rfb: () => ctl.rfb(), path: `/docker/containers/${encodeURIComponent(name)}`, what: "container" },
     note: (t) => { const el = document.getElementById("cnote"); if (el) el.textContent = t; } });
-  layoutCtl(`container:${name}`, st.wrap(containerScreen(name, viewer)));
+  layoutCtl(`container:${name}`, st.wrap(ctl));
   const out = document.getElementById("console");
   streamText(`${API}${state.base}/docker/containers/${encodeURIComponent(name)}/logs?follow=1`, out).then(() => {
     if (!out.textContent) out.innerHTML = '<span class="muted">No output (yet).</span>';
@@ -252,6 +254,7 @@ function containerScreen(name, viewer) {
     });
   };
   return {
+    rfb: () => (on && !gone ? rfb : null),
     start: async () => { on = true; tries = 0; await connect(); },
     stop: () => { on = false; if (rfb && !gone) rfb.disconnect(); note("the screen is hidden and disconnected: the layout buttons show it again"); },
   };

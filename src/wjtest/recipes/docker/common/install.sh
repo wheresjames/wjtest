@@ -23,12 +23,12 @@ case $fam in
     need="libegl-mesa0 libgl1-mesa-dri libglx-mesa0 mesa-utils xvfb x11vnc x11-utils x11-xserver-utils
           xdotool wmctrl imagemagick dbus dbus-x11 pulseaudio pulseaudio-utils xterm python3 python3-gi
           procps psmisc rsync"
-    extra="at-spi2-core stalonetray fonts-dejavu-core fonts-cantarell adwaita-icon-theme gsettings-desktop-schemas" ;;
+    extra="xclip wl-clipboard at-spi2-core stalonetray fonts-dejavu-core fonts-cantarell adwaita-icon-theme gsettings-desktop-schemas" ;;
   dnf)
     need="mesa-dri-drivers mesa-libEGL glx-utils xorg-x11-server-Xvfb x11vnc xprop xwininfo xdpyinfo xset xrandr
           xdotool wmctrl ImageMagick dbus dbus-x11 pulseaudio pulseaudio-utils xterm python3 python3-gobject
           procps-ng psmisc rsync"
-    extra="xsetroot at-spi2-core stalonetray dejavu-sans-fonts abattis-cantarell-fonts adwaita-icon-theme gsettings-desktop-schemas" ;;
+    extra="xclip wl-clipboard xsetroot at-spi2-core stalonetray dejavu-sans-fonts abattis-cantarell-fonts adwaita-icon-theme gsettings-desktop-schemas" ;;
   zypper)
     # openSUSE Leap 16: no x11vnc (TigerVNC's x0vncserver shares the display instead), PipeWire
     # instead of a PulseAudio daemon (its PulseAudio server; pactl as before), and Python's
@@ -36,17 +36,17 @@ case $fam in
     need="Mesa-dri Mesa-libEGL1 xorg-x11-server-Xvfb tigervnc xprop xwininfo xdpyinfo xset xrandr
           xdotool wmctrl ImageMagick dbus-1 dbus-1-daemon dbus-1-x11 pipewire wireplumber pipewire-pulseaudio pulseaudio-utils
           xterm python3 procps psmisc rsync"
-    extra="xsetroot at-spi2-core stalonetray dejavu-fonts cantarell-fonts adwaita-icon-theme gsettings-desktop-schemas" ;;
+    extra="xclip wl-clipboard xsetroot at-spi2-core stalonetray dejavu-fonts cantarell-fonts adwaita-icon-theme gsettings-desktop-schemas" ;;
   pacman)
     need="mesa xorg-server-xvfb x11vnc xorg-xprop xorg-xwininfo xorg-xdpyinfo xorg-xset xorg-xrandr
           xdotool wmctrl imagemagick dbus pulseaudio xterm python python-gobject procps-ng psmisc rsync"
-    extra="xorg-xsetroot at-spi2-core stalonetray mesa-utils ttf-dejavu cantarell-fonts adwaita-icon-theme gsettings-desktop-schemas" ;;
+    extra="xclip wl-clipboard xorg-xsetroot at-spi2-core stalonetray mesa-utils ttf-dejavu cantarell-fonts adwaita-icon-theme gsettings-desktop-schemas" ;;
   apk)
     # wmctrl is in Alpine's testing repository only: the agent does without (xdotool instead).
     need="mesa-dri-gallium mesa-egl xvfb x11vnc xprop xwininfo xdpyinfo xset xrandr
           xdotool imagemagick dbus dbus-x11 pulseaudio pulseaudio-utils xterm python3 py3-gobject3
           procps psmisc rsync"
-    extra="wmctrl xsetroot at-spi2-core stalonetray mesa-utils font-dejavu font-cantarell adwaita-icon-theme gsettings-desktop-schemas" ;;
+    extra="xclip wl-clipboard wmctrl xsetroot at-spi2-core stalonetray mesa-utils font-dejavu font-cantarell adwaita-icon-theme gsettings-desktop-schemas" ;;
 esac
 # No desktop (WJTEST_DRIVER=none: an image to run things in and get a shell in, wjtest run and
 # wjtest term): what those need only, no display, audio or the checks' X tools.

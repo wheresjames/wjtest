@@ -14,6 +14,7 @@ import { labNote, labSeen } from "./labactivity.js";
 import { route, routeLeft, routeNow } from "./routing.js";
 import { hwPane, netPane, pageRfb, setPageRfb, toolsPane } from "./workbench.js";
 import { sizeTxt } from "./disks.js";
+import { clipMenu, termButtons, termCopy, termKeys, termPaste } from "./clipboard.js";
 
 // ---- Activity: jobs and runs in an IDE's layout (as Machines and Runs) -----------------------
 // The sidebar (#hubside): Live at the top (what runs now, what just ended, what failed lately),
@@ -641,7 +642,7 @@ const terminal = (guest, inst, el, onStatus, cwd = "") =>
   terminalAt(`/instances/${guest}/${inst}/terminal${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`, el, onStatus);
 // A terminal on any of the daemon's terminal WebSockets (a VM's SSH, a container's exec, the
 // computer's own shell). typeText: typed in once it's up (not Enter: whoever looks presses it).
-// Returns {close, focus, type(text)}.
+// Returns {close, focus, type(text), copy, paste}.
 export async function terminalAt(path, el, onStatus, typeText = "") {
   if (!document.querySelector('link[href$="xterm.css"]')) {
     const css = document.createElement("link");
@@ -659,6 +660,7 @@ export async function terminalAt(path, el, onStatus, typeText = "") {
   const fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(el);
+  termKeys(term);
   const ws = new WebSocket(await wsUrl(`${state.base}${path}`));
   ws.binaryType = "arraybuffer";
   const enc = new TextEncoder();
@@ -679,7 +681,8 @@ export async function terminalAt(path, el, onStatus, typeText = "") {
   ro.observe(el);
   const close = () => { ro.disconnect(); ws.onclose = null; ws.close(); term.dispose(); };
   state.cleanup.push(close);
-  return { close, focus: () => { resize(); term.focus(); }, type: (text) => { typeIn(text); term.focus(); } };
+  return { close, focus: () => { resize(); term.focus(); }, type: (text) => { typeIn(text); term.focus(); },
+    copy: () => termCopy(term), paste: () => termPaste(term) };
 }
 
 // How the screen is shown: a word in the bar, the sentence in its tooltip and the Info tab.
@@ -755,6 +758,8 @@ export function showTab(name) {
   if (page) instTabs.set(page, name);     // a VM or container page: kept across its redraws
   document.querySelectorAll("#tabbar .tab[data-tab]").forEach((t) => t.classList.toggle("on", t.dataset.tab === name));
   document.querySelectorAll("#tabpanes .pane").forEach((p) => { p.hidden = p.dataset.pane !== name; });
+  const clip = document.getElementById("termclip");
+  if (clip) clip.hidden = !/^term\d/.test(name);
   terms.get(name)?.focus();
 }
 // openTerm(el, onStatus): a new terminal in el (a VM's, a container's).
@@ -763,7 +768,10 @@ export function wireTabs(openTerm) {
   if (state.ctx) state.ctx.terms = terms;
   let n = 0;
   const bar = document.getElementById("tabbar");
+  bar.querySelector(".spacer")?.insertAdjacentHTML("afterend", `<span id="termclip" hidden>${termButtons("tab")}</span>`);
   bar.addEventListener("click", async (ev) => {
+    const clip = ev.target.closest("[data-termclip]");
+    if (clip) { await terms.get(bar.querySelector(".tab.on")?.dataset.tab)?.[clip.dataset.termclip](); return; }
     const x = ev.target.closest("[data-close]");
     if (x) {
       const name = x.dataset.close;
@@ -891,7 +899,7 @@ export async function viewInstance(guest, inst) {
       // The node decides (and drops a viewer's input anyway): the holder, or whoever they pair with.
       rfb.viewOnly = !i.input;
       let gone = false;      // closed by the other end (the VM stopped): nothing to disconnect after
-      rfb.addEventListener("disconnect", () => { gone = true; if (stopScreen) viewNote("disconnected", "the screen's connection ended"); });
+      rfb.addEventListener("disconnect", () => { gone = true; if (pageRfb === rfb) setPageRfb(null); if (stopScreen) viewNote("disconnected", "the screen's connection ended"); });
       setPageRfb(rfb);         // the Tools tab types its command into it
       if (rfb.viewOnly) viewNote("view only", "watching: the keyboard and mouse go to the guest only for its lease's holder");
       else viewNote("live", "live: the keyboard and mouse go to the guest");
@@ -908,11 +916,12 @@ export async function viewInstance(guest, inst) {
     }
   };
   // Hidden (tabs only): disconnected, and connected again when it's shown.
+  const clip = { input: i.input, path: `/instances/${encodeURIComponent(guest)}/${encodeURIComponent(inst)}`, what: "VM" };
   const stop = () => { const f = stopScreen; stopScreen = null; f?.(); viewNote("screen hidden", "the screen is hidden and disconnected: the layout buttons show it again"); };
   // Its own window and full screen: a VNC screen's (one in a window on this desktop has those already).
-  if (!i.vnc) { layoutCtl(`vm:${i.ref}`, { start, stop }); return; }
+  if (!i.vnc) { clipMenu(document.getElementById("scrtools"), clip); layoutCtl(`vm:${i.ref}`, { start, stop }); return; }
   const st = screenTools({ path: `screenpop/vm/${encodeURIComponent(guest)}/${encodeURIComponent(inst)}`, viewer,
-    bar: document.getElementById("scrtools"), note: (t) => viewNote(t, "the screen shows in a browser window of its own; it comes back here when that window closes") });
+    bar: document.getElementById("scrtools"), clip: { ...clip, rfb: () => pageRfb }, note: (t) => viewNote(t, "the screen shows in a browser window of its own; it comes back here when that window closes") });
   layoutCtl(`vm:${i.ref}`, st.wrap({ start, stop }));
 }
 

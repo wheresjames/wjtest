@@ -1429,7 +1429,8 @@ power_state:
     # comes in as); everything of wjtest's is in the setup layer above it, which can be built
     # again on the same base.
     def setup_files(self) -> dict[str, Path]:
-        return {"linux.sh": RECIPES / "setup/linux.sh", "wjtest-session": RECIPES / "setup/wjtest-session",
+        return {"linux.sh": RECIPES / "setup/linux.sh", "clipboard.sh": RECIPES / "bootstrap/clipboard.sh",
+                "wjtest-session": RECIPES / "setup/wjtest-session",
                 "wjtest-set-session": RECIPES / "setup/wjtest-set-session",
                 "wjtest-gnome-extensions": RECIPES / "setup/wjtest-gnome-extensions",
                 "wjtest-session.desktop": RECIPES / "setup/wjtest-session.desktop"}
@@ -2071,6 +2072,7 @@ power_state:
         the version the tools left in it). status: ok, outdated, attention (they should be
         there, but SSH doesn't answer), missing, stopped."""
         from ..catalog import guesttools
+        from ..screen import clipboard
         g = self.g
         rec = g.instance_meta().get("tools")
         built_in = not g.image_meta().get("plain") or bool(g.image_meta().get("report"))
@@ -2079,7 +2081,8 @@ power_state:
         if not out["running"]:
             return {**out, "status": "stopped"}
         f = guesttools.VERSION_FILE["windows" if g.windows else "linux"]
-        cmd = f"type {f} 2>nul & exit 0" if g.windows else f"cat {f} 2>/dev/null; true"
+        # Windows: through cmd, whichever shell its SSH server starts.
+        cmd = f'cmd /c "type {f} 2>nul & exit 0"' if g.windows else f"cat {f} 2>/dev/null; true"
         try:
             r = subprocess.run(["ssh", *self.ssh_opts(), "tester@127.0.0.1", cmd], capture_output=True, text=True,
                                timeout=20, env=ssh_env())
@@ -2088,26 +2091,61 @@ power_state:
         except (OSError, subprocess.TimeoutExpired):
             pass
         if out["ssh"]:
-            # Tools built into the machine (a cloud image's) have no version file: they're current.
-            stale = out["installed_version"] and out["installed_version"] != out["version"]
+            # Tools built into the machine (a cloud image's) have no version file until they're
+            # updated: they need it while the clipboard menu's packages or scripts are missing.
+            # With this version's file, a package its distribution doesn't have stays missing.
+            stale = bool(out["installed_version"]) and out["installed_version"] != out["version"]
+            if not stale and not g.macos and (g.windows or not out["installed_version"]):
+                stale = clipboard.state(clipboard.machine(self))["missing"]
             out["status"] = "outdated" if stale else "ok"
         else:
             out["status"] = "attention" if rec or built_in else "missing"
         return out
 
     def tools_update(self) -> None:
-        """Installs the current wjtest tools again over SSH (they must be reachable): the same
-        script as the Tools tab's command, run as root, the VM carrying on."""
+        """Installs the current wjtest tools again over SSH (they must be reachable), as root,
+        the VM carrying on: the same script as the Tools tab's command; in a Linux machine
+        wjtest built, only what goes on top of its setup (its account, password and keys are
+        the setup's). Then wjtest's own files for the desktop session."""
         from ..catalog import guesttools
         g = self.g
         self.need_running()
-        text = guesttools.script(self.layout, g.windows, stay=True)
+        if g.macos:
+            ui.die(f"{g.ref}: a macOS machine's tools are its setup's (wjtest vm setup {g.name})")
+        by_hand = g.windows or self.ssh_ok(f"test -s {guesttools.VERSION_FILE['linux']} && "
+                                           f"! grep -q built-in {guesttools.BUILT_IN}")
+        text = guesttools.script(self.layout, g.windows, stay=True) if by_hand else guesttools.built_in_script()
         cmd = "powershell -NoProfile -Command -" if g.windows else "sudo sh -s"
         ui.log(f"updating the wjtest tools in {g.ref}")
         r = subprocess.run(["ssh", *self.ssh_opts(), "tester@127.0.0.1", cmd], input=text, text=True, env=ssh_env())
         if r.returncode != 0:
             ui.die(f"updating the tools in {g.ref} failed (exit {r.returncode})")
+        self._session_files()
         ui.log(f"{g.ref}: wjtest tools updated ({guesttools.version()})")
+
+    def _session_files(self) -> None:
+        """wjtest's files for the desktop session, current: Windows' session scripts, and
+        GNOME's Shell extension where the setup put it (loaded at the next login)."""
+        g = self.g
+        if g.windows:
+            from .windows import sync_scripts
+            self.ssh('powershell -NoProfile -Command "New-Item -ItemType Directory -Force C:\\wjtest\\run | Out-Null"', quiet=True)
+            sync_scripts(self, None)
+            return
+        name = "wjtest-shell@wheresjames.com"
+        at = f"/usr/local/share/wjtest/gnome/{name}"
+        if not self.ssh_ok(f"test -d {at}"):
+            return
+        new = (RECIPES / "gnome" / name / "extension.js").read_text()
+        r = subprocess.run(self.argv(
+            f"cat >/tmp/wjtest-extension.js; if cmp -s /tmp/wjtest-extension.js {at}/extension.js; then echo same; else "
+            f"sudo install -m 0644 /tmp/wjtest-extension.js {at}/extension.js && "
+            f"install -m 0644 /tmp/wjtest-extension.js ~/.local/share/gnome-shell/extensions/{name}/extension.js; fi; "
+            "rm -f /tmp/wjtest-extension.js"), input=new, text=True, capture_output=True, env=ssh_env())
+        if r.returncode != 0:
+            ui.warn(f"{g.ref}: wjtest's GNOME Shell extension wasn't updated: {r.stderr.strip()[-200:]}")
+        elif "same" not in r.stdout and self.ssh_ok("pgrep -x gnome-shell"):
+            ui.log(f"{g.ref}: wjtest's GNOME Shell extension is updated: used from the next login")
 
     def poweroff_inside(self) -> bool:
         """Asks the guest to shut down from inside, over SSH: no desktop gets to answer the

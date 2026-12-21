@@ -7,7 +7,7 @@ import { hubBack } from "./machines.js";
 import { viewNote, wireDragbar, wireStage, wireTabs } from "./activity.js";
 import { takeTyped } from "./running.js";
 import { onLan } from "./theme.js";
-import { typeInto } from "./install.js";
+import { typeInto } from "./clipboard.js";
 
 // ---- the node's own screen ---------------------------------------------
 // The host's desktop (macOS Screen Sharing, wayvnc, x11vnc), relayed by wjtestd, which logs in
@@ -169,7 +169,7 @@ export async function viewScreen() {
       // there (a terminal), not Enter. Without control, kept for when there's control.
       if (x.access !== "input") return;
       const text = takeTyped(`wjtest.screentype:${state.base}`);
-      if (text) setTimeout(() => { typeInto(rfb, text); rfb.focus(); toast("typed into its screen: check it there, then press Enter"); }, 800);
+      if (text) setTimeout(async () => { rfb.focus(); if (await typeInto(rfb, text)) toast("typed into its screen: check it there, then press Enter"); }, 800);
     });
     rfb.addEventListener("disconnect", (e) => {
       gone = true;
@@ -186,6 +186,7 @@ export async function viewScreen() {
     viewNote("screen hidden", "the screen is hidden and disconnected: the layout buttons show it again");
   };
   const st = screenTools({ path: "screenpop/host", viewer, bar: document.getElementById("scrtools"),
+    clip: { input: x.access === "input", rfb: () => (gone ? null : rfb) },
     note: (t) => viewNote(t, "the screen shows in a browser window of its own; it comes back here when that window closes") });
   layoutCtl(memo, st.wrap({ start, stop }));
 }

@@ -26,6 +26,7 @@ import "./app/start.js";
 import "./app/examples.js";
 import { start as activityStart } from "./app/activity.js";
 import "./app/containers.js";
+import "./app/clipboard.js";
 import { start as errorsStart } from "./app/errors.js";
 import "./app/settings.js";
 import "./app/running.js";

@@ -1023,6 +1023,7 @@ def wjtest_files(bp) -> list[dict]:
         rows = ([] if "base.sh" in bp.files else
                 [("cloud-init/base.sh", "the base script: repositories, packages, the desktop (a blueprint's base.sh replaces it)")]) + [
             ("setup/linux.sh", "the setup layer, over SSH: the tester's session, automatic login, the checks' tools"),
+            ("bootstrap/clipboard.sh", "the packages the screen's clipboard menu uses"),
             ("setup/wjtest-session", "the session script: what runs a test in the desktop"),
             ("setup/wjtest-set-session", "picks X11 or Wayland for the next login"),
             ("setup/wjtest-gnome-extensions", "GNOME Shell's extensions for the checks"),

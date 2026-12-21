@@ -3,6 +3,7 @@ import { link, state } from "./core.js";
 import { api, esc, instTabs, taskPage, toast } from "./helpers.js";
 import { showTab } from "./activity.js";
 import { nodeDot } from "./settings.js";
+import { clipMenu } from "./clipboard.js";
 
 // ---- A screen's tools (the VM, container, host screen and install pages): full screen, and its
 // own window. Full screen gives the screen the whole display; pop out opens it in a browser window
@@ -31,7 +32,7 @@ export async function screenFull(el) {
   el.querySelector("canvas")?.focus();
 }
 // o: {path: the pop-out page's (screenpop/…), viewer, bar: where its buttons go, note(text): the
-// page's word on its screen}. Returns {wrap(ctl)}: the screen's start and stop for layoutCtl,
+// page's word on its screen, clip: its clipboard menu's (clipMenu)}. Returns {wrap(ctl)}: the screen's start and stop for layoutCtl,
 // held while it is out.
 export function screenTools(o) {
   const key = screenKey(o.path);
@@ -94,6 +95,7 @@ export function screenTools(o) {
     };
   };
   draw();
+  if (o.clip) clipMenu(o.bar, o.clip);
   return t;
 }
 

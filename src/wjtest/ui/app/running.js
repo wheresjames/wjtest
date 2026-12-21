@@ -8,6 +8,7 @@ import { lifeBadge } from "./hardware.js";
 import { bpOsIco, machIco, sico } from "./machines.js";
 import { idleLine, labHead, labLinks } from "./dashboard.js";
 import { actHm, terminalAt, viewInstance } from "./activity.js";
+import { termButtons } from "./clipboard.js";
 import { viewContainer } from "./containers.js";
 import { nodeDot } from "./settings.js";
 import { labNote, labSeen } from "./labactivity.js";
@@ -169,7 +170,7 @@ async function viewHostTerminal() {
   const pick = shells.length > 1 ? `<select id="htshell" title="Which shell">${shells.map((s) =>
     `<option value="${s}">${s === "powershell" ? "PowerShell (Windows)" : "Shell (Linux)"}</option>`).join("")}</select>` : "";
   root.innerHTML = `<div class="hostterm"><div class="row hostbar"><span class="dot" id="htdot"></span><strong>Terminal on ${esc(where)}</strong>
-      <span class="muted">a shell as ${esc(info.user)}${info.sudo ? ", who may use sudo" : ", who can't use sudo here"}</span>${pick}</div>
+      <span class="muted">a shell as ${esc(info.user)}${info.sudo ? ", who may use sudo" : ", who can't use sudo here"}</span>${pick}<div class="spacer"></div>${termButtons()}</div>
     <div class="term" id="hostterm"></div></div>`;
   const dot = root.querySelector("#htdot");
   const open = (shell, typed = "") => terminalAt("/host/terminal" + (shell && shell !== "sh" ? `?shell=${shell}` : ""),
@@ -180,6 +181,7 @@ async function viewHostTerminal() {
     root.querySelector("#hostterm").innerHTML = "";
     t = await open(e.target.value);
   });
+  root.querySelector(".hostbar").addEventListener("click", (ev) => { const b = ev.target.closest("[data-termclip]"); if (b) t[b.dataset.termclip](); });
   // Shown again (the tab was alive) with something new to type: typed now.
   state.show.push(() => { const x = takeTyped(hostTermKey()); if (x) t.type(x); });
 }
