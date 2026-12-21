@@ -72,6 +72,7 @@ class Routes:
         r.get(API + "/envs/combinations")(self.env_combinations)
         r.get(API + "/envs")(self.get_envs)
         r.get(API + "/env-places")(self.env_places)
+        r.get(API + "/env-rows")(self.env_rows_on)
         r.get(API + "/hostenvs")(self.get_hostenvs)
         r.delete(API + "/hostenvs/{name}")(self.delete_hostenv)
         r.post(API + "/hostenvs")(self.build_hostenv)
@@ -832,6 +833,20 @@ class Routes:
         def go():
             return vmenvs.places(self.d.layout) + vmenvs.node_places(self.d.layout)
         return web.json_response(await self.loop_run().run_in_executor(None, go))
+
+    async def env_rows_on(self, request):
+        """?node=: this computer's environments put on a node's machines, for its Machines page:
+        {machine: [row]}, a row as /targets' env_rows has it."""
+        self.need_admin(request)
+        self.node_only(request)
+        from ...catalog import vmenvs
+        try:
+            out = await self.loop_run().run_in_executor(None, vmenvs.node_env_rows, request.query.get("node", ""), self.d.layout)
+        except (ui.Fatal, ValueError) as ex:
+            raise Refused(str(ex)) from None
+        for rows in out.values():
+            self.d.building_envs(rows, "vm")
+        return web.json_response(out)
 
     async def delete_env(self, request):
         """Takes an environment out of config.toml, and the aliases that name it ({aliases}); its

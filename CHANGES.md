@@ -172,3 +172,13 @@
 ## 1.3.3
 
 - `!` Xfce on Debian: a VM gets its background colour, not the desktop's picture
+
+## 1.3.4
+
+- `+` **Add environment here…** in the menu of a setup and of each environment, VMs and Docker images: the
+  page opens with that one chosen as the layer below
+- `+` Environments are added to another computer's VMs from its Machines page, which shows this
+  computer's environments there
+- `!` An environment on another one is built on another computer's Linux and Windows VMs (that computer
+  needs this version)
+- `*` The Lab list has why a computer is unreachable under an icon

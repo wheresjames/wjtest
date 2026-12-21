@@ -619,6 +619,21 @@ def test_an_environment_on_a_nodes_machine(layout, monkeypatch):
         vmenvs.delete_node_layer("qt", f"vm:lab1/{M}", layout, FakeView(layout, {"lab1": vm([{"key": want, "tools": REQ}])}))
 
 
+def test_a_nodes_page_has_this_computers_environments_there(layout):
+    envs.set_user_env("qt", REQ)
+    envs.set_user_env("top", {"toolsets": ["ninja"], "packages": [], "base": "qt"})
+    asked = FakeView(layout, {})
+    asked.of = lambda node: pytest.fail("asked for nothing")
+    envs.place("qt", f"vm:{M}")                                                      # here, not there
+    assert vmenvs.node_env_rows("lab1", layout, asked) == {}
+    envs.place("top", f"vm:lab1/{M}")
+    qt = vmenvs.key_for(guests.load(M, layout), envs.normalize_request(REQ))
+    v = FakeView(layout, {"lab1": {"vms": [{"guest": M, "os": "linux", "image": "v1", "layers": [{"key": qt, "tools": REQ}]}]}})
+    [r] = vmenvs.node_env_rows("lab1", layout, v)[M]
+    assert (r["env"], r["base"], r["state"], r["on"], r["on_name"]) == ("top", "qt", "none", qt, "qt") and r["want"] not in ("", qt)
+    assert vmenvs.node_env_rows("lab2", layout, asked) == {}
+
+
 def test_a_nodes_machines_are_places(layout, monkeypatch):
     monkeypatch.setattr(vmenvs.nodes, "all_nodes", lambda lo: [types.SimpleNamespace(name="lab1")])
     vms = [{"guest": M, "os": "linux", "image": "v1", "catalog": "debian-13"},

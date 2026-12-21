@@ -5,7 +5,7 @@ import { badge, btn, gb, guardBtn, holdBtn, memMeter, onNode, pageHead, problemT
 import { ago, changedBtn, changedTag, instanceActions, instanceFacts, kindTag, menuSep, outdatedBadge, progSlot, rebuildBaseBtn, rebuildSetupBtn, size, treeCell, treeWidth, when } from "./views.js";
 import { engineSwitches, engineTag, hubUnavailable, machIco } from "./machines.js";
 import { vcpkgAsked } from "./dashboard.js";
-import { addEnvLink, aliasCell, cancelBuild, envBuild, envItems, envRef, envState, nameEnvIcon, nameEnvItem, projChip, projNames, toolNames } from "./docker.js";
+import { addEnvHere, addEnvLink, aliasCell, cancelBuild, envBuild, envItems, envRef, envState, nameEnvIcon, nameEnvItem, projChip, projNames, toolNames } from "./docker.js";
 import { runDur, stateCell, testsText } from "./start.js";
 import { routeLeft, routeNow } from "./routing.js";
 import { copyItem, layerNames, nameLayerItem } from "./workbench.js";
@@ -352,7 +352,7 @@ export function diskRows(g) {
     if (under) n.parent = under.node; else if (lb) n.parent = `build:${lb.key}`;
     n.waits = !under && !lb;
   }
-  if (eSetup && !state.where && ["linux", "windows", "macos"].includes(g.os)) nodes.push({ kind: "envadd", id: "env:add", parent: eSetup.id, bytes: 0 });
+  if (eSetup && !(state.where && g.plain) && ["linux", "windows", "macos"].includes(g.os)) nodes.push({ kind: "envadd", id: "env:add", parent: eSetup.id, bytes: 0 });
   const rank = { source: 0, base: 1, setup: 2, env: 3, project: 3, saved: 4, instance: 5, envadd: 6 };
   const kids = new Map();
   for (const n of nodes) {
@@ -467,7 +467,7 @@ export const buildStatus = (jid, started) => `<span class="prog buildprog"><span
   <span class="pstatus" data-jobline="${esc(jid)}">starting…</span>${started ? `<span class="muted" data-jobsince="${esc(started)}"></span>` : ""}</span>`;
 export const buildLog = (jid) => btn("Log", { href: link(`job/${jid}`), title: "the build's whole output, as it comes" });
 // Cancelling a build (held, as other destructive actions): its VM stops, what it built so far goes.
-export const buildCancel = (jid, what) => guardBtn("Cancel", { act: `DELETE /jobs/${jid}`, label: `cancel ${what}`, reload: "1",
+export const buildCancel = (jid, what, at = {}) => guardBtn("Cancel", { ...at, act: `DELETE /jobs/${jid}`, label: `cancel ${what}`, reload: "1",
   confirm: `Cancel ${what}? Its VM stops and what it built so far is removed; what was there before stays.` });
 export function followBuilds() {
   const tick = async () => {
@@ -680,7 +680,7 @@ function diskRow(g, n, prefix, max, insts, lays, tw, kids) {
       : `<span title="Not the current setup: new VMs and layers start on version ${esc(g.image || "")}'s">${badge("older", "warn")}</span> <span class="muted" title="${what ? "Until they're reset; Remove unused images deletes the version after" : "Remove unused images (System page) deletes it"}">${what ? `${what} still on it` : "nothing on it"} ·</span>`;
     return row("setup", `${kindTag("setup")} ${detailLink(g, n, `<span title="version ${esc(n.version)}">${esc(n.version)}</span>`)}${ownTags(n, g)}`,
       `${size(n.bytes, max)}${mine ? `${aliasCell("machine", g.guest, g.hw?.aliases || [])} ` : ""}${state}${old} <span class="muted what">wjtest's agent, SSH and session${n.built ? ` · ${when(n.built)}` : ""}</span>${broken}`,
-      startHere(g, n) + menu([detailItem(g, n), settingsItem(g, n), browseItem(g, n), mine ? rebuildSetupBtn(g) : canMakeCurrent(g, n.version) ? makeCurrentItem(g, n.version) : "",
+      startHere(g, n) + menu([detailItem(g, n), mine && !g.plain ? addEnvHere(`vm:${g.guest}`) : "", settingsItem(g, n), browseItem(g, n), mine ? rebuildSetupBtn(g) : canMakeCurrent(g, n.version) ? makeCurrentItem(g, n.version) : "",
         copyItem("image", `${g.guest}@${n.version}`, `${g.guest}'s image ${n.version}`, g.os === "macos"),
         mine ? deleteCurrent(g, olderOf(g)) : deleteVersion(g, n, on)]));
   }
@@ -697,7 +697,9 @@ function diskRow(g, n, prefix, max, insts, lays, tw, kids) {
     // An environment's layer that isn't one of config.toml's: a project's (named, defined in its
     // wjtest.toml), or unnamed (only its list of tools).
     const theirs = n.tools && !r && (l.envs || []).length;
-    const label = r ? esc(r.env) : theirs ? esc(l.envs.join(", "))
+    // On another computer's machine: the level below one of this computer's environments.
+    const under = n.tools && !r && (g.env_rows || []).find((x) => x.on_name && x.on === n.key);
+    const label = r ? esc(r.env) : theirs ? esc(l.envs.join(", ")) : under ? esc(under.on_name)
       : n.tools ? '<span class="muted">unnamed</span>' : esc(n.key);
     const nameIt = n.tools && !r && !l.building && !state.where;
     // Out of date by its own record (today's wjtest, or the setup under it, makes another): as
@@ -714,7 +716,7 @@ function diskRow(g, n, prefix, max, insts, lays, tw, kids) {
         : n.tools && !state.where && !l.building ? `${aliasCell("layer", `${g.guest}/${n.key}`, l.aliases || [])} ${oldBadge}${(l.changed || []).length ? `${changedTag(l.changed)} ` : ""}` : ""}${l.building ? badge("building", "run") + " " : ""}<span class="muted what" title="${esc(tools)}">${what}${n.built ? ` · ${when(n.built)}` : ""}</span>${builtOn(g, n)}${broken}`,
       l.building ? cancelBuild(g.guest, n.key, r?.building, r?.env) : (r ? envBuild(r) : changedBtn(l.changed, `vm:${g.guest}`) || rebuild) + startHere(g, n, r?.state === "old" ? r.why : old ? l.why : "") + menu([detailItem(g, n), settingsItem(g, n), browseItem(g, n),
         l.building ? "" : copyItem("layer", `${g.guest}/${n.key}`, `layer ${n.key}`, g.os === "macos"),
-        ...(r ? [...envItems(r), deleteOnIt(g, n, deps)] : [nameIt ? nameEnvItem(`vm:${g.guest}`, n.tools, !!theirs, theirs ? projNames(l) : "") : "", deleteLayer(g, n, deps)])]));
+        ...(r ? [...envItems(r), deleteOnIt(g, n, deps)] : [theirs && !state.where && !l.building && !l.env_projects?.[l.envs[0]] ? addEnvHere(`vm:${g.guest}`, l.envs[0]) : "", nameIt ? nameEnvItem(`vm:${g.guest}`, n.tools, !!theirs, theirs ? projNames(l) : "") : "", deleteLayer(g, n, deps)])]));
   }
   if (n.kind === "env") {
     const r = n.erow;

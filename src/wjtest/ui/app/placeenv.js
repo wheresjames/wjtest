@@ -112,7 +112,8 @@ function whyNot(x) {
     || (pe.at.family && x.families && !x.families.includes(pe.at.family) ? "its tools can't be together here" : "");
 }
 
-export async function viewPlaceEnv(target) {
+// on: what it goes on there, chosen already (an environment's name, or a combined one).
+export async function viewPlaceEnv(target, on = "") {
   const mine = routeNow();
   const [list, catalog, places, al] = await Promise.all([api("/envs"), api("/toolsets"), api("/env-places"), api("/aliases").catch(() => ({}))]);
   if (routeLeft(mine)) return;
@@ -121,7 +122,13 @@ export async function viewPlaceEnv(target) {
   pe.drafts = { env: newDraft(), new: newDraft(), copy: null };
   pe.kind = list.some((x) => !whyNot(x)) ? "env" : "new";
   state.refresh = () => {};                // a form: not redrawn by the node's events
+  if (on) pe.kind = "env";
   render();
+  if (on) {
+    $main.querySelector("#pe-full").value = on;
+    typeFull(on);
+    if (pe.wrong) { pe.wrong.bad = true; refresh(); }
+  }
 }
 
 // The environment there is already with the same layers, tools and packages, used in place of

@@ -285,7 +285,9 @@ export async function viewHub(section, sub) {
   document.body.classList.add("hub");
   const me = routeNow();
   const others = hubComputers().filter((w) => w !== state.where && !hubEngs[w]);
-  const [eng, t, counts] = await Promise.all([api("/engines").catch(() => null), api("/targets"), api("/counts").catch(() => null),
+  const [eng, t, counts, mine] = await Promise.all([api("/engines").catch(() => null), api("/targets"), api("/counts").catch(() => null),
+    // This computer's environments on that one's machines: shown there with its own.
+    state.where ? api(`/env-rows?node=${encodeURIComponent(state.where)}`, { local: true, quiet: true }).catch(() => ({})) : {},
     // The other computers' engines (which sections they have): once, then as last seen.
     ...others.map((w) => api("/engines", { where: w }).then((l) => { hubEngs[w] = Object.fromEntries(l.map((e) => [e.id, e])); }, () => {}))]);
   if (routeLeft(me)) return;            // another page was asked for meanwhile
@@ -293,6 +295,7 @@ export async function viewHub(section, sub) {
   const side = document.getElementById("hubside");
   const nums = hubCounts(t, counts);
   hubItems[state.where] = hubNums(t, counts);
+  for (const v of t.vms || []) if (mine[v.guest]) v.env_rows = [...(v.env_rows || []), ...mine[v.guest].map((r) => ({ ...r, mine: true }))];
   hubSideAt = Date.now();
   side.innerHTML = hubSideHtml(section, sub, engs, nums);
   hubComputers().forEach(hubNDraw);

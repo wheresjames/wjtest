@@ -268,7 +268,7 @@ export async function rebuildChoice(kind, name) {
 export const outdatedBadge = (what, fix) => `<span title="Built from an older recipe than wjtest's: ${fix}">${badge(what, "warn")}</span>`;
 
 // What removing a machine takes along besides its disks.
-const machEnvs = (g) => { const al = [...(g.hw?.aliases || []), ...(g.env_rows || []).map((r) => r.alias).filter(Boolean)], e = (g.env_rows || []).map((r) => r.env);
+const machEnvs = (g) => { const own = (g.env_rows || []).filter((r) => !r.mine), al = [...(g.hw?.aliases || []), ...own.map((r) => r.alias).filter(Boolean)], e = own.map((r) => r.env);
   return `${e.length ? ` Its environments come off it: ${e.join(", ")}. The lists of tools stay.` : ""}${al.length ? ` Its alias${al.length === 1 ? "" : "es"} ${al.join(", ")} go${al.length === 1 ? "es" : ""} too.` : ""}`; };
 // Its current setup has a row (where its alias box is).
 const hasSetupRow = (g) => (g.disks || []).some((n) => n.kind === "setup" && n.version === g.image);

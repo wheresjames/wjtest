@@ -1075,9 +1075,9 @@ def node_places(layout: config.Layout, view: NodeView | None = None) -> list[dic
 
 
 def node_row(env: str, target: str, layout: config.Layout, view: NodeView) -> dict:
-    """An environment put on a node's machine: env_rows()' state, why and key, from the node."""
+    """An environment put on a node's machine: env_rows()' state, why, key, want and on, from the node."""
     node, _, machine = target.removeprefix("vm:").partition("/")
-    row = {"state": "none", "why": "", "problem": "", "key": "", "id": ""}
+    row = {"state": "none", "why": "", "problem": "", "key": "", "id": "", "want": "", "on": "", "on_name": ""}
     t = view.of(node)
     if isinstance(t, str):
         return {**row, "state": "", "problem": t}
@@ -1085,9 +1085,13 @@ def node_row(env: str, target: str, layout: config.Layout, view: NodeView) -> di
     if not v:
         return {**row, "state": "", "problem": f"{node} has no machine {machine}"}
     try:
-        reqs = [lv["request"] for lv in envs.levels_of(env)]       # a stack: each level on the one below
+        levels = envs.levels_of(env)                             # a stack: each level on the one below
+        reqs = [lv["request"] for lv in levels]
         req = reqs[-1]
-        want = chain_key(view.guest(node, machine), reqs) or ""
+        g = view.guest(node, machine)
+        want = chain_key(g, reqs) or ""
+        row.update(want=want, on=chain_key(g, reqs[:-1]) if len(reqs) > 1 else "",
+                   on_name=levels[-2]["name"] if len(levels) > 1 else "")
     except (ui.Fatal, ValueError) as ex:
         return {**row, "problem": str(ex)}
     keys = {x["key"]: x for x in v.get("layers") or []}
@@ -1097,6 +1101,23 @@ def node_row(env: str, target: str, layout: config.Layout, view: NodeView) -> di
     if old:
         return {**row, "state": "old", "key": old[-1], "id": old[-1], "why": "the setup under it was rebuilt, or wjtest installs its tools another way now"}
     return row
+
+
+def node_env_rows(node: str, layout: config.Layout, view: NodeView | None = None) -> dict[str, list[dict]]:
+    """{machine: [row]}: this computer's environments put on a node's machines, as env_rows() has
+    them for one here. The node isn't asked when there are none."""
+    view = view or NodeView(layout)
+    out: dict[str, list[dict]] = {}
+    for env, target in envs.placed():
+        name, sep, machine = target.removeprefix("vm:").partition("/")
+        if not target.startswith("vm:") or not sep or name != node:
+            continue
+        conf = envs.user_envs()[env]
+        out.setdefault(machine, []).append({
+            "env": env, "target": target, "alias": envs.alias_at(env, target), "toolsets": conf.get("toolsets") or [],
+            "packages": conf.get("packages") or [], "base": str(conf.get("base") or ""), "shared": [],
+            **node_row(env, target, layout, view)})
+    return out
 
 
 def delete_node_layer(env: str, target: str, layout: config.Layout, view: NodeView | None = None) -> list[str]:

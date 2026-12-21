@@ -1155,7 +1155,7 @@ class Daemon(Commands, Holds, Transfers):
         if layers.project_layer(self.layout, g.name, key):
             raise Refused(f"{g.name} has a layer {key} already")
         allowed = {"project", "packages", "script", "hash", "minutes", "tools", "installed",
-                   "toolset_versions", "vcpkg_installed"}
+                   "toolset_versions", "vcpkg_installed", "below"}
         meta = {k: v for k, v in meta.items() if k in allowed}
         if len(json.dumps(meta)) > 16000:
             raise Refused("layer metadata too large")

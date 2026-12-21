@@ -967,6 +967,13 @@ def test_a_lab_of_forty_nodes_stays_clear_puts_problems_first_and_costs_the_same
         await b.js("document.querySelector('[data-labview=list]').click()")
         names = await b.until("(r => r.length && r)([...document.querySelectorAll('.labtable tbody tr')].map((r) => r.querySelector('.lcname').textContent))")
         assert names == ["n00", "n01"]
+        # Why one is unreachable: under its icon, and a click on that doesn't pick the row.
+        why = "document.querySelector('.labtable tr[data-labsel=\"node:n00\"] .help.problem')"
+        assert await b.js(f"{why}.querySelector('.helptip').textContent") and await b.js(f"getComputedStyle({why}.querySelector('.helptip')).visibility") == "hidden"
+        await b.js(f"{why}.querySelector('.helpbtn').click()")
+        assert await b.until(f"getComputedStyle({why}.querySelector('.helptip')).visibility === 'visible'")
+        assert not await b.js("document.querySelector('.labtable tr.on')?.dataset.labsel === 'node:n00'")
+        await b.js("document.body.click()")
         await b.js("{ const f = document.querySelector('#labbar input[type=search]'); f.value = ''; f.dispatchEvent(new Event('input')) }")
         n = await b.until("document.querySelectorAll('.labtable tbody tr').length")
         assert n == 40 + 12
@@ -1303,6 +1310,31 @@ def test_an_environment_is_deleted_from_a_machine_only_where_nothing_else_has_it
                 break
             await asyncio.sleep(0.1)
         assert dev.env_calls == [("DELETE", "/envs/free/places", {"target": "vm:deb"}), ("DELETE", "/envs/free", {})]
+    run_page(test)
+
+
+def test_an_environment_is_added_on_another_and_on_another_computers_machine():
+    async def test(b, dev):
+        links = "[...document.querySelectorAll('[data-href*=envto], a.addenv')].map((x) => decodeURIComponent(x.dataset.href || x.getAttribute('href')))"
+        one = {"env": "here", "want": "k1"}
+        await b.js(f"{TREE}({json.dumps([one])}, [], [])")
+        assert await b.js(links) == ["#/envto/vm:deb", "#/envto/vm:deb/here", "#/envto/vm:deb"]
+        # Another computer's page: its own environments as they are, this computer's changed from here.
+        await b.js("import('/ui/app/core.js').then((c) => { c.state.where = 'lab1'; c.state.base = '/nodes/lab1'; })")
+        rows = [{"env": "itsown", "want": "k1"}, {"env": "mine", "want": "k2", "target": "vm:lab1/deb", "mine": True, "building": "j7"}]
+        await b.js(f"{TREE}({json.dumps(rows)}, {json.dumps([{'key': 'k2', 'label': 'mine tools', 'tools': True, 'on': '', 'user': 'me', 'since': 1}])}, [])")
+        assert await b.js(links) == ["#/envto/vm:lab1/deb", "#/envto/vm:lab1/deb/mine", "#/envto/vm:lab1/deb"]
+        assert await b.js("[...document.querySelectorAll('[data-envtools]')].map((x) => x.dataset.envtools)") == ["mine"]
+        assert await b.js("q('a[href*=\"job/j7\"]').getAttribute('href')") == "#/job/j7"
+        assert await b.js("[q('[data-act=\"DELETE /jobs/j7\"]').dataset.cwhere, q('[data-act*=places]').dataset.cwhere]") == ["", ""]
+        assert await b.js("!!q('[data-prog=\"deb/k2\"]')") is True
+        await b.js("import('/ui/app/core.js').then((c) => { c.state.where = ''; c.state.base = ''; })")
+        # The page it opens: that environment chosen; one that can't be is said.
+        page = "(async (on) => { await (await import('/ui/app/placeenv.js')).viewPlaceEnv('vm:deb', on); })"
+        await b.js(f"{page}('here')")
+        assert await b.js("[q('#pe-full').value, q('.pelayers .pelayer strong').textContent]") == ["here", "here"]
+        await b.js(f"{page}('gone')")
+        assert "No environment or tool gone" in await b.js("q('.st-msg').textContent")
     run_page(test)
 
 

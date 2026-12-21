@@ -326,6 +326,21 @@ def test_save_layer_moves_a_stopped_instance_into_layers(tmp_path):
         g2 = guests.load("ubuntu-gnome/l-def456", layout)
         qemu.VM(g2, layout).ensure_instance()
         qemu.VM(g2, layout).save_layer("demo-0123456789ab", {})
+    # One made on that layer (a stack's next level) is saved on it, with what it was asked for below.
+    g3 = guests.load("ubuntu-gnome/l-789abc", layout)
+    qemu.VM(g3, layout).ensure_instance("demo-0123456789ab")
+    qemu.VM(g3, layout).save_layer("top-0123456789ab", {"project": "top", "below": [{"toolsets": ["git"]}]})
+    top = layers.project_layer(layout, "ubuntu-gnome", "top-0123456789ab")
+    assert (top.meta["parent"]["kind"], top.meta["parent"]["key"], top.meta["image"]) == ("project", "demo-0123456789ab", "20261119")
+    assert top.meta["below"] == [{"toolsets": ["git"]}] and layers.chain(top.disk)[1] == lay.disk.resolve()
+    # Not one on a layer saved by hand: it couldn't be made again.
+    g4 = guests.load("ubuntu-gnome/l-aaaaaa", layout)
+    qemu.VM(g4, layout).ensure_instance("demo-0123456789ab")
+    qemu.VM(g4, layout).save_layer("hand", {"kind": "saved"})
+    g5 = guests.load("ubuntu-gnome/l-bbbbbb", layout)
+    qemu.VM(g5, layout).ensure_instance("hand")
+    with pytest.raises(ui.Fatal, match="isn't a project layer"):
+        qemu.VM(g5, layout).save_layer("more-0123456789ab", {"project": "more"})
 
 
 @need_qemu_img

@@ -360,8 +360,8 @@ wjtest env rm gui
 ```
 
 One can go on a Linux or Windows VM too (`--on vm:debian-13`): [Environments on VMs](machines.md#environments-on-vms).
-On the Docker page each has a row under the image's setup: **+ Add environment** adds one, built or
-not: an environment there is, several in layers, tools or packages in a layer on top, a copy of one
+On the Docker page each has a row under the image's setup: **+ Add environment** adds one (**Add
+environment here…** in an environment's menu: in a layer on that one), built or not: an environment there is, several in layers, tools or packages in a layer on top, a copy of one
 with its tools changed, or a new one. The page shows the whole as one full name
 (`tool:conda@toolbox`), to copy or to type. Layers of one's own are kept as an environment built on
 the others. **Build** makes its image; **Delete image** removes only that. After a change to its tools, or

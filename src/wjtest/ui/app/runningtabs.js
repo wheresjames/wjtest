@@ -170,16 +170,17 @@ export function askAnyway(at, message, label) {
 
 // An action that may be refused while someone holds the instance (askAnyway). b: its button.
 export async function act(path, label, b = null) {
-  const at = atBtn(b);
+  // The computer asked, when it isn't the page's (data-cwhere).
+  const at = atBtn(b), to = b?.dataset.cwhere !== undefined ? { where: b.dataset.cwhere } : {};
   try {
-    const job = await api(path, { method: "POST" });
+    const job = await api(path, { method: "POST", ...to });
     toast(`${job.id || ""} ${label}`);
     return job;
   } catch (e) {
     if (e.status !== 409 || !/held by/.test(e.message)) { toast(e.message, true); return null; }
     if (!await askAnyway(at, e.message, "Do it anyway")) return null;
     try {
-      const job = await api(`${path}${path.includes("?") ? "&" : "?"}force=1`, { method: "POST" });
+      const job = await api(`${path}${path.includes("?") ? "&" : "?"}force=1`, { method: "POST", ...to });
       toast(`${job.id || ""} ${label} (forced)`);
       return job;
     } catch (e2) { toast(e2.message, true); return null; }

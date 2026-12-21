@@ -280,6 +280,8 @@ wjtest vm tools debian-13 cmake uv --env mytools          # chosen tools, kept a
 - Tools are on PATH for every SSH command, login shell and desktop session, but not under `sudo`.
 - **Another computer's VMs** (`vm:mac1/macos-26`) are on the **Environments** page with this computer's own.
   The layer is built there, in one of its VMs, and kept there; this computer keeps the environment.
+  On that computer's page under **Machines**, **+ Add environment** adds one, and those of this
+  computer are in the machine's tree with their menus.
   Taking the environment off removes that layer, unless one of its VMs stands on it.
 
 ### On Windows VMs

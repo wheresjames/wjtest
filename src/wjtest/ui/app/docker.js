@@ -1,7 +1,7 @@
 // wjtest's web UI: Machines › Docker: its cards, aliases, and environments where they're put. (ui/app.js loads the modules.)
 import { $main, link, state } from "./core.js";
 import { api, esc, toast } from "./helpers.js";
-import { badge, btn, guardBtn, holdBtn, infoTip, longBtn, memMeter, onNode, pageHead, updateHoldBtn } from "./screentools.js";
+import { badge, btn, guardBtn, holdBtn, infoTip, longBtn, memMeter, onNode, pageHead, updateHoldBtn, whereLink } from "./screentools.js";
 import { ago, changedBtn, changedTag, foldBtn, foldOpen, kindTag, menuSep, outdatedBadge, progSlot, stableOrder, usedAgo, wireFolds } from "./views.js";
 import { buildCancel, buildLog, buildStatus, menu } from "./hardware.js";
 import { bpOsIco, DOCKER_SUBS, engineSwitches, hubUnavailable, sico } from "./machines.js";
@@ -23,22 +23,27 @@ import { bpLink } from "./blueprints.js";
 // name and aliases run on), a tools layer's (layer:<key>), a saved layer's (image:<id>).
 // The pencil sticks to the last alias (or "no alias"), so it never wraps onto a line of its own.
 // An environment where it's put (r: envs.env_rows() or vmenvs.env_rows()): built, out of date or not built.
+// r.mine: this computer's, on another computer's machine (vmenvs.node_env_rows()), on that one's
+// page: changed as one here is, always asked of this computer. The page's own ones aren't.
+const theirs = (r) => state.where && !r.mine;
+const HERE = { cwhere: "" };
 export const placeName = (p) => p.replace(/^vm:/, "");
 export const envRef = (r) => `${r.env}@${r.target}`;
 const envQ = (r) => `/envs/${encodeURIComponent(r.env)}/places?target=${encodeURIComponent(r.target)}`;
+const jobLink = (r) => (r.mine ? whereLink("", `job/${r.building}`) : link(`job/${r.building}`));
 export function envState(r) {
   if (r.lb) {
     const b = badge("building", "run");
-    return `${r.building ? `<a href="${link(`job/${r.building}`)}">${b}</a>` : b} ${progSlot(`${placeName(r.target)}/${r.lb.key}`, r.lb.progress || { progress: null, status: "starting…" })}`;
+    return `${r.building ? `<a href="${jobLink(r)}">${b}</a>` : b} ${progSlot(`${r.mine ? r.target.split("/").pop() : placeName(r.target)}/${r.lb.key}`, r.lb.progress || { progress: null, status: "starting…" })}`;
   }
-  if (r.building) return `<a href="${link(`job/${r.building}`)}">${badge("building", "run")}</a>`;
+  if (r.building) return `<a href="${jobLink(r)}">${badge("building", "run")}</a>`;
   if (r.problem) return `<span title="${esc(r.problem)}">${badge("problem", "bad")}</span>`;
   return r.state === "old" ? `<span title="Out of date: ${esc(r.why)}. It's built again when it's next run, or with Rebuild.">${badge("out of date", "warn")}</span>`
     : r.state === "none" ? `<span class="muted">not built</span>` : "";
 }
 // Build and Rebuild start a long build (a VM installing tools, often many GB): held, as an update is.
 // While it builds: Cancel (its job's, or the CLI's that builds it, as Ctrl+C there).
-export const envBuild = (r) => (state.where ? "" : r.building || r.lb ? cancelBuild(r.target.startsWith("vm:") ? r.target.slice(3) : "", r.lb?.key, r.building, r.env)
+export const envBuild = (r) => (theirs(r) ? "" : r.mine && r.building ? buildCancel(r.building, `building ${r.env}`, HERE) : r.mine && r.lb ? "" : r.building || r.lb ? cancelBuild(r.target.startsWith("vm:") ? r.target.slice(3) : "", r.lb?.key, r.building, r.env)
   : r.problem || r.state === "built" ? ""
   : r.state === "old" ? updateHoldBtn("Rebuild", { envbuild: envRef(r), title: `Out of date: ${r.why}. Builds it again.` })
   : longBtn("Build", { envbuild: envRef(r), title: "Build it now (else: when it's first run)." }));
@@ -63,11 +68,12 @@ const tweakRemove = (tw) => {
   return stop.length ? `<button disabled title="${esc(`Kept by ${stop.map((u) => `${u.kind} ${u.name}`).join(", ")}: remove ${stop.length > 1 ? "those" : "that"} first`)}">Remove</button>`
     : holdBtn("Remove", { act: `DELETE /docker/layers/${tw.image}`, label: `remove saved layer ${tw.image}`, reload: "1", confirm: `Remove the saved layer ${tw.image}?${layerGoes(users)}` });
 };
-export const envItems = (r) => (state.where ? [] : [btn("Edit environment…", { envtools: r.env }),
+export const envItems = (r) => (theirs(r) ? [] : [r.problem ? "" : addEnvHere(r.target.startsWith("vm:") && r.mine ? `vm:${r.target.split("/").pop()}` : r.target, r.env),
+  btn("Edit environment…", { envtools: r.env }),
   menuSep,
-  r.id ? guardBtn("Delete image", { act: `DELETE ${envQ(r)}&image=1`, label: `delete ${r.env}'s image`, reload: "1",
+  r.id ? guardBtn("Delete image", { ...HERE, act: `DELETE ${envQ(r)}&image=1`, label: `delete ${r.env}'s image`, reload: "1",
     confirm: `Delete the image of ${r.env} on ${placeName(r.target)}? ${r.env} stays here, not built.` }) : "",
-  guardBtn(`Take off this ${r.target.startsWith("vm:") ? "machine" : "image"}`, { act: `DELETE ${envQ(r)}`, label: `take ${r.env} off ${placeName(r.target)}`, reload: "1",
+  guardBtn(`Take off this ${r.target.startsWith("vm:") ? "machine" : "image"}`, { ...HERE, act: `DELETE ${envQ(r)}`, label: `take ${r.env} off ${placeName(r.target)}`, reload: "1",
     confirm: `Take ${r.env} off ${placeName(r.target)}? Its image goes too, when nothing else needs it. The environment itself stays.` }),
   envDelItem(r)]);
 // Delete environment, in that menu: whether it can be is asked as the menu opens (envKnown: the
@@ -86,15 +92,20 @@ function envDelItem(r) {
 }
 const envParts = (base) => String(base || "").split(/[+@]/);
 async function envDelAsk(slots) {
-  try { envKnown = await api("/envs", { quiet: true }); } catch (_) { return; }
+  try { envKnown = await api("/envs", { quiet: true, local: true }); } catch (_) { return; }
   for (const el of slots) el.outerHTML = envDelItem(JSON.parse(el.dataset.envdelslot));
 }
 async function envDelete(env, target) {
-  await api(envQ({ env, target }), { method: "DELETE" });
-  await api(`/envs/${encodeURIComponent(env)}`, { method: "DELETE" });
+  await api(envQ({ env, target }), { method: "DELETE", local: true });
+  await api(`/envs/${encodeURIComponent(env)}`, { method: "DELETE", local: true });
   toast(`${env} deleted`);
 }
-export const addEnvLink = (target) => (state.where ? "" : `<a class="addenv" href="${link(`envto/${encodeURIComponent(target)}`)}">+ Add environment</a>`);
+// Add environment's page for a place on the page shown (another computer's machine too; its Docker
+// images take none of this computer's). on: an environment it starts from.
+const envTo = (target, on = "") => (state.where && !target.startsWith("vm:") ? ""
+  : whereLink("", `envto/${encodeURIComponent(state.where ? `vm:${state.where}/${target.slice(3)}` : target)}${on ? `/${encodeURIComponent(on)}` : ""}`));
+export const addEnvLink = (target) => (envTo(target) ? `<a class="addenv" href="${envTo(target)}">+ Add environment</a>` : "");
+export const addEnvHere = (target, on = "") => (envTo(target) ? btn("Add environment here…", { href: envTo(target, on), title: on ? `An environment in a layer on ${on}` : "An environment on this setup" }) : "");
 // An unnamed one: built from a list of tools, which isn't in Environments. Naming puts it there.
 const nameEnvAttrs = (target, tools) => ({ envname: target, envtoolset: JSON.stringify({ toolsets: tools.toolsets || [], packages: tools.packages || [] }) });
 // copy: a project's environment (its wjtest.toml); `from` names the project(s) when known.
@@ -139,7 +150,7 @@ async function nameEnv(target, tools) {
 }
 export const toolNames = (r) => [...(r.toolsets || []), ...(Array.isArray(r.packages) ? r.packages : [])];
 export async function buildEnv(ref) {
-  const job = await api("/containers/tools", { method: "POST", body: { name: ref } });
+  const job = await api("/containers/tools", { method: "POST", body: { name: ref }, local: true });
   toast(`building ${ref.split("@")[0]} (${job.id})`);
   refreshSoon(0);
 }
@@ -336,7 +347,7 @@ export function dockerCards(c, inUse = false) {
             image && x.recorded && x.key ? copyItem("docker", x.key, `tools layer ${x.key}`) : "",
             r0?.state === "built" ? btn("Get newer packages", { act: `/containers/tools/${x.key}/update`, label: `rebuild ${r0.env}`, title: "Built again with the newest packages" }) : "",
             !r0 && x.recorded && x.on_old_setup ? longBtn("Rebuild on the current setup", { crebuild: x.key, title: "Its tools, built on the current setup: a new layer. The old one stays while something uses it." }) : "",
-            ...(r0 ? envItems(r0) : [unplaced ? btn("Add to this image", { envplace: unplaced, target: t.target, title: `${unplaced} becomes one of ${t.target}'s environments, on this layer (nothing is built)` }) : "",
+            ...(r0 ? envItems(r0) : [unplaced ? btn("Add to this image", { envplace: unplaced, target: t.target, title: `${unplaced} becomes one of ${t.target}'s environments, on this layer (nothing is built)` }) : "", unplaced ? addEnvHere(t.target, unplaced) : "",
               nameIt ? nameEnvItem(t.target, asked) : "", menuSep, !stop.length ? guardBtn("Remove", { act: x.current ? `DELETE /containers/tools/${x.key}` : `DELETE /docker/layers/${x.id}?with_above=1`, label: `remove ${made || "tools layer"} ${x.key || x.id}`, reload: "1",
               confirm: `Remove ${made ? `this ${made} layer` : `tools layer ${x.key || x.id}`} (${x.toolsets.join(", ") || "packages"})?${layerGoes(users, projs)}${!x.current && (x.children || []).length ? ` The ${plural(countLayers(x.children), "layer")} on it go${countLayers(x.children) === 1 ? "es" : ""} too.` : ""}${x.current ? "" : " Containers made from any of them are stopped and deleted."}` })
               : `<button disabled title="${esc(`Kept by ${stop.map((u) => `${u.kind} ${u.name}`).join(", ")}: remove ${stop.length > 1 ? "those" : "that"} first`)}">Remove</button>`])])}</div></td></tr>`);
@@ -431,7 +442,7 @@ export function dockerCards(c, inUse = false) {
             ${kindTag("setup")} ${st.current ? `${imageLink(`wjtest-${t.target}`, `<span class="mono">wjtest-${esc(t.target)}</span>`)} <span class="muted mono">${esc(st.id)}</span>`
               : st.id ? imageLink(st.id, `<span class="mono">${esc(st.id)}</span>`) : ""}${stTag}</td>
           <td>${st.size ? `${sizeTxt(st.size)} ${when(st.created)}` : ""}</td>
-          <td class="${st.current ? "" : "muted"}">${what}</td><td class="acts"><div class="row">${st.id ? startImageBtn(st.current ? `wjtest-${t.target}` : st.id, true) : ""}${st.current ? menu([imageDetailBtn(`wjtest-${t.target}`),
+          <td class="${st.current ? "" : "muted"}">${what}</td><td class="acts"><div class="row">${st.id ? startImageBtn(st.current ? `wjtest-${t.target}` : st.id, true) : ""}${st.current ? menu([imageDetailBtn(`wjtest-${t.target}`), addEnvHere(t.target),
             `<button data-cbrowse="${esc(t.target)}" data-image="">Browse files</button>`, rebuildSetupC(t), deleteCurrentC(t)])
             : st.id ? menu([imageDetailBtn(st.id), b.id ? makeCurrentC(st.id) : "", menuSep, guardBtn(withWhat(st.tools, st.projects), {
               act: `DELETE /containers/${t.target}/setups/${st.id}`, label: `remove ${t.target}'s older setup ${st.id}`, reload: "1",
@@ -655,7 +666,7 @@ export function start() {
       } else if (b.dataset.envname) await nameEnv(b.dataset.envname, JSON.parse(b.dataset.envtoolset));
       else if (b.dataset.envbuild) await buildEnv(b.dataset.envbuild);
       else {
-        const [list, catalog, places] = await Promise.all([api("/envs"), api("/toolsets"), api("/env-places")]);
+        const [list, catalog, places] = await Promise.all(["/envs", "/toolsets", "/env-places"].map((p) => api(p, { local: true })));
         await envDialog(list.find((x) => x.name === b.dataset.envtools), { list, catalog, places });
       }
     } catch (e) { toast(e.message, true); }
@@ -679,7 +690,7 @@ export function start() {
           if (kind === "machine") await api(`/machines/${encodeURIComponent(ref)}`, { method: "PATCH", body: { aliases: list } });
           else if (kind === "env") {
             if (list.length > 1) throw new Error("One alias only.");
-            const r = await api("/names", { method: "POST", body: { name: list[0] || "", value: `env:${ref}` } });
+            const r = await api("/names", { method: "POST", body: { name: list[0] || "", value: `env:${ref}` }, ...(state.where && ref.includes(`@vm:${state.where}/`) ? { local: true } : {}) });
             toast(!list.length ? "alias removed" : r.moved ? `${list[0]} moved here from ${r.moved}` : `alias: ${list[0]}`);
           } else if (kind === "target") await api(`/containers/${encodeURIComponent(ref)}`, { method: "PATCH", body: { aliases: list } });
           else await api("/layer-aliases", { method: "PUT", body: { value: kind === "layer" ? `layer:${ref}` : `image:${ref}`, names: list } });

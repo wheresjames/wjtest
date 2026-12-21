@@ -1087,7 +1087,7 @@ class MacVM(qemu.VM):
         info = {"kind": kind, "key": key, "machine": g.name, "hash": str(meta.get("hash", "")),
                 "image": parent.image, "parent": {"kind": parent.kind, "key": parent.key, "ident": parent.ident},
                 "built": dt.datetime.now().isoformat(timespec="seconds"), "minutes": meta.get("minutes"),
-                "saved_from": g.ref, **{k: meta[k] for k in ("project", "packages", "script", "tools") if k in meta}}
+                "saved_from": g.ref, **{k: meta[k] for k in ("project", "packages", "script", "tools", "below") if k in meta}}
         if kind == "saved":
             info.update(self._saved_meta(parent, meta, "clean shutdown"))
         (tmp / "layer.json").write_text(json.dumps(info, indent=2) + "\n")

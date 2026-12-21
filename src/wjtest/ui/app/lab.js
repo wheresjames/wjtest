@@ -7,7 +7,7 @@
 // control its desktop. (ui/app.js loads the modules.)
 import { $main, link, state } from "./core.js";
 import { api, esc, menuOpen, toast } from "./helpers.js";
-import { badge, btn, guardBtn, help, holdBtn, memBar, memInfo, pageHead, warnTip, whereLink } from "./screentools.js";
+import { badge, btn, guardBtn, help, holdBtn, memBar, memInfo, pageHead, problemTip, warnTip, whereLink } from "./screentools.js";
 import { browsersPart, roBadge, screenSharingHtml, wireScreenSharing } from "./errors.js";
 import { menu } from "./hardware.js";
 import { loadNodes, NODE_COLORS, nodeColor, nodeDot } from "./settings.js";
@@ -357,7 +357,7 @@ function listHtml() {
     rows.push({ sel: L.here ? `node:${n.name}` : null, rank: L.here ? nodeRank(n) : 3, name: n.name, dot: L.here ? nodeDot(n.name) : "", sub: n.address,
       dir: both ? "both ways" : L.here ? "this computer uses" : `${X} uses`,
       may: `${L.here && n.ok ? mayBadges(n) : ""}${both ? `<div class="row labsw labback" title="What ${esc(both.name)} may do on this computer">${sw(both, "test")}${sw(both, "control")}<span class="muted asmall">here${both.name === n.name ? "" : `, as ${esc(both.name)}`}</span></div>` : ""}`,
-      st: !L.here ? "" : n.ok ? `${badge("online", "ok")} <span class="muted asmall">wjtest ${esc(n.version || "")}</span>${behindBadge(n)}` : `${badge("unreachable", "bad")} <span class="muted asmall">${esc(n.error || "")}</span>`,
+      st: !L.here ? "" : n.ok ? `${badge("online", "ok")} <span class="muted asmall">wjtest ${esc(n.version || "")}</span>${behindBadge(n)}` : `${badge("unreachable", "bad")}${n.error ? ` ${problemTip(n.error)}` : ""}`,
       stw: !L.here ? "" : n.ok ? (behind(n) ? "online, other code" : "online") : "unreachable", mem: L.here && n.ok && n.capacity_mb ? `<span class="nmem">${memBar(n)}${esc(memInfo(n).short)}</span>` : "",
       words: L.here ? nodeWords(n) : [n.name, n.address] });
   });

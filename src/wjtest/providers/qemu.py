@@ -2265,7 +2265,8 @@ power_state:
     def save_layer(self, key: str, meta: dict) -> None:
         """Makes this instance a layer, all or nothing; the instance is gone afterwards.
         - kind "project" (the default): a project layer `key`, how a
-          CLI builds one on a remote node. Only a leased instance on its image's top layer.
+          CLI builds one on a remote node. Only a leased instance on its image's top layer, or on
+          a project layer (a stack's level below, an environment under a project's).
         - kind "saved": a saved layer `key` (the workbench): any instance but a
           read-only one, on whatever it was made on. meta carries owner, note and expires.
         A running instance is shut down cleanly first; if it doesn't, nothing is saved."""
@@ -2287,8 +2288,11 @@ power_state:
                 ui.die(f"{g.ref}: its image {im.get('image')} is gone")
             parent = {"setup": layers.setup_of(image), "base": layers.base_of(image)}.get(im.get("layer", ""))
             if parent is None:
-                ui.die(f"{g.ref} runs on the {im.get('layer')} layer; project layers build on the image's top layer")
-            if layers.top_of(image).key != parent.key:
+                parent = layers.project_layer(self.layout, g.name, str(im.get("layer") or ""))
+                if parent is None:
+                    ui.die(f"{g.ref} runs on {im.get('layer')}, which isn't a project layer here: "
+                           "a project layer goes on one, or on the image's top layer")
+            elif layers.top_of(image).key != parent.key:
                 ui.die(f"{g.ref} runs on the {parent.key} layer, not its image's top layer")
         else:
             if im.get("life") == "readonly":
@@ -2319,7 +2323,7 @@ power_state:
                 "parent": {"kind": parent.kind, "key": parent.key, "ident": parent.ident, "disk": backing},
                 "built": dt.datetime.now().isoformat(timespec="seconds"), "minutes": meta.get("minutes"),
                 "saved_from": g.ref,
-                **{k: meta[k] for k in ("project", "packages", "script", "tools") if k in meta}}
+                **{k: meta[k] for k in ("project", "packages", "script", "tools", "below") if k in meta}}
         if kind == "saved":
             info.update(self._saved_meta(parent, meta, "clean shutdown"))
         (tmp / "layer.json").write_text(json.dumps(info, indent=2) + "\n")

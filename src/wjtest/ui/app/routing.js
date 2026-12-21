@@ -139,7 +139,7 @@ export async function route() {
     else if (parts[0] === "lab") await viewLab(parts[1] || "", parts[2] || "");
     else if (parts[0] === "add") await viewAdd();
     else if (parts[0] === "addenv") await viewAddEnv(parts[1] || "");
-    else if (parts[0] === "envto") await viewPlaceEnv(parts[1] || "");
+    else if (parts[0] === "envto") await viewPlaceEnv(parts[1] || "", parts[2] || "");
     else if (parts[0] === "adddevice") await viewAddDevice();
     else if (parts[0] === "blueprints") await viewBlueprints();
     else if (parts[0] === "blueprint") await viewBlueprint(parts[1], parts[2] || "files");
