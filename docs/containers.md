@@ -336,7 +336,8 @@ and elsewhere says it's an alias of another computer. A project stays portable w
 ### This computer's environments
 
 The **Environments** page (**Library** › **Environments**) has two tabs. **Built in** lists wjtest's own
-environments (`recipes/envs.toml`): `git-python`, `node`, `go`, `rust`, `java`, `c-cmake`,
+environments (`recipes/envs.toml`): `toolbox` (common build tools and package
+managers, for experiments on Linux), `git-python`, `node`, `go`, `rust`, `java`, `c-cmake`,
 `c-clang`, `c-autotools`, `c-debug`, `msvc-cmake`, `msys2-cmake`, `qt6`, `qt6-msvc`, `poco`, `poco-msvc`, `gtk`,
 `packaging-linux` and `installer-windows`. Each is one list of tools for every system, and the
 page says which systems it goes on: it can't be put on an image or VM where one of its tools
@@ -360,10 +361,17 @@ wjtest env rm gui
 
 One can go on a Linux or Windows VM too (`--on vm:debian-13`): [Environments on VMs](machines.md#environments-on-vms).
 On the Docker page each has a row under the image's setup: **+ Add environment** adds one, built or
-not. **Build** makes its image; **Delete image** removes only that. After a change to its tools, or
+not: an environment there is, several in layers, tools or packages in a layer on top, a copy of one
+with its tools changed, or a new one. The page shows the whole as one full name
+(`tool:conda@toolbox`), to copy or to type. Layers of one's own are kept as an environment built on
+the others. **Build** makes its image; **Delete image** removes only that. After a change to its tools, or
 a rebuilt setup, the row says *out of date* until it's rebuilt, or next run (which builds it first).
-Building it replaces the image it had. Two with the same tools share one. Removing an environment
-removes its rows and aliases; its images stay until **Clean up** offers them.
+Building it replaces the image it had. Two with the same tools share one. **Take off this
+image** (or **machine**) removes its row, its alias there and its image, and the environment stays in
+**Environments**; **Delete environment** removes that as well, where it's on nothing else and nothing
+is built on it. Adding one with the same layers, tools and packages as an environment there is uses
+that one, unless another name is typed. An environment removed under **Environments** leaves its
+images until **Clean up** offers them.
 
 ### Combining environments
 
@@ -376,6 +384,8 @@ They work the same on Docker images and on VMs.
 | `installer-windows@msvc-cmake@vm:windows-11` | **stacked**: `installer-windows` in a layer of its own, on `msvc-cmake`'s |
 | `a+b@c@vm:m` | `a` and `b` merged, on `c` (`+` goes first) |
 | `c-cmake+cmake=3.31.*@vm:m` | `c-cmake` with CMake 3.31 in place of its own |
+| `conda+clang@toolbox@vm:m` | the tools `conda` and `clang` in one layer on `toolbox`'s |
+| `tool:rust@c-cmake@vm:m` | the tool `rust` alone, not the environment `rust` |
 
 - **Merged** (`a+b`): the order doesn't matter, and it's the same layer as one environment with
   those tools. For tools that belong together and are quick to build. On a VM, when one of them
@@ -386,9 +396,13 @@ They work the same on Docker images and on VMs.
   MSVC's Build Tools. The order counts: `a@b` and `b@a` are two layers.
 - **A tool's version** (`a+cmake=3.31.*`): a toolset with its version beside an environment
   replaces that toolset's version in it, wherever the stack has it (the level that has it takes
-  it), or adds the toolset when the environment hasn't it. Alone, without an environment, it's
-  refused. `android-emulator+android-emulator=34` is the Android emulator's environment with
+  it), or adds the toolset when the environment hasn't it. `android-emulator+android-emulator=34` is the Android emulator's environment with
   Android 14.
+- **A tool** (`conda@toolbox`): a toolset by its short name (its heading in `recipes/toolsets.toml`;
+  the Toolsets page and the tool picker show it) goes wherever an environment's name does. An
+  environment of the same name comes first (`rust` is Git and Rust); `tool:rust` is always the
+  tool. A new environment can't take a tool's name. A distribution's packages don't go in a name:
+  list them in an environment.
 - **Built on** (`base`): an environment can name what it's built on, so one short name is the
   stack. `wjtest env set msvc-installers inno nsis --base msvc-cmake`, or **Built on** when
   editing one on the Environments page. It can be an environment, a merge or a stack.

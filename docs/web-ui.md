@@ -397,8 +397,10 @@ screen the details slide in over the list.
   computers it's on. **New…** and **Copy…** open the same tabs with a name to give it. See
   [Containers](containers.md#this-computers-environments).
 - **Toolsets:** the tools environments are made of, built in and this computer's own, by group,
-  with a filter. The picked one has a line of what it is (the systems it goes on, its version,
-  the environments that have it) and two tabs. **Files:** its definition (`toolset.toml`) and
+  with a filter, each with its short name (what an environment's file and a combined name call it;
+  a click on the picked one's copies it). The picked one has a line of what it is (the systems it goes on, its version,
+  the environments that have it) and two tabs. **Files:** its definition (its part of `toolsets.toml`, or of
+  `config.toml` for one of this computer's own, under its `[short name]` heading) and
   its scripts in a list beside an editor, read-only for a built-in one; one of this computer's
   own is edited there (**Add a script…**, **Save**, **Discard edits**) and checked when saved.
   **Overview:** how it's installed on each system (packages, its installer, or why not), its

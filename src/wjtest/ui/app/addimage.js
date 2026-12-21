@@ -124,7 +124,7 @@ export function acEnvCard(st = acState, n = 3) {
   if (st.env && st.env !== "+" && acEnvWhy(st.envs.find((x) => x.name === st.env) || { on: [], toolsets: [] }, st)) st.env = "";
   if (st.env === "+" && !st.named) {
     const t = tpChosen(st.ps), x = tpExtra(st.ps);
-    st.envName = t.length || x.length ? envNameFor(t.length ? t : x, new Set([...st.envs.map((y) => y.name), ...st.list.map((y) => y.name), ...Object.keys(st.names)])) : "";
+    st.envName = t.length || x.length ? envNameFor(t.length ? t : x, new Set([...st.envs.map((y) => y.name), ...st.list.map((y) => y.name), ...Object.keys(st.names)]), st.ps.catalog) : "";
   }
   const tiles = `<div class="atiles small">
     ${startTile("acenv", st.env === "" ? "" : "x", "", "none", "None", "the machine as it is", "")}
@@ -141,16 +141,18 @@ function acEnvListHtml(st) {
 }
 // Environments as rows (the Add pages' Environment step, Add an environment): Custom, Built in,
 // those that can't go there apart (collapsed, each with its reason); their tools as chips.
-// why(x): "" when it can; attr: the rows' data- attribute, the name in it.
-export function envListHtml(envs, { cur = "", filter = "", catalog = [], why = () => "", attr, off = "Not for this machine" }) {
+// why(x): "" when it can; attr: the rows' data- attribute, the name in it. cur: the one chosen, or a
+// Set of them (several can be); note(x): a word beside it.
+export function envListHtml(envs, { cur = "", filter = "", catalog = [], why = () => "", attr, off = "Not for this machine", note = () => "" }) {
   const q = (filter || "").trim().toLowerCase();
   const tool = (id) => catalog.find((t) => t.id === id.split("=")[0]);
   const chips = (x) => `<span class="envchips">${(x.toolsets || []).map((id) => { const t = tool(id); return `<span class="envchip" title="${esc(t?.label || id)}">${esc(t ? toolShort(t) : id)}${id.includes("=") ? ` ${esc(id.split("=")[1])}` : ""}</span>`; }).join("")}${(Array.isArray(x.packages) ? x.packages : []).map((p) => `<span class="envchip mono">${esc(p)}</span>`).join("")}</span>`;
   const shown = envs.filter((x) => !q || `${x.name} ${x.description || ""} ${(x.toolsets || []).map((id) => tool(id)?.label || id).join(" ")}`.toLowerCase().includes(q));
   const whys = new Map(shown.map((x) => [x.name, why(x)]));
   const used = (x) => ((x.on || []).length ? `<span class="badge" title="${esc(x.on.map((o) => o.target).join(", "))}">on ${x.on.length}</span>` : "");
-  const row = (x) => `<button type="button" class="bprow${x.name === cur ? " on" : ""}" data-${attr}="${esc(x.name)}" aria-pressed="${x.name === cur}">
-      <span class="bpradio" aria-hidden="true"></span><span class="bprname"><strong>${esc(x.name)}</strong>${chips(x)}</span>${used(x)}</button>`;
+  const is = (x) => (cur instanceof Set ? cur.has(x.name) : x.name === cur);
+  const row = (x) => `<button type="button" class="bprow${is(x) ? " on" : ""}" data-${attr}="${esc(x.name)}" aria-pressed="${is(x)}">
+      <span class="bpradio" aria-hidden="true"></span><span class="bprname"><strong>${esc(x.name)}</strong>${chips(x)}</span>${note(x) || used(x)}</button>`;
   const offRow = (x) => `<div class="bprow off"><span class="bprname"><strong>${esc(x.name)}</strong>${chips(x)}</span>${problemTip(whys.get(x.name))}</div>`;
   const ok = shown.filter((x) => !whys.get(x.name)), no = shown.filter((x) => whys.get(x.name));
   const groups = [["Custom", ok.filter((x) => !x.builtin)], ["Built in", ok.filter((x) => x.builtin)]];

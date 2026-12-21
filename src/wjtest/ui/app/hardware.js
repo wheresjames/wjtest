@@ -341,14 +341,22 @@ export function diskRows(g) {
     const n = nodes.find((x) => x.kind === "project" && x.key === r.id);
     // Not built: under the layer it goes on (a stack's level below) when that's there.
     const on = r.on && nodes.find((x) => x.kind === "project" && x.key === r.on);
-    if (n && !n.erow) n.erow = r;
-    else if (eSetup || on) nodes.push({ kind: "env", id: `env:${envRef(r)}`, parent: (on || eSetup).id, erow: r, bytes: 0 });
+    if (n && !n.erow) { n.erow = r; r.node = n.id; }
+    else if (eSetup || on) nodes.push({ kind: "env", id: r.node = `env:${envRef(r)}`, parent: (on || eSetup).id, erow: r, bytes: 0, waits: !on && !!r.on });
+  }
+  // Not built, on a layer that isn't there yet: under that one's own row, or its build's; else its
+  // row says what it goes on.
+  for (const n of nodes.filter((x) => x.waits)) {
+    const under = eRows.find((x) => x !== n.erow && x.node && x.want === n.erow.on);
+    const lb = !under && (g.layer_builds || []).find((b) => b.key === n.erow.on);
+    if (under) n.parent = under.node; else if (lb) n.parent = `build:${lb.key}`;
+    n.waits = !under && !lb;
   }
   if (eSetup && !state.where && ["linux", "windows", "macos"].includes(g.os)) nodes.push({ kind: "envadd", id: "env:add", parent: eSetup.id, bytes: 0 });
   const rank = { source: 0, base: 1, setup: 2, env: 3, project: 3, saved: 4, instance: 5, envadd: 6 };
   const kids = new Map();
   for (const n of nodes) {
-    const p = nodes.some((m) => m.id === n.parent) ? n.parent : "";
+    const p = n.parent?.startsWith("build:") || nodes.some((m) => m.id === n.parent) ? n.parent : "";
     if (!kids.has(p)) kids.set(p, []);
     kids.get(p).push(n);
   }
@@ -370,6 +378,7 @@ export function diskRows(g) {
   if (curSource && !curSource.files?.length) curSource = null;     // an import: nothing to build from
   if (curTop) {
     const branch = new Set([curTop, ...below(curTop, kids)]);
+    nodes.filter((n) => n.parent?.startsWith("build:")).forEach((n) => [n, ...below(n, kids)].forEach((x) => branch.add(x)));
     for (let p = byId.get(curTop.parent); p && !branch.has(p); p = byId.get(p.parent)) branch.add(p);
     if (nodes.some((n) => n.kind !== "source" && !branch.has(n))) branch.forEach((n) => { n.cur = true; });
   }
@@ -406,7 +415,11 @@ export function diskRows(g) {
     out.push(diskRow(g, n, treeCell(pre, last), max, insts, lays, treeWidth(pre), kids));
     if (n === curSource) newBases.forEach((b) => out.push(buildRow(b, [...pre, !last], !(kids.get(n.id) || []).length)));
     const here = layerBuilds.filter((lb) => (n.kind === "project" ? lbOn(lb) === n.key : n === curTop && !lbOn(lb)));
-    here.forEach((lb, k) => out.push(layerBuildRow(lb, [...pre, !last], k === here.length - 1 && !(kids.get(n.id) || []).length)));
+    here.forEach((lb, k) => {
+      const end = k === here.length - 1 && !(kids.get(n.id) || []).length, on = kids.get(`build:${lb.key}`) || [];
+      out.push(layerBuildRow(lb, [...pre, !last], end));
+      on.forEach((c, i) => walk(c, [...pre, !last, !end], i === on.length - 1));
+    });
     if (n.kind === "base" && n.current) builds.filter((b) => b.action === "setup").forEach((b) => out.push(buildRow(b, [...pre, !last], !(kids.get(n.id) || []).length)));
     const ch = kids.get(n.id) || [];
     ch.forEach((c, k) => walk(c, [...pre, !last], k === ch.length - 1));
@@ -706,7 +719,7 @@ function diskRow(g, n, prefix, max, insts, lays, tw, kids) {
   if (n.kind === "env") {
     const r = n.erow;
     return row("layer", `${kindTag("env", "env")} <span>${esc(r.env)}</span>`,
-      `${aliasCell("env", envRef(r), r.alias ? [r.alias] : [])} ${envState(r)} <span class="muted what">${esc(toolNames(r).join(", "))}</span>`, envBuild(r) + menu(envItems(r)));
+      `${aliasCell("env", envRef(r), r.alias ? [r.alias] : [])} ${envState(r)} <span class="muted what">${esc(toolNames(r).join(", "))}</span>${n.waits && r.base ? ` <span class="muted">on ${esc(r.base)}</span>` : ""}`, envBuild(r) + menu(envItems(r)));
   }
   if (n.kind === "envadd") return row("layer", addEnvLink(`vm:${g.guest}`), "");
   if (n.kind === "saved") {

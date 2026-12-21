@@ -5,7 +5,7 @@ import { badge, btn, guardBtn, holdBtn, infoTip, longBtn, memMeter, onNode, page
 import { ago, changedBtn, changedTag, foldBtn, foldOpen, kindTag, menuSep, outdatedBadge, progSlot, stableOrder, usedAgo, wireFolds } from "./views.js";
 import { buildCancel, buildLog, buildStatus, menu } from "./hardware.js";
 import { bpOsIco, DOCKER_SUBS, engineSwitches, hubUnavailable, sico } from "./machines.js";
-import { envDialog, envWhyNot } from "./environments.js";
+import { envDialog } from "./environments.js";
 import { cnameWrap, newRunItem, reclaimCard, wireDocker } from "./dockerparts.js";
 import { otherContainers, registriesPanel } from "./start.js";
 import { containerLink, imageDetailBtn, imageLink, knowAdmin, layerLink, startContainerBtn, startImageBtn } from "./containers.js";
@@ -67,9 +67,34 @@ export const envItems = (r) => (state.where ? [] : [btn("Edit environment…", {
   menuSep,
   r.id ? guardBtn("Delete image", { act: `DELETE ${envQ(r)}&image=1`, label: `delete ${r.env}'s image`, reload: "1",
     confirm: `Delete the image of ${r.env} on ${placeName(r.target)}? ${r.env} stays here, not built.` }) : "",
-  guardBtn("Remove", { act: `DELETE ${envQ(r)}`, label: `take ${r.env} off ${placeName(r.target)}`, reload: "1",
-    confirm: `Take ${r.env} off ${placeName(r.target)}? Its image goes too, when nothing else needs it. The environment itself stays.` })]);
-export const addEnvLink = (target) => (state.where ? "" : `<button type="button" class="linkish addenv" data-envadd="${esc(target)}">+ Add environment</button>`);
+  guardBtn(`Take off this ${r.target.startsWith("vm:") ? "machine" : "image"}`, { act: `DELETE ${envQ(r)}`, label: `take ${r.env} off ${placeName(r.target)}`, reload: "1",
+    confirm: `Take ${r.env} off ${placeName(r.target)}? Its image goes too, when nothing else needs it. The environment itself stays.` }),
+  envDelItem(r)]);
+// Delete environment, in that menu: whether it can be is asked as the menu opens (envKnown: the
+// environments as last asked). A built-in one has none.
+let envKnown = null;
+function envDelItem(r) {
+  const x = envKnown?.find((y) => y.name === r.env);
+  if (x?.builtin) return "";
+  const slot = `data-envdelslot="${esc(JSON.stringify({ env: r.env, target: r.target, building: !!(r.building || r.lb) }))}"`;
+  const others = x?.on.map((p) => p.target).filter((t) => t !== r.target) || [];
+  const on = (envKnown || []).filter((y) => y.name !== r.env && envParts(y.base).includes(r.env)).map((y) => y.name);
+  const why = !envKnown ? "Checking what uses it" : !x ? "It isn't one of this computer's environments" : r.building || r.lb ? "It's being built: cancel that first"
+    : others.length ? `Also on ${others.map(placeName).join(", ")}: take it off there first` : on.length ? `${on.join(", ")} ${on.length > 1 ? "are" : "is"} built on it` : "";
+  return `<span class="envdel" ${slot}>${why ? `<button type="button" disabled title="${esc(why)}">Delete environment</button>`
+    : holdBtn("Delete environment", { envdelete: r.env, target: r.target, title: `Takes ${r.env} off ${placeName(r.target)} and out of Environments` })}</span>`;
+}
+const envParts = (base) => String(base || "").split(/[+@]/);
+async function envDelAsk(slots) {
+  try { envKnown = await api("/envs", { quiet: true }); } catch (_) { return; }
+  for (const el of slots) el.outerHTML = envDelItem(JSON.parse(el.dataset.envdelslot));
+}
+async function envDelete(env, target) {
+  await api(envQ({ env, target }), { method: "DELETE" });
+  await api(`/envs/${encodeURIComponent(env)}`, { method: "DELETE" });
+  toast(`${env} deleted`);
+}
+export const addEnvLink = (target) => (state.where ? "" : `<a class="addenv" href="${link(`envto/${encodeURIComponent(target)}`)}">+ Add environment</a>`);
 // An unnamed one: built from a list of tools, which isn't in Environments. Naming puts it there.
 const nameEnvAttrs = (target, tools) => ({ envname: target, envtoolset: JSON.stringify({ toolsets: tools.toolsets || [], packages: tools.packages || [] }) });
 // copy: a project's environment (its wjtest.toml); `from` names the project(s) when known.
@@ -82,14 +107,14 @@ export const projChip = (p) => ` <span class="pchip" title="${esc(p ? `Defined i
 export const projNames = (l) => [...new Set((l.envs || []).map((e) => l.env_projects?.[e]).filter(Boolean))].join(", ");
 export const nameEnvIcon = (target, tools) => { const a = nameEnvAttrs(target, tools); return ` <span class="help nameenv"><button type="button" class="helpbtn" data-envname="${esc(a.envname)}" data-envtoolset="${esc(a.envtoolset)}" aria-label="name this environment">
     <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M2 2h5.5L14 8.5 8.5 14 2 7.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="5.2" cy="5.2" r="1.1" fill="currentColor"/></svg></button><span class="helptip" role="tooltip"><p>Built from a list of tools, so it can be built again.</p><p>Click to name it and keep it in Environments.</p></span></span>`; };
-const sameTools = (a, b) => {
+export const sameTools = (a, b) => {
   const k = (x) => JSON.stringify([[...new Set([].concat(x.toolsets || []))].sort(), Array.isArray(x.packages) || !x.packages ? [...(x.packages || [])].sort()
     : Object.entries(x.packages).filter(([, l]) => l.length).sort().map(([f, l]) => [f, [...l].sort()])]);
   return k(a) === k(b);
 };
 async function nameEnv(target, tools) {
-  const [list, al] = await Promise.all([api("/envs"), api("/aliases").catch(() => ({}))]);
-  const same = list.find((x) => sameTools(x, tools));
+  const [list, al, catalog] = await Promise.all([api("/envs"), api("/aliases").catch(() => ({})), api("/toolsets").catch(() => [])]);
+  const same = list.find((x) => !x.base && sameTools(x, tools));
   const told = (n, l) => toast(l.find((x) => x.name === n)?.on.find((p) => p.target === target)?.state === "built"
     ? `${n} is in Environments, and uses this install.` : `${n} is in Environments. This install can't be used as it is, so its tools are installed again when ${n} is next used.`);
   if (same) {
@@ -102,7 +127,7 @@ async function nameEnv(target, tools) {
   }
   const taken = new Set([...Object.keys(al.aliases || {}), ...Object.keys(al.layers || {}), ...list.map((y) => y.name)]);
   const words = toolNames(tools);
-  const f = await dialog("Name this environment", `${field("Name", `<input name="n" class="text" value="${esc(words.length ? envNameFor([words.slice(0, 4).join("-")], taken) : "")}" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" required autocomplete="off">`)}
+  const f = await dialog("Name this environment", `${field("Name", `<input name="n" class="text" value="${esc(words.length ? envNameFor([words.slice(0, 4).join("-")], taken, catalog) : "")}" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" required autocomplete="off">`)}
 `, { submit: "Name it" });
   if (!f) return;
   const name = f.n.trim();
@@ -118,25 +143,11 @@ export async function buildEnv(ref) {
   toast(`building ${ref.split("@")[0]} (${job.id})`);
   refreshSoon(0);
 }
-async function addEnvTo(target) {
-  const [list, catalog, places] = await Promise.all([api("/envs"), api("/toolsets"), api("/env-places")]);
-  const at = places.find((p) => p.value === target) || {};
-  const free = list.filter((x) => !x.on.some((p) => p.target === target)), why = (x) => envWhyNot(x, catalog, at);
-  const ok = free.find((x) => !why(x));
-  if (!ok) { await envDialog(null, { list, catalog, places, on: target }); return; }
-  const f = await dialog(`Add an environment to ${placeName(target)}`, `${field("Environment", `<select name="env">${[["Custom", free.filter((x) => !x.builtin)], ["Built in", free.filter((x) => x.builtin && !why(x))]].filter(([, l]) => l.length).map(([g, l]) => `<optgroup label="${g}">${l.map((x) => `<option value="${esc(x.name)}"${x === ok ? " selected" : ""}${why(x) ? " disabled" : ""}>${esc(x.name)}${x.description || toolNames(x).length ? `: ${esc(x.description || toolNames(x).join(", "))}` : ""}${why(x) ? ` (${esc(why(x))})` : ""}</option>`).join("")}</optgroup>`).join("")}<option value="">New environment…</option></select>`)}
-    <label class="opt envbuildopt"><input type="checkbox" name="build" checked> Build it now</label>`, { submit: "Add", onOpen: (dlg) => {
-    dlg.addEventListener("input", () => { dlg.querySelector(".envbuildopt").hidden = !dlg.querySelector("[name=env]").value; });
-  } });
-  if (!f) return;
-  if (!f.env) { await envDialog(null, { list, catalog, places, on: target }); return; }
-  await api(`/envs/${encodeURIComponent(f.env)}/places`, { method: "POST", body: { target } });
-  if (f.build) await buildEnv(`${f.env}@${target}`);
-  else refreshSoon(0);
-}
-// A name to start with: what's in it (git-python), else with the place's distribution after it.
-export function envNameFor(tools, taken) {
-  const stem = tools.slice(0, 3).join("-").replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "tools";
+// A name to start with: what's in it (git-python); one tool's alone would be the tool's (catalog):
+// conda-env.
+export function envNameFor(tools, taken, catalog = []) {
+  let stem = tools.slice(0, 3).join("-").replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "tools";
+  if (catalog.some((t) => t.id === stem)) stem += "-env";
   let n = stem;
   for (let i = 2; taken.has(n); i++) n = `${stem}-${i}`;
   return n;
@@ -300,7 +311,7 @@ export function dockerCards(c, inUse = false) {
         const usedBy = [...new Set(projs.map((p) => p.project || p.tag))];
         const notAdded = unplaced ? `<span title="${esc(`Built because ${usedBy.length ? `${usedBy.join(", ")}'s runs use` : "a run used"} ${unplaced}, but ${unplaced} isn't one of ${t.target}'s environments. Add it here (its menu: Add to this image) to keep it up to date, start containers from it and give it an alias.`)}">${badge("not added", "")}</span>` : "";
         const badges = [r0 || x.current || (x.envs || []).length ? "" : `<span title="An Update made a newer one">${badge("older", "")}</span>`, notAdded,
-          r0 ? envState(r0) : x.on_old_setup ? `<span title="The setup under it was rebuilt">${badge("on an old setup", "warn")}</span>` : "",
+          r0 ? envState(r0) + (!image && r0.base ? ` <span class="muted">on ${esc(r0.base)}</span>` : "") : x.on_old_setup ? `<span title="The setup under it was rebuilt">${badge("on an old setup", "warn")}</span>` : "",
           r0?.state === "built" && x.outdated ? `<span title="Its packages are more than a month old: Get newer packages, in its menu">${badge("old packages", "")}</span>` : "",
           x.check && !x.check.ok ? badge("broken", "bad") : ""].filter(Boolean).join(" ");
         const users = x.users || [];
@@ -621,8 +632,19 @@ export function start() {
     } catch (e) { toast(e.message, true); }
     refreshSoon(0);
   });
+  document.addEventListener("click", (ev) => {
+    const slots = ev.target.closest?.("[data-menu]")?.parentElement.querySelectorAll("[data-envdelslot]");
+    if (slots?.length) envDelAsk([...slots]);
+  }, true);
   document.addEventListener("click", async (ev) => {
-    const b = ev.target.closest?.("[data-envadd], [data-envbuild], [data-envtools], [data-envname], [data-envplace]");
+    const b = ev.target.closest?.("[data-envdelete]");
+    if (!b) return;
+    ev.preventDefault();
+    try { await envDelete(b.dataset.envdelete, b.dataset.target); } catch (e) { toast(e.message, true); }
+    refreshSoon(0);
+  });
+  document.addEventListener("click", async (ev) => {
+    const b = ev.target.closest?.("[data-envbuild], [data-envtools], [data-envname], [data-envplace]");
     if (!b) return;
     ev.preventDefault();
     try {
@@ -630,8 +652,7 @@ export function start() {
         await api(`/envs/${encodeURIComponent(b.dataset.envplace)}/places`, { method: "POST", body: { target: b.dataset.target } });
         toast(`${b.dataset.envplace} added to ${placeName(b.dataset.target)}`);
         refreshSoon(0);
-      } else if (b.dataset.envadd) await addEnvTo(b.dataset.envadd);
-      else if (b.dataset.envname) await nameEnv(b.dataset.envname, JSON.parse(b.dataset.envtoolset));
+      } else if (b.dataset.envname) await nameEnv(b.dataset.envname, JSON.parse(b.dataset.envtoolset));
       else if (b.dataset.envbuild) await buildEnv(b.dataset.envbuild);
       else {
         const [list, catalog, places] = await Promise.all([api("/envs"), api("/toolsets"), api("/env-places")]);

@@ -150,3 +150,22 @@
   and from the clipboard of a VM's or container's desktop
 - `*` Linux setups and container images have xclip and wl-clipboard: existing ones show as outdated
 - `!` The Tools tab of a Windows VM no longer says "not answering" when SSH starts PowerShell there
+
+## 1.3.2
+
+- `*` **+ Add environment** on a Docker image or VM opens a page in steps: one or more existing
+  environments in layers, with tools or packages added on top, a copy of one, or a new one; or the
+  full name typed (`tool:conda@toolbox`)
+- `*` Adding an environment that's the same as one there is uses that one
+- `*` An environment's menu on an image or VM: **Take off this machine** (or image) and **Delete environment**
+- `!` An environment waiting for the one it's built on is shown under it in a machine's tree
+- `+` Tools in combined names by their short names: `conda@toolbox`, `toolbox+conda`; `tool:rust` where an
+  environment has the same name. A new environment can't take a tool's name
+- `*` The tool picker and the Toolsets page show each tool's short name in a tag; a click on it on the
+  toolset's page copies it
+- `*` A toolset's definition is shown with its headings as they are in `toolsets.toml` or `config.toml`
+- `+` Built-in environment `toolbox`, for experiments on Linux: common build tools, Python, Node.js, Go
+  and Rust with their package managers, gdb and strace
+- `!` Debian and Ubuntu images: tools wjtest installs itself (uv, conda, the Android SDK) are on PATH in
+  terminals and runs; an image built before needs a rebuild
+

@@ -229,7 +229,8 @@ def packages_arg(text: str) -> list[str] | dict[str, list[str]]:
 
 ENV_USAGE = ("wjtest env list | set <name> [toolset...] [--packages \"a b\"] [--on TARGET] [--base ENV] | on|off <name> <target> "
              "| rename <name> <new name> | rm <name>\n"
-             "  an environment's name may combine others: a+b (merged, one layer), a@b (a on b, a layer each)")
+             "  an environment's name may combine others: a+b (merged, one layer), a@b (a on b, a layer each),\n"
+             "  and tools by their short names: conda@toolbox (tool:<name> where an environment has the name)")
 
 
 def env(argv: list[str]) -> int:

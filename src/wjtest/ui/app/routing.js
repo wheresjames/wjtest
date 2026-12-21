@@ -6,6 +6,7 @@ import { ctxSuspend } from "./runningtabs.js";
 import { fillHostActions, viewHub } from "./machines.js";
 import { viewAdd } from "./addmachine.js";
 import { viewAddEnv } from "./addenv.js";
+import { viewPlaceEnv } from "./placeenv.js";
 import { viewAddDevice } from "./adddevice.js";
 import { viewEnvironments } from "./environments.js";
 import { viewNewToolset, viewToolsets } from "./toolsets.js";
@@ -57,7 +58,7 @@ export async function route() {
   }
   showWhere();
   {
-    const sect = ["", "machines", "add", "addenv", "adddevice", "install", "addcontainer"].includes(parts[0] || "") ? ""
+    const sect = ["", "machines", "add", "addenv", "envto", "adddevice", "install", "addcontainer"].includes(parts[0] || "") ? ""
       : ["job", "run"].includes(parts[0]) ? "jobs" : ["blueprint", "blueprint-import", "newblueprint"].includes(parts[0]) ? "blueprints" : parts[0];
     if (NAV_KEEPS.includes(sect)) navWhere[sect] = sect === "jobs" && actAllOn() ? "" : where;
     showLibNav(parts[0] || "");
@@ -113,7 +114,7 @@ export async function route() {
     if (!$main.children.length) $main.innerHTML = '<div class="pgload"><span class="pgspin" aria-hidden="true"></span>Loading…</div>';
   }, LOADING_MS) : 0;
   state.view = view;
-  const navView = ["add", "addenv", "adddevice", "install", "addcontainer", "addown", "machines"].includes(state.view) ? "" : state.view;
+  const navView = ["add", "addenv", "envto", "adddevice", "install", "addcontainer", "addown", "machines"].includes(state.view) ? "" : state.view;
   document.querySelectorAll(".top a[data-v]").forEach((a) => a.classList.toggle("on", a.dataset.v.split(" ").includes(navView)));
 
   document.querySelectorAll(".menu.open").forEach((m) => m.classList.remove("open"));
@@ -138,6 +139,7 @@ export async function route() {
     else if (parts[0] === "lab") await viewLab(parts[1] || "", parts[2] || "");
     else if (parts[0] === "add") await viewAdd();
     else if (parts[0] === "addenv") await viewAddEnv(parts[1] || "");
+    else if (parts[0] === "envto") await viewPlaceEnv(parts[1] || "");
     else if (parts[0] === "adddevice") await viewAddDevice();
     else if (parts[0] === "blueprints") await viewBlueprints();
     else if (parts[0] === "blueprint") await viewBlueprint(parts[1], parts[2] || "files");

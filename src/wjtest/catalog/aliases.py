@@ -28,7 +28,7 @@ from .. import config, ui
 ALIAS_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 LAYER_PREFIXES = ("env:", "layer:", "image:")
 # env:<env>@<place>: the environment may be combined (a+b merged in one layer, a@b layered).
-LAYER_RE = re.compile(r"^(env:[a-z0-9][a-z0-9_-]{0,47}(?:[+@][a-z0-9][a-z0-9_-]{0,47}(?:=[^\s+@/=]+)?){0,15}@(vm:)?([A-Za-z0-9][A-Za-z0-9._-]{0,47}/)?[a-z0-9][a-z0-9._-]{0,47}|layer:[a-z0-9][a-z0-9._-]{0,47}/[a-z0-9][a-z0-9_.-]{0,80}|image:(sha256:)?[0-9a-f]{12,64})$")
+LAYER_RE = re.compile(r"^(env:(?:tool:)?[a-z0-9][a-z0-9_-]{0,47}(?:=[^\s+@/=]+)?(?:[+@](?:tool:)?[a-z0-9][a-z0-9_-]{0,47}(?:=[^\s+@/=]+)?){0,15}@(vm:)?([A-Za-z0-9][A-Za-z0-9._-]{0,47}/)?[a-z0-9][a-z0-9._-]{0,47}|layer:[a-z0-9][a-z0-9._-]{0,47}/[a-z0-9][a-z0-9_.-]{0,80}|image:(sha256:)?[0-9a-f]{12,64})$")
 
 
 def _targets() -> list[str]:
@@ -139,9 +139,9 @@ def set_layer_alias(alias: str, value: str) -> None:
         env, _, target = value.removeprefix("env:").rpartition("@")
         if env in envs.user_envs():
             value = f"env:{env}@{envs.place(env, target)}"       # named there, so it's put there
-        elif envs.is_combined(env):
+        elif envs.is_combined(env) or envs.tool_of(env):
             try:
-                envs.levels_of(env)                               # its environments are here, and go together
+                envs.levels_of(env)                               # its environments and tools are here, and go together
             except ValueError as ex:
                 ui.die(f"{alias}: {ex}")
             value = f"env:{env}@{envs.where(target)}"

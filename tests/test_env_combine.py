@@ -11,7 +11,7 @@ from test_vmenvs import M, layout, made  # noqa: F401 (fixture)
 from wjtest.catalog import aliases
 from wjtest.containers import envs
 from wjtest.catalog import guests, layers, prepare
-from wjtest import toolsets, ui
+from wjtest import config, toolsets, ui
 from wjtest.catalog import vmenvs
 
 MSVC = {"toolsets": ["msvc2022", "cmake"], "packages": []}
@@ -51,12 +51,36 @@ def test_a_toolsets_version_beside_an_environment_replaces_its_own():
     assert lv("a+ninja=1.12.*") == [("a+ninja=1.12.*", ["cmake", "ninja=1.12.*"])]
     assert lv("b+cmake=3.31.*@a") == [("a", ["cmake=3.31.*"]), ("b+cmake=3.31.*@a", ["git"])]
     assert lv("c+cmake=3.31.*") == [("a", ["cmake=3.31.*"]), ("c+cmake=3.31.*", ["git"])]       # its base's
-    with pytest.raises(ValueError, match="beside an environment"):
-        envs.parse_levels("cmake=3.31.*")
+    assert lv("cmake=3.31.*") == [("cmake=3.31.*", ["cmake=3.31.*"])]                          # a tool, alone
     with pytest.raises(ValueError, match="no toolset nope"):
         lv("a+nope=1")
     with pytest.raises(ValueError, match="any version"):
         lv("a+cmake=*")
+
+
+def test_tools_by_their_short_names():
+    """pixi@a: a tool where no environment has the name; tool:<name> the tool whichever there is."""
+    assert lv("pixi@a") == [("a", ["cmake"]), ("pixi@a", ["pixi"])]
+    assert lv("uv+pixi@a") == [("a", ["cmake"]), ("uv+pixi@a", ["uv", "pixi"])]
+    assert lv("a+pixi") == [("a+pixi", ["cmake", "pixi"])]
+    assert lv("a@pixi") == [("pixi", ["pixi"]), ("a@pixi", ["cmake"])]
+    assert lv("pixi") == [("pixi", ["pixi"])]
+    # An environment of the name comes first.
+    both = {**TABLE, "rust": {"toolsets": ["git", "rust"], "packages": []}}
+    assert lv("rust@a", both)[1][1] == ["git", "rust"]
+    assert lv("tool:rust@a", both)[1][1] == ["rust"]
+    assert lv("a+tool:rust=1.80", both) == [("a+tool:rust=1.80", ["cmake", "rust=1.80"])]
+    # One the stack has already is left out, whichever version it has there.
+    assert lv("a+cmake=3.31.*+cmake") == [("a+cmake=3.31.*+cmake", ["cmake=3.31.*"])]
+    assert lv("pixi+cmake@a")[1][1] == ["pixi"]
+    assert envs.levels_of("tool:rust@a", both)[1]["names"] == []                       # no environment's
+    assert envs.label("tool:rust+pixi@a") == "rust and pixi on a"
+    for bad in ("tool:nope@a", "tool:a"):
+        with pytest.raises(ValueError, match="no toolset"):
+            lv(bad)
+    for bad in ("tool:", "tool:tool:pixi", "a+tool:"):
+        with pytest.raises(ValueError):
+            envs.parse_levels(bad)
 
 
 def test_merging_is_order_free_and_one_layer():
@@ -154,6 +178,21 @@ def test_an_alias_of_a_combination(layout):  # noqa: F811
     assert (n.env, n.machine, [x["name"] for x in n.levels]) == ("b@a", M, ["a", "b@a"])
     with pytest.raises(ui.Fatal, match="no environment zz"):
         aliases.set_alias("bad", f"env:zz+a@vm:{M}")
+
+
+def test_a_tool_in_a_name_on_a_machine_and_in_an_alias(layout):  # noqa: F811
+    envs.set_user_env("a", {"toolsets": ["cmake"], "packages": []})
+    n = vmenvs.parse(f"tool:pixi+uv@a@vm:{M}", layout)
+    assert (n.env, n.machine, n.request["toolsets"]) == ("tool:pixi+uv@a", M, ["uv", "pixi"])
+    for alias, env in (("one", "pixi"), ("two", "tool:pixi@a"), ("three", "a+cmake=3.31.*")):
+        aliases.set_alias(alias, f"env:{env}@vm:{M}")
+        assert vmenvs.parse(alias, layout).env == env
+    # A new environment doesn't take a tool's name; one that has it already is still changed.
+    with pytest.raises(ui.Fatal, match="a tool's name"):
+        envs.set_user_env("pixi", {"toolsets": ["pixi"], "packages": []})
+    config.set_setting("envs.pixi", "toolsets", ["pixi"])
+    envs.set_user_env("pixi", {"toolsets": ["pixi", "git"], "packages": []})
+    assert vmenvs.parse(f"pixi@vm:{M}", layout).request["toolsets"] == ["git", "pixi"]
 
 
 # ---- VMs: a layer per level, each on the one below -------------------------------------------

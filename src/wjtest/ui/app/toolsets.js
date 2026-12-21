@@ -9,7 +9,8 @@ import { sico } from "./machines.js";
 import { route, routeLeft, routeNow } from "./routing.js";
 import { dialog, field } from "./workbench.js";
 import { bpNarrow, bpResizer } from "./blueprints.js";
-import { filesEditor, langOf, leaveOk } from "./fileview.js";
+import { copyText } from "./errors.js";
+import { filesEditor, langOf, leaveOk, tomlOut, tomlUnder, tsFile, tsTable, tsText } from "./fileview.js";
 import { HOST_SYSTEMS, VM_SYSTEMS } from "./toolpicker.js";
 
 // Laid out as Blueprints and Environments are: the list in a sidebar (Built in, Custom), the one
@@ -54,8 +55,8 @@ function tsItemsHtml(list, id) {
     g[1].push(t);
   }
   const item = (t) => `<a class="bpitem${t.id === id ? " on" : ""}" href="${tsLink(t.id)}">
-      <div class="bpitemhead"><span class="tslabel">${esc(t.label || t.id)}</span><span class="spacer"></span>${t.devices ? '<span class="tsdev" title="Runs devices">devices</span>' : ""}${reviewBadge(t)}</div>
-      <div class="bpitemmeta"><span class="mono muted">${esc(t.id)}</span>${t.error ? `<span class="muted bpdesc" title="${esc(t.error)}">${esc(t.error.replace(`${t.id}: `, ""))}</span>` : `<span class="muted">${esc(tsSystems(t).join(" · "))}</span>`}</div></a>`;
+      <div class="bpitemhead"><span class="tslabel">${esc(t.label || t.id)}</span><span class="spacer"></span><span class="tid" title="Its short name">${esc(t.id)}</span></div>
+      <div class="bpitemmeta">${t.error ? `<span class="muted bpdesc" title="${esc(t.error)}">${esc(t.error.replace(`${t.id}: `, ""))}</span>` : `<span class="muted">${esc(tsSystems(t).join(" · "))}</span>`}<span class="spacer"></span>${t.devices ? '<span class="tsdev" title="Runs devices">devices</span>' : ""}${reviewBadge(t)}</div></a>`;
   return groups.map(([g, ts], k) => `<div class="bpmore tsgroup${k ? "" : " first"}">${esc(g)}</div>${ts.map(item).join("")}`).join("");
 }
 function tsLayout(list, id) {
@@ -170,10 +171,10 @@ export async function viewToolsets(id = "", sub = "") {
     if (tab === "overview") { body.innerHTML = overviewHtml(row, d || {}, envs, list, live); return; }
     const own = !!row.custom;
     filesEditor(body, {
-      groups: toolsetGroups(d || {}, { editable: own, defInfo: own ? `config.toml's [toolsets.${id}]` : `recipes/toolsets.toml's [${id}]` }),
+      groups: toolsetGroups(d || {}, { id, editable: own }),
       add: own ? addScript : null,
       save: async (files) => {
-        await api(`/toolsets/${encodeURIComponent(id)}`, { method: "PUT", local: true, quiet: true, body: { ...tsSave(files), new: false } });
+        await api(`/toolsets/${encodeURIComponent(id)}`, { method: "PUT", local: true, quiet: true, body: { ...tsSave(files, id), new: false } });
         toast(`${id} saved. Review it before it's built on this computer.`);
         route();
       },
@@ -186,6 +187,8 @@ export async function viewToolsets(id = "", sub = "") {
       try { if (await presetDialog(live, pb.dataset.tspreset)) route(); } catch (err) { toast(err.message, true); }
       return;
     }
+    const c = ev.target.closest("[data-tscopy]");
+    if (c) { await copyText(c.dataset.tscopy, `${c.dataset.tscopy} copied`); return; }
     const b = ev.target.closest("[data-tsreview]");
     if (!b) return;
     try { await tsReview(d); } catch (err) { toast(err.message, true); }
@@ -258,6 +261,7 @@ function reviewHtml(d) {
     <span>not built on this computer until it's reviewed</span>${warnTip(`Its scripts run on this computer as ${esc(state.info.user || "its user")} when an environment here has it.`)}
     <span class="spacer"></span>${btn("Review…", { tsreview: d.id }, "primary")}</div>`;
 }
+const tsIdBtn = (id) => `<button type="button" class="tid" data-tscopy="${esc(id)}" title="Its short name: copy">${esc(id)}</button>`;
 function tsDetailHtml(t, d, envs, list, tab) {
   const own = !!t.custom;
   const acts = own ? menu([
@@ -268,7 +272,7 @@ function tsDetailHtml(t, d, envs, list, tab) {
   const tabs = t.error ? [["files", "Files"]] : [["files", "Files"], ["overview", "Overview"]];
   const tabsHtml = `<div class="bptabs">${tabs.map(([k, l]) => `<a href="${tsLink(t.id, k === "files" ? "" : k)}" class="${k === tab ? "on" : ""}">${l}</a>`).join("")}</div>`;
   if (t.error) {
-    return `${tsHead(esc(t.id), "this computer's · can't be used", acts)}<div class="bpinfo">${reviewHtml({ ...d, id: t.id, error: t.error, entry: null })}</div>
+    return `${tsHead(tsIdBtn(t.id), "this computer's · can't be used", acts)}<div class="bpinfo">${reviewHtml({ ...d, id: t.id, error: t.error, entry: null })}</div>
       ${tabsHtml}<div class="bpbody fill" id="tsbody"></div>`;
   }
   const usedBy = envs.filter((x) => [].concat(x.toolsets || []).some((s) => s.split("=")[0] === t.id));
@@ -277,7 +281,7 @@ function tsDetailHtml(t, d, envs, list, tab) {
     t.default_version ? `version ${t.default_version}${t.offered?.length > 1 ? ` (of ${t.offered.length})` : ""}` : "",
     t.size || "", d.device ? `runs devices (${d.device.driver}@${d.device.contract})` : ""].filter(Boolean);
   const entry = d.entry || {};
-  return `${tsHead(esc(t.label), `<span class="mono">${esc(t.id)}</span> · ${esc(t.group || "")} · ${own ? "this computer's" : "built in"}`, acts)}
+  return `${tsHead(`<span class="tshlabel" title="${esc(t.label)}">${esc(t.label)}</span> ${tsIdBtn(t.id)}`, `${esc(t.group || "")} · ${own ? "this computer's" : "built in"}`, acts)}
     <div class="bpinfo">${entry.note ? `${esc(entry.note)} <span class="muted">· </span>` : ""}<span class="muted">${esc(facts.join(" · "))}
       · in ${usedBy.length ? usedBy.slice(0, 4).map((x) => `<a href="#/environments/${encodeURIComponent(x.name)}">${esc(x.name)}</a>`).join(", ")
         + (usedBy.length > 4 ? ` <span title="${esc(usedBy.slice(4).map((x) => x.name).join(", "))}">+${usedBy.length - 4}</span>` : "") : "no environment here"}</span>
@@ -330,7 +334,7 @@ async function tsReview(d) {
   if (!d?.digest) return;
   const f = await dialog(`Review ${d.id}`, `<p class="tsrisk">${badge("runs here", "warn")} Its scripts run on this computer as <b>${esc(state.info.user || "its user")}</b>,
       with that user's files and access, whenever an environment here has this toolset. Accept it only when everything below is as it should be.</p>
-    <h4 class="tsrevh">Definition</h4><pre class="tscode" data-lang="toml">${esc(d.toml)}</pre>
+    <h4 class="tsrevh">Definition</h4><pre class="tscode" data-lang="toml">${esc(tsText(d, d.id, true))}</pre>
     ${(d.scripts || []).map((s) => `<h4 class="tsrevh mono">${esc(s.name)}</h4><pre class="tscode" data-lang="${langOf(s.name)}">${esc(s.text)}</pre>`).join("")
       || '<p class="muted">No scripts: its tools come from packages.</p>'}`,
   { submit: "Accept", wide: true, cls: "tsreviewdlg" });
@@ -352,15 +356,17 @@ const addScript = {
     return { name, text: name.endsWith(".ps1") ? "# Installs it into C:\\tools\\<id>, as the administrator.\n" : "#!/bin/sh\nset -eu\n" };
   },
 };
-// A toolset as two groups: its definition, its scripts.
-function toolsetGroups(d, { editable, defInfo, added = false }) {
+// A toolset as two groups: its definition, its scripts. The definition is a table of a bigger file,
+// shown with its headings as they are there; edited, its own heading (its short name) stays as it is.
+function toolsetGroups(d, { id, editable, added = false }) {
   const ro = editable ? "" : "built in: read-only (Copy… to change it)";
   return [
-    { label: "Definition", files: [{ name: "toolset.toml", text: d.toml || "", editable, added, info: [defInfo, ro].filter(Boolean).join(" · ") }] },
+    { label: "Definition", files: [{ name: tsFile(editable), text: editable ? tomlUnder(d.toml || "", tsTable(id, true)) : tsText(d, id, false),
+      head: editable ? `[${tsTable(id, true)}]` : "", editable, added, info: ["this toolset's part", ro].filter(Boolean).join(" · ") }] },
     { label: "Scripts", empty: "None: packages only.", files: (d.scripts || []).map((x) => ({ name: x.name, text: x.text, editable, added, removable: added, info: ro })) },
   ];
 }
-const tsSave = (files) => ({ toml: files[0].text, scripts: Object.fromEntries(files.slice(1).filter((f) => f.changed).map((f) => [f.name, f.text])) });
+const tsSave = (files, id) => ({ toml: tomlOut(files[0].text, tsTable(id, true)), scripts: Object.fromEntries(files.slice(1).filter((f) => f.changed).map((f) => [f.name, f.text])) });
 
 // ---- a new one, or a copy -----------------------------------------------------------------------
 
@@ -374,7 +380,7 @@ conda = ["mytool"]
 check = "mytool --version"
 
 # An installer instead, where there are no packages: script = "x.sh" (added beside),
-# with version, url and sha256. A Windows VM's: [windows] with script = "x.ps1".
+# with version, url and sha256. A Windows VM's: [toolsets.mytool.windows] with script = "x.ps1".
 `;
 const ID_PATTERN = "[a-z0-9][a-z0-9\\-]{0,31}";
 async function tsEditor(list, id) {
@@ -400,23 +406,33 @@ async function tsEditor(list, id) {
   const back = id ? tsLink(id) : tsLink();
   pane.innerHTML = `${tsHead(id ? `Copy ${esc(d.label)}` : "New toolset", "a toolset of this computer's own",
     `${infoTip("The keys are recipes/toolsets.toml's (its header lists them). Saved, it's checked, then reviewed before it's built on this computer: its scripts run here as this computer's user.")}${btn("Cancel", { href: back })}`, back)}
-    <div class="bpinfo"><label class="tsidrow"><span>Id</span><input class="text mono" name="tsid" value="${esc(newId)}" pattern="${ID_PATTERN}" required autocomplete="off" spellcheck="false" placeholder="mytool">
+    <div class="bpinfo"><label class="tsidrow"><span>Short name</span><input class="text mono" name="tsid" value="${esc(newId)}" pattern="${ID_PATTERN}" required autocomplete="off" spellcheck="false" placeholder="mytool">
       <small class="muted">lower-case letters, digits and -</small></label></div>
     <div class="bpbody fill" id="tsbody"></div>`;
   const idIn = pane.querySelector("[name=tsid]");
   const def = { toml, scripts };
-  filesEditor(pane.querySelector("#tsbody"), {
-    groups: toolsetGroups(def, { editable: true, added: true, defInfo: "config.toml's [toolsets.<id>]" }), add: addScript, creating: true,
+  let named = newId || "mytool";             // the name its headings have
+  const fv = await filesEditor(pane.querySelector("#tsbody"), {
+    groups: toolsetGroups(def, { id: named, editable: true, added: true }), add: addScript, creating: true,
     save: async (files) => {
       const tid = idIn.value.trim();
-      if (!new RegExp(`^${ID_PATTERN}$`).test(tid)) { idIn.focus(); throw new Error("Its id: lower-case letters, digits and -."); }
-      if (taken.has(tid)) { idIn.focus(); throw new Error(`There's already a toolset ${tid}: give this one another id.`); }
-      await api(`/toolsets/${encodeURIComponent(tid)}`, { method: "PUT", local: true, quiet: true, body: { ...tsSave(files), new: true } });
+      if (!new RegExp(`^${ID_PATTERN}$`).test(tid)) { idIn.focus(); throw new Error("Its short name: lower-case letters, digits and -."); }
+      if (taken.has(tid)) { idIn.focus(); throw new Error(`There's already a toolset ${tid}: give this one another short name.`); }
+      await api(`/toolsets/${encodeURIComponent(tid)}`, { method: "PUT", local: true, quiet: true, body: { ...tsSave(files, named), new: true } });
       leaveOk();
       toast(`${tid} saved. Review it before it's built on this computer.`);
       location.hash = tsLink(tid);
     },
   });
+  const rename = () => {
+    const to = idIn.value.trim(), f = fv.files[0];
+    if (to === named || !new RegExp(`^${ID_PATTERN}$`).test(to)) return;
+    fv.setText(f.name, fv.textOf(f).split(`[${tsTable(named, true)}.`).join(`[${tsTable(to, true)}.`));
+    named = to;
+    fv.setHead(f, `[${tsTable(to, true)}]`);
+  };
+  idIn.addEventListener("input", rename);
+  rename();                                  // typed while the editor loaded
 }
 export async function viewNewToolset() {
   if (state.where) { location.replace("#/newtoolset"); return; }

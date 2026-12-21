@@ -44,6 +44,7 @@ ALIASES = {
     "curl": {"apt": "curl ca-certificates"},
     "wget": {"apt": "wget ca-certificates"},
     "npm": {"pacman": "npm"},
+    "xz": {"apt": "xz-utils"},
 }
 
 CACHE_VARS = {"CCACHE_DIR": "ccache", "npm_config_cache": "npm", "CARGO_HOME": "cargo", "PIP_CACHE_DIR": "pip",

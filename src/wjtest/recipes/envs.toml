@@ -33,6 +33,13 @@ toolsets = ["git", "rust"]
 description = "Git, a JDK and Maven"
 toolsets = ["git", "java"]
 
+# ---- a bit of everything ------------------------------------------------------------------------
+
+[toolbox]
+description = "For experiments on Linux: common build tools, languages with their package managers, gdb and strace"
+toolsets = ["c", "cmake", "ninja", "meson", "autotools", "pkg-config", "git", "python", "uv", "pipx", "node", "go", "rust", "debug"]
+packages = ["curl", "wget", "jq", "zip", "unzip", "xz", "patch", "file"]
+
 # ---- C and C++ ---------------------------------------------------------------------------------
 
 [c-cmake]

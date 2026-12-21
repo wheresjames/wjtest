@@ -52,9 +52,10 @@ export async function viewStart(mode, arg) {
   const here = Promise.all([api("/targets").catch(() => ({ vms: [] })), api("/containers").catch(() => ({ targets: [] }))]);
   const otherLab = Object.fromEntries(hubComputers().filter((w) => w !== state.where && labSeen.per[w] !== null).map((w) => [w,
     Promise.all([api("/targets", { where: w }).catch(() => null), api("/containers", { where: w }).catch(() => null)]).then(([t, c]) => ({ w, t, c }))]));
-  const [recs, envl, combos, places] = await Promise.all([api("/recipes", { where: "" }).catch(() => []), state.where ? [] : api("/envs", { local: true }).catch(() => []),
+  const [recs, envl, combos, places, tools] = await Promise.all([api("/recipes", { where: "" }).catch(() => []), state.where ? [] : api("/envs", { local: true }).catch(() => []),
     state.where ? [] : api("/envs/combinations", { local: true, quiet: true }).catch(() => []),
-    state.where ? [] : api("/env-places", { local: true, quiet: true }).catch(() => []), startSide(sel, tab)]);
+    state.where ? [] : api("/env-places", { local: true, quiet: true }).catch(() => []),
+    state.where ? [] : api("/toolsets", { local: true, quiet: true }).catch(() => []), startSide(sel, tab)]);
   const recipe = mode === "recipe" ? recs.find((x) => x.name === arg) : null;
   const manualRecipe = recipe?.action ? recipe : null;
   // An example: its recipe in the form, on its targets that have been tried (those this computer
@@ -129,6 +130,7 @@ export async function viewStart(mode, arg) {
   startData.envs = envl || [];
   startData.combos = combos || [];
   startData.places = places || [];
+  startData.tools = tools || [];
   // An example's targets: those this computer has (its machine, its Docker target).
   if (example) on = on.filter((s) => { const p = pickOf(s, startData.lab), L = p && startData.lab.find((x) => x.w === p.where);
     return !!L && (p.kind === "docker" ? L.conts.some((c) => c.target === p.machine) : L.vms.some((v) => v.guest === p.machine)); });
@@ -467,9 +469,9 @@ export async function viewStart(mode, arg) {
     const L = startData.lab.find((x) => x.w === p.where);
     const there = p.kind === "vm" ? L?.vms.some((v) => v.guest === p.machine) : L?.conts.some((x) => x.target === p.machine);
     if (!there) return `no ${p.kind === "vm" ? "machine" : "Docker target"} ${p.machine}${p.where ? ` on ${p.where}` : ""}`;
-    const known = new Set((startData.envs || []).map((e) => e.name));
-    const missing = p.env ? p.env.split(/[+@]/).filter((n) => !known.has(n)) : [];
-    if (missing.length) return `no environment ${missing.join(", ")} on this computer`;
+    const known = new Set([...(startData.envs || []), ...(startData.tools || [])].map((e) => e.name || e.id));
+    const missing = p.env ? p.env.split(/[+@]/).map((n) => n.replace(/^tool:/, "").split("=")[0]).filter((n) => !known.has(n)) : [];
+    if (missing.length) return `no environment or tool ${missing.join(", ")} on this computer`;
     if (p.env && (state.where || (p.kind === "docker" && p.where))) return "environments go on this computer's Docker, and on any computer's VMs from this computer's Start";
     if (p.env) (startState.extraEnv[`${p.kind}:${p.where}/${p.machine}`] ||= []).push(p.env);
     if (!startState.picks.some((x) => pickKey(x) === pickKey(p))) startState.picks.push(p);

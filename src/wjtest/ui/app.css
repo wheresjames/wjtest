@@ -2416,7 +2416,7 @@ dialog.dlg.envdlg { height: min(800px, calc(100vh - 32px)); max-height: none; }
 dialog.dlg.envdlg form { height: 100%; box-sizing: border-box; }
 .envdlg .dlgbody { flex: 1; min-height: 0; overflow-y: auto; }
 .envdlg .dlgbody > * { flex: none; }
-.envdlg .dlgbody > .envpick { flex: 1 0 400px; display: flex; min-height: 0; }
+.envdlg .dlgbody > .envpick { flex: 1 0 440px; display: flex; min-height: 0; }
 .envpick > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .envpick > div > * { flex: none; }
 .envpick .tchosen { height: 66px; min-height: 0; overflow-y: auto; align-content: flex-start; align-items: flex-start; }
@@ -2916,6 +2916,51 @@ input.aever { width: 100%; max-width: 160px; font: inherit; font-size: 12.5px; p
 .tchip select.tpvermenu { min-height: 0; padding: 0 4px; font-size: 12px; margin-left: 6px; max-width: 140px; }
 /* Add an environment in steps (as Start): Keep under the versions. */
 .aepage .aekeep { margin-top: 12px; }
+/* Add an environment to an image or VM: a list of what it installs, a line each. */
+.pepage .atiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.pepage .atiles + .tbar, .aepick + .afields { margin-top: 12px; }
+/* What's added as one name, above the steps' pages: the machine after it isn't edited. */
+.pefull { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0 0 12px; }
+.pefull > label { font-weight: 600; font-size: 13px; }
+.pefullbox { flex: 1 1 260px; min-width: 0; display: flex; align-items: center; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--code); font-size: 15px; }
+.pefullbox:focus-within { border-color: var(--accent); }
+.pefullbox input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); padding: 9px 0; font: 600 15px var(--mono, ui-monospace, monospace); }
+.pefullbox input::placeholder { font-weight: 400; }
+.pefullbox > .muted { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.pefullpk { font-size: 12.5px; }
+.pefullpk:empty { display: none; }
+.penames { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.penames .afld[hidden] { display: none; }
+.envdel { display: contents; }
+.penames .afld:nth-child(3) { grid-column: 1 / -1; }
+@media (max-width: 700px) { .pepage .stmsgline { flex-wrap: wrap; } .pepage .stchips { flex-basis: 100%; } }
+.petool + .petool { margin-top: 4px; }
+/* Environments picked (a square mark: several can be), beside them the layers they make. */
+.envrows.multi .bpradio { border-radius: 4px; }
+.pepicks.two { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
+.pelayers { display: flex; flex-direction: column; gap: 6px; }
+.pelayer { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13.5px; text-align: left; }
+.pelayer strong { min-width: 0; overflow-wrap: anywhere; }
+.pelayer.merged { border-bottom-style: dashed; }
+.pelayer.pebase { background: var(--code); color: var(--muted); }
+button.pelayer.peown { border-style: dashed; color: var(--accent); font-weight: 500; }
+.pelayer .peico { min-height: 0; padding: 0 6px; line-height: 20px; background: none; border: 0; color: var(--muted); }
+.pelayer .peico:hover:not(:disabled) { color: var(--text); }
+.pelayer .pemerge { flex-basis: 100%; font-size: 12.5px; color: var(--muted); }
+.pestep { white-space: nowrap; }
+/* A toolset's short name, as it's typed in names. */
+.tid { display: inline-block; font: 600 11.5px/17px var(--mono, ui-monospace, monospace); color: var(--accent); padding: 0 6px; border-radius: 5px; vertical-align: 1px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 8%, transparent); white-space: nowrap; }
+.tname .tid { margin-left: 4px; }
+.bpitemhead .tid { flex: none; max-width: 60%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; }
+button.tid { min-height: 0; font-size: 13px; line-height: 20px; cursor: pointer; }
+.tsshell h1:has(.tshlabel) { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tshlabel, .tshlabel ~ small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tshlabel ~ small { flex-shrink: 4; }
+h1 > .tid { flex: none; }
+button.tid:hover { border-color: var(--accent); }
+@media (max-width: 800px) { .pepicks.two { grid-template-columns: 1fr; } }
+.addenv { text-decoration: none; }
 /* An Android version installed already: a mark, not a checkbox; Installed and Remove on its right. */
 .trow.aeinst { cursor: default; }
 .trow.aeinst:hover { background: none; }
@@ -3007,7 +3052,7 @@ body.lib { --libh: 41px; }
 .tsshell .bpitemhead .badge { font-size: 11px; line-height: 17px; padding: 0 6px; flex: none; }
 .tsshell .bpitemmeta { flex-wrap: nowrap; min-width: 0; }
 .tsshell .bpitemmeta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tsshell .bpitemmeta .mono { flex: none; max-width: 55%; }
+.tsshell .bpitemmeta > .spacer, .tsshell .bpitemmeta > .tsdev, .tsshell .bpitemmeta > .badge { flex-shrink: 0; }
 .tsdev { flex: none; font-size: 10.5px; font-weight: 600; letter-spacing: .02em; padding: 0 6px; line-height: 17px; border-radius: 999px;
   color: var(--accent); background: var(--accent-soft); }
 .tsdev.big { font: 12.5px var(--mono); padding: 1px 8px; }
@@ -3040,6 +3085,8 @@ table.tspresets td { padding: 6px 14px 6px 0; vertical-align: top; border-bottom
 .tscmd code, .tsshell .bpbody > code { word-break: break-all; }
 pre.tscode { margin: 0; padding: 10px 12px; font: 12.5px/1.5 var(--mono); background: var(--code); overflow-x: auto; max-height: 520px; }
 /* Its files: the definition and the scripts in a list beside the editor (as a blueprint's). */
+.fvhead { font-size: 13px; line-height: 1.45; padding: 4px 10px; color: var(--muted); background: var(--code); border: 1px solid var(--line); border-bottom: 0; border-radius: 6px 6px 0 0; margin-bottom: -8px; }
+.fvhead:not([hidden]) + #bpeditor .CodeMirror { border-radius: 0 0 6px 6px; }
 .fvnone { font-size: 12.5px; padding: 3px 8px; }
 .tsidrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; font-size: 13px; }
 .tsidrow > span { font-weight: 600; }

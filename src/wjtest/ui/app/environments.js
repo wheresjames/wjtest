@@ -5,14 +5,14 @@ import { badge, btn, help, holdBtn } from "./screentools.js";
 import { menuSep } from "./views.js";
 import { menu } from "./hardware.js";
 import { envKind, envOsIcos, sico } from "./machines.js";
-import { aliasCell, buildEnv, envNameFor, envRef, envState, placeName } from "./docker.js";
+import { aliasCell, envRef, envState, placeName } from "./docker.js";
 import { route, routeLeft, routeNow } from "./routing.js";
-import { filesEditor } from "./fileview.js";
+import { filesEditor, tsFile, tsText } from "./fileview.js";
 import { dialog, field } from "./workbench.js";
 import { refreshSoon } from "./theme.js";
 import { bpNarrow, bpResizer } from "./blueprints.js";
 import { sizeTxt } from "./disks.js";
-import { newToolPicker, PK_LIST, toolPickerHtml, TP_FAMILIES, TP_VERSION, tpAsked, tpChosen, tpExtra, tpMsys2Why, tpNeedsMsys2, tpPackages, tpTogether, tpWhy, VM_SYSTEMS, wireToolPicker } from "./toolpicker.js";
+import { newToolPicker, toolPickerHtml, TP_FAMILIES, TP_VERSION, tpAsked, tpLoad, tpMsys2Why, tpNeedsMsys2, tpPackages, tpTogether, tpWhy, VM_SYSTEMS, wireToolPicker } from "./toolpicker.js";
 
 // The Environments page (this computer's [envs]), laid out as Blueprints is: the list in a
 // sidebar, the one chosen on the right with its tools and the Docker images and VMs it's on (its
@@ -151,7 +151,7 @@ const tomlKey = (k) => (/^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k));
 const tomlVal = (v) => (Array.isArray(v) ? `[${v.map(tomlVal).join(", ")}]` : v && typeof v === "object"
   ? `{ ${Object.entries(v).map(([k, w]) => `${tomlKey(k)} = ${tomlVal(w)}`).join(", ")} }` : JSON.stringify(v));
 // An environment's file from its parts (as the Tools tab changes them), in envs.FILE_KEYS' order.
-function envFileOf(f) {
+export function envFileOf(f) {
   const out = [];
   if (f.description) out.push(`description = ${tomlVal(f.description)}`);
   if (f.base) out.push(`base = ${tomlVal(f.base)}`);
@@ -197,7 +197,7 @@ async function envGroups(x, { list, catalog, editable, text }) {
     if (!d) return;
     const ro = `toolset ${id}'s: read-only here`;
     groups.push({ label: `Toolset <a href="#/toolsets/${encodeURIComponent(id)}">${esc(id)}</a>${by ? ` <span class="bpnote" title="brought by ${esc(by)}">with ${esc(by)}</span>` : ""}`,
-      files: [{ name: "toolset.toml", text: d.toml || "", info: ro }, ...(d.scripts || []).map((f) => ({ name: f.name, text: f.text, info: ro }))] });
+      files: [{ name: tsFile(d.custom), text: tsText(d, id, d.custom), info: ro }, ...(d.scripts || []).map((f) => ({ name: f.name, text: f.text, info: ro }))] });
   });
   return groups;
 }
@@ -241,7 +241,7 @@ function envDetail(pane, x, ctx) {
   const sys = envSystems(x, ctx.catalog);
   pane.innerHTML = `${envHead(esc(x.name), (x.builtin ? "built in · " : "") + (x.on.length ? `on ${x.on.length} ${x.on.length === 1 ? "image or VM" : "images and VMs"}` : (x.built_at || []).length ? `built on ${x.built_at.length} by runs, not put anywhere` : "not on anything yet"), acts)}
     <div class="bpinfo">${x.description ? `${esc(x.description)} <span class="muted">· </span>` : ""}<span class="muted">${sys.length ? `goes on ${esc(sys.join(", "))}` : "its tools can't be together on any system"}</span>
-      ${x.base ? `<div>Built on ${envBaseHtml(x.base)} <span class="muted">· its tools are there already: this one's layer goes on that one's</span></div>` : ""}
+      ${x.base ? `<div>Built on ${envBaseHtml(x.base, ctx.list)} <span class="muted">· its tools are there already: this one's layer goes on that one's</span></div>` : ""}
       ${(() => { const on = ctx.list.filter((y) => envBaseNames(y.base).includes(x.name)); return on.length ? `<div class="muted">Built on it: ${on.map((y) => `<a href="${envLink(y.name)}">${esc(y.name)}</a>`).join(", ")}</div>` : ""; })()}
       ${x.problem ? `<div>${badge("problem", "bad")} <span class="muted">${esc(x.problem)}</span></div>` : ""}</div>
     <div class="bptabs" role="tablist">${ENV_TABS.map(([k, l]) => `<a href="javascript:void 0" role="tab" data-envtab="${k}" class="${k === envTab ? "on" : ""}">${l}</a>`).join("")}</div>
@@ -307,13 +307,8 @@ async function envToolsTab(body, x, { catalog, editable, saveIt }) {
       <div class="row bpfoot"><span class="bpstat envstat" role="status"></span><div class="spacer"></div>${btn("Save", { envsave: "1" }, "primary")}</div></div>`;
   const box = body.querySelector(".envpick"), stat = body.querySelector(".envstat");
   const ps = newToolPicker(() => draw());
-  Object.assign(ps, { any: true, catalog, chosen: new Set(toolIds(f.toolsets)),
-    pins: Object.fromEntries([].concat(f.toolsets).filter((t) => t.includes("=")).map((t) => [t.split("=")[0], t.slice(t.indexOf("=") + 1)])) });
-  const pk = f.packages;
-  ps.lists = Array.isArray(pk) ? { "": pk.join(" ") } : Object.fromEntries(Object.entries(pk).map(([k, l]) => [k === "all" || k === "*" ? "" : k, [].concat(l).join(" ")]));
-  ps.noneFor = Array.isArray(pk) ? [] : Object.keys(pk).filter((k) => !pk[k].length);
-  ps.listFor = "";
-  ps.extra = ps.lists[""] || "";
+  Object.assign(ps, { any: true, catalog });
+  tpLoad(ps, f);
   // Each change: its file written again from these, and what can't be together said.
   const write = () => {
     const toolsets = tpAsked(ps).filter((id) => catalog.some((t) => t.id === id.split("=")[0]));
@@ -376,10 +371,13 @@ async function envRename(x, list) {
   await api(`/envs/${encodeURIComponent(x.name)}/rename`, { method: "POST", body: { name: to } });
   location.hash = envLink(to);
 }
-// What an environment is built on: a+b merged, a@b each on the next.
-const envBaseNames = (base) => String(base || "").split(/[+@]/).filter(Boolean);
-const envBaseHtml = (base) => String(base).split(/([+@])/).map((t) => (t === "+" || t === "@" ? `<span class="muted">${t}</span>`
-  : `<a href="${envLink(t)}">${esc(t)}</a>`)).join("");
+// What an environment is built on: a+b merged, a@b each on the next; its parts are environments
+// and tools: a tool by its short name where no environment has it, tool:<name>, or with a version.
+export const envBaseNames = (base) => String(base || "").split(/[+@]/).filter(Boolean);
+export const envToolOf = (item, list) => (item.startsWith("tool:") || item.includes("=") || !list.some((x) => x.name === item)
+  ? item.replace(/^tool:/, "").split("=")[0] : "");
+const envBaseHtml = (base, list) => String(base).split(/([+@])/).map((t) => (t === "+" || t === "@" ? `<span class="muted">${t}</span>`
+  : `<a href="${envToolOf(t, list) ? `#/toolsets/${encodeURIComponent(envToolOf(t, list))}` : envLink(t)}">${esc(t)}</a>`)).join("");
 // Why an environment's tools or packages can't go on a place's system ("": they can).
 export function envWhyNot(x, catalog, { family, distro }) {
   const bad = [].concat(x.toolsets || []).map((id) => catalog.find((t) => t.id === id.split("=")[0])).filter((t) => t && tpWhy({ family, distro }, t));
@@ -391,91 +389,58 @@ export function envWhyNot(x, catalog, { family, distro }) {
   if (family === "macos" && (Array.isArray(pk) ? pk.length : !(pk.macos || []).length && ((pk.all || []).length || (pk["*"] || []).length))) return "its packages are Linux's";
   return "";
 }
-// An environment made (x null; on: where it's put too) or changed. It isn't for one system: without `on`,
-// every tool is there to choose.
-export async function envDialog(x, { list, catalog, places, on = "", copyOf = null }) {
-    const src = x || copyOf;
-    let ps, typed = !!src;
-    const al = await api("/aliases").catch(() => ({}));
-    const taken = new Set([...Object.keys(al.aliases || {}), ...Object.keys(al.layers || {}), ...list.map((y) => y.name)]);
-    const f = await dialog(x ? `Edit ${x.name}` : copyOf ? `Copy ${copyOf.name}` : on ? `New environment on ${placeName(on)}` : "New environment", `${field("Environment", `<input name="n" class="text" value="${esc(x ? x.name : copyOf ? `${copyOf.name}-custom` : "")}" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" required autocomplete="off" placeholder="named from its tools">`,
-      "say what's in it, such as git-python")}
-${field("Built on", `<input name="base" class="text" list="envbases" value="${esc(src?.base || "")}" autocomplete="off" spellcheck="false"
-        pattern="[a-z0-9][a-z0-9_\\-]{0,47}([+@][a-z0-9][a-z0-9_\\-]{0,47}(=[^\\s+@\\/=]+)?)*" placeholder="nothing: the machine's own setup">
-      <datalist id="envbases">${list.filter((y) => y.name !== x?.name).map((y) => `<option value="${esc(y.name)}">`).join("")}</datalist>`,
-      "another environment its layer goes on, whose tools are there already: <span class=\"mono\">a</span>, <span class=\"mono\">a+b</span> (merged), <span class=\"mono\">a@b</span> (a on b) or <span class=\"mono\">a+cmake=3.31.*</span> (a with that version of a tool)")}
+// Edit environment…: an environment's name, tools and what it's built on. It isn't for one
+// system: every tool is there to choose.
+export async function envDialog(x, { list, catalog, places }) {
+  const al = await api("/aliases").catch(() => ({}));
+  const taken = new Set([...Object.keys(al.aliases || {}), ...Object.keys(al.layers || {}), ...list.map((y) => y.name)]);
+  const ps = newToolPicker(() => {});
+  const f = await dialog(`Edit ${x.name}`, `${field("Environment", `<input name="n" class="text" value="${esc(x.name)}" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" required autocomplete="off">`,
+    "say what's in it, such as git-python")}
+${field("Built on", `<input name="base" class="text" list="envbases" value="${esc(x.base || "")}" autocomplete="off" spellcheck="false"
+        pattern="(tool:)?[a-z0-9][a-z0-9_\\-]{0,47}(=[^\\s+@\\/=]+)?([+@](tool:)?[a-z0-9][a-z0-9_\\-]{0,47}(=[^\\s+@\\/=]+)?)*" placeholder="nothing: the machine's own setup">
+      <datalist id="envbases">${list.filter((y) => y.name !== x.name).map((y) => `<option value="${esc(y.name)}">`).join("")}</datalist>`,
+    "another environment its layer goes on, whose tools are there already: <span class=\"mono\">a</span>, <span class=\"mono\">a+b</span> (merged), <span class=\"mono\">a@b</span> (a on b) or <span class=\"mono\">a+cmake=3.31.*</span> (a with that version of a tool)")}
 <div class="envpick"></div>
-      ${x ? '<p class="muted">The next time it\'s used, a layer with these tools is built.</p>' : !on ? "" : '<label class="opt"><input type="checkbox" name="build" checked> Build it now</label>'}`, { submit: x ? "Save" : "Make it", wide: true, cls: "envdlg", onOpen: async (dlg) => {
-      const box = dlg.querySelector(".envpick");
-      const nameIn = dlg.querySelector("[name=n]");
-      nameIn.addEventListener("input", () => { typed = !!nameIn.value; });
-      const draw = () => {
-        // Named from what's chosen until a name is typed.
-        if (!typed) nameIn.value = ps.chosen.size ? envNameFor(tpChosen(ps), taken) : tpExtra(ps).length ? envNameFor(tpExtra(ps), taken) : "";
-        const root = document.createElement("div");       // a new one: the old one's events go with it
-        root.innerHTML = toolPickerHtml(ps);
-        box.replaceChildren(root);
-        wireToolPicker(root, ps);
-        check();
-      };
-      // What can't be had together, or where it is already: said at once, and it can't be saved.
-      const ok = dlg.querySelector("[type=submit], button.primary");
-      const check = () => {
-        const req = { toolsets: tpAsked(ps), packages: tpPackages(ps) };
-        const no = tpTogether(ps) || tpMsys2Why(req.toolsets, req.packages)
-          || (x ? x.on.map((o) => places.find((p) => p.value === o.target)).filter((p) => p && !envWhyNot(x, catalog, p) && envWhyNot(req, catalog, p))
-            .map((p) => `It's on ${p.name}. ${envWhyNot(req, catalog, p)}.`)[0] : "") || "";
-        const el = box.querySelector(".tpno");
-        if (el) el.innerHTML = no ? `${badge("problem", "bad")} ${esc(no)}` : "";
-        if (ok) ok.disabled = !!no;
-      };
-      ps = newToolPicker(draw);
-      ps.any = !on;
-      ps.check = check;
-      ps.catalog = catalog;
-      ps.chosen = new Set(src ? [].concat(src.toolsets).map((t) => t.split("=")[0]) : []);
-      ps.pins = Object.fromEntries((src ? [].concat(src.toolsets) : []).filter((t) => t.includes("=")).map((t) => [t.split("=")[0], t.slice(t.indexOf("=") + 1)]));
-      // Other packages, a list per package family: "" is for every one without its own.
-      const pk = src ? src.packages : [];
-      ps.lists = Array.isArray(pk) ? { "": pk.join(" ") } : Object.fromEntries(Object.entries(pk).map(([f, l]) => [f === "all" || f === "*" ? "" : f, [].concat(l).join(" ")]));
-      ps.noneFor = Array.isArray(pk) ? [] : Object.keys(pk).filter((f) => !pk[f].length);     // an empty list: none there
-      ps.listFor = "";
-      ps.extra = ps.lists[""] || "";
-      const fit = (t) => {
-        const p = places.find((y) => y.value === t) || places[0];
-        Object.assign(ps, { family: p?.family || "", distro: p?.distro || "" });
-        // Other packages: Windows' list there, Linux's elsewhere.
-        const f = PK_LIST[ps.family] || (Object.values(PK_LIST).includes(ps.listFor) ? "" : ps.listFor);
-        if (f !== ps.listFor) {
-          ps.lists[ps.listFor] = ps.extra;
-          ps.listFor = f;
-          ps.extra = ps.lists[f] || "";
-        }
-        draw();
-      };
-      if (on) fit(on);
-      else draw();
-    } });
-    if (!f) return;
-    const name = f.n.trim();
-    if (!x && taken.has(name)) throw new Error(`The name ${name} is already taken. Choose another name.`);
-    const toolsets = tpAsked(ps).filter((id) => catalog.some((t) => t.id === id.split("=")[0]));
-    const badVer = Object.entries(ps.pins || {}).find(([id, v]) => ps.chosen.has(id) && v && !TP_VERSION.test(v));
-    if (badVer) throw new Error(`${badVer[0]}: "${badVer[1]}" isn't a version (4.4.2, or 4.4.* for the newest 4.4)`);
-    const packages = tpPackages(ps);
-    const base = (f.base || "").trim();
-    if (x && envBaseNames(base).includes(x.name)) throw new Error(`${x.name} can't be built on itself.`);
-    if (!base && !toolsets.length && !(Array.isArray(packages) ? packages : Object.values(packages).flat()).length) throw new Error("Choose at least one tool or package.");
-    tpNeedsMsys2(toolsets, packages);
-    const at = !x && places.find((p) => p.value === on), no = at ? envWhyNot({ toolsets, packages }, catalog, at) : "";
-    if (no) throw new Error(`It can't go on ${at.name}: ${no}.`);
-    if (x && name !== x.name) await api(`/envs/${encodeURIComponent(x.name)}/rename`, { method: "POST", body: { name } });
-    await api(`/envs/${encodeURIComponent(name)}`, { method: "PUT", body: { toolsets, packages, base } });
-    if (on) {
-      await api(`/envs/${encodeURIComponent(name)}/places`, { method: "POST", body: { target: on } });
-      if (f.build) { await buildEnv(`${name}@${on}`); return; }
-    }
-    toast(x ? `${name} saved` : on ? `${name} made` : `${name} made. Next: put it on an image or VM.`);
-    if (!on && /^#\/environments(\/|$)/.test(location.hash) && location.hash !== envLink(name)) { location.hash = envLink(name); return; }
-    refreshSoon(0);
+      <p class="muted">The next time it's used, a layer with these tools is built.</p>`, { submit: "Save", wide: true, cls: "envdlg", onOpen: async (dlg) => {
+    const box = dlg.querySelector(".envpick");
+    const ok = dlg.querySelector("[type=submit], button.primary");
+    // What can't be had together, or where it is already: said at once, and it can't be saved.
+    const check = () => {
+      const req = { toolsets: tpAsked(ps), packages: tpPackages(ps) };
+      const no = tpTogether(ps) || tpMsys2Why(req.toolsets, req.packages)
+        || x.on.map((o) => places.find((p) => p.value === o.target)).filter((p) => p && !envWhyNot(x, catalog, p) && envWhyNot(req, catalog, p))
+          .map((p) => `It's on ${p.name}. ${envWhyNot(req, catalog, p)}.`)[0] || "";
+      const el = box.querySelector(".tpno");
+      if (el) el.innerHTML = no ? `${badge("problem", "bad")} ${esc(no)}` : "";
+      if (ok) ok.disabled = !!no;
+    };
+    const draw = () => {
+      const root = document.createElement("div");       // a new one: the old one's events go with it
+      root.innerHTML = toolPickerHtml(ps);
+      box.replaceChildren(root);
+      wireToolPicker(root, ps);
+      check();
+    };
+    Object.assign(ps, { any: true, catalog, check, onChange: draw });
+    tpLoad(ps, x);
+    draw();
+  } });
+  if (!f) return;
+  const name = f.n.trim();
+  const toolsets = tpAsked(ps).filter((id) => catalog.some((t) => t.id === id.split("=")[0]));
+  const badVer = Object.entries(ps.pins || {}).find(([id, v]) => ps.chosen.has(id) && v && !TP_VERSION.test(v));
+  if (badVer) throw new Error(`${badVer[0]}: "${badVer[1]}" isn't a version (4.4.2, or 4.4.* for the newest 4.4)`);
+  const packages = tpPackages(ps);
+  const base = (f.base || "").trim();
+  if (envBaseNames(base).includes(x.name)) throw new Error(`${x.name} can't be built on itself.`);
+  if (!base && !toolsets.length && !(Array.isArray(packages) ? packages : Object.values(packages).flat()).length) throw new Error("Choose at least one tool or package.");
+  tpNeedsMsys2(toolsets, packages);
+  if (name !== x.name) {
+    if (taken.has(name)) throw new Error(`The name ${name} is already taken. Choose another name.`);
+    await api(`/envs/${encodeURIComponent(x.name)}/rename`, { method: "POST", body: { name } });
+  }
+  await api(`/envs/${encodeURIComponent(name)}`, { method: "PUT", body: { toolsets, packages, base } });
+  toast(`${name} saved`);
+  refreshSoon(0);
 }

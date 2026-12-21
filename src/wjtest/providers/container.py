@@ -302,6 +302,11 @@ def toolset_lines(tp) -> list[str]:
         env["PATH"] = ":".join(tp.path) + ":$PATH"
     if env:
         out.append("ENV " + " ".join(f"{k}={v if k == 'PATH' else shlex.quote(v)}" for k, v in env.items()))
+    # A login shell (a terminal's, a run's) may set PATH itself (Debian's /etc/profile), without the
+    # image's: put back there. Added to the file, which a layer below may have; the first path last.
+    if tp.path:
+        lines = [f'case ":$PATH:" in *:{p}:*) ;; *) export PATH={p}:"$PATH" ;; esac' for p in reversed(tp.path)]
+        out.append("RUN printf '%s\\n' " + " ".join(shlex.quote(x) for x in lines) + " >> /etc/profile.d/wjtest-path.sh")
     for tid, line in tp.profile.items():
         out.append(f"RUN printf '%s\\n' {shlex.quote(line)} > /etc/profile.d/wjtest-{tid}.sh")
     if tp.checks:

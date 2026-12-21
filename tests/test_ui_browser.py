@@ -30,6 +30,13 @@ SERIAL = "R1ABC234XYZ"
 # A 2x2 PNG (red), for the image preview.
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8AARAwMIAoAN+wF+xDXQgMAAAAASUVORK5CYII=")
 
+def _tool(id_, label, requires=(), why=""):
+    return {"id": id_, "label": label, "group": "Tools", "requires": list(requires), "conflicts": [], "method": {"apt": "" if why else "packages"},
+            "by_family": {"apt": [id_]}, "why_not": {"apt": why} if why else {}, "distros": [], "offered": [], "licenses": {}}
+
+
+TOOLSETS = [_tool("git", "Git"), _tool("cmake", "CMake"), _tool("qt6", "Qt 6", ["cmake"]), _tool("msvc", "MSVC", why="Windows only")]
+
 PAGE = """<!DOCTYPE html><html><head><link rel="stylesheet" href="/ui/app.css"></head><body><main id="main"></main>
 <script type="module">
 window.__errs = [];
@@ -118,8 +125,50 @@ class Device:
         app.router.add_post("/api/v1/ui/ticket", self.answer({"ticket": "t"}))
         app.router.add_get("/api/v1/instances/m/a/clipboard", self.answer_with(lambda: self.clip_state))
         app.router.add_post("/api/v1/instances/m/a/clipboard/{do}", self.clipboard)
+        app.router.add_get("/api/v1/envs", self.answer_with(lambda: self.envs))
+        app.router.add_get("/api/v1/toolsets", self.answer(TOOLSETS))
+        app.router.add_get("/api/v1/toolsets/own", self.answer([]))
+        app.router.add_get("/api/v1/toolsets/{id}", self.toolset)
+        app.router.add_put("/api/v1/toolsets/{id}", self.env_asked)
+        app.router.add_get("/api/v1/env-places", self.answer([{"value": "vm:deb", "name": "deb", "kind": "vm", "family": "apt", "distro": "debian"}]))
+        app.router.add_get("/api/v1/aliases", self.answer({"aliases": {"taken": "deb"}, "layers": {}}))
+        app.router.add_get("/api/v1/envs/check", self.env_check)
+        app.router.add_post("/api/v1/envs/parse", self.answer({"toolsets": ["git", "cmake=3.31.*"], "packages": {"apt": ["jq"]}, "base": "",
+                                                               "description": "C", "vcpkg": ["fmt"]}))
+        app.router.add_put("/api/v1/envs/{name}", self.env_asked)
+        app.router.add_post("/api/v1/envs/{name}/places", self.env_asked)
+        app.router.add_delete("/api/v1/envs/{name}/places", self.env_asked)
+        app.router.add_delete("/api/v1/envs/{name}", self.env_asked)
+        app.router.add_post("/api/v1/names", self.env_asked)
+        app.router.add_post("/api/v1/containers/tools", self.env_asked)
         app.router.add_static("/ui/", UI)
         return app
+
+    # This computer's environments, and what was asked of them: (method, path, body).
+    envs = [{"name": n, "builtin": False, "description": "", "toml": "", "toolsets": t, "packages": [], "base": "", "on": on,
+             "families": ["apt"], "problem": ""}
+            for n, t, on in (("c-dev", ["git", "cmake"], []), ("here", ["git"], [{"target": "vm:deb"}]), ("win", ["msvc"], []))]
+    env_calls: list[tuple] = []
+    env_fail = ""                        # the path whose next request is refused
+
+    async def env_check(self, r):
+        """A name's levels, bottom first, as wjtestd answers: here's is built, the others not."""
+        levels = [x.split("+") for x in reversed(r.query["name"].split("@"))]
+        return web.json_response({"name": r.query["name"], "problem": self.env_problem, "state": "none", "levels": [] if self.env_problem else [
+            {"name": "+".join(x), "names": x, "toolsets": [], "packages": [], "state": "built" if x == ["here"] else "none"} for x in levels]})
+    env_problem = ""
+
+    async def toolset(self, r):
+        return web.json_response({"id": r.match_info["id"], "label": "Git", "custom": "", "entry": {}, "scripts": [],
+                                  "toml": 'label = "Git"\napt = ["git"]\n\n[macos]\nscript = "x.sh"\n'})
+
+    async def env_asked(self, r):
+        path = r.path.removeprefix("/api/v1")
+        if path == self.env_fail:
+            self.env_fail = ""
+            raise web.HTTPConflict(text="refused once")
+        self.env_calls = [*self.env_calls, (r.method, path, dict(r.query) if r.method == "DELETE" else await r.json())]
+        return web.json_response({"id": "j1"})
 
     # A terminal that keeps what's typed, and a VM's clipboard.
     typed = b""
@@ -1104,3 +1153,261 @@ def test_a_long_text_is_typed_no_faster_than_qemu_plays_it_and_can_be_stopped():
         await b.until("done === false")
         assert await b.js("rfb.keys.length") < 2000 and not await b.js("!!document.querySelector('.toast.typing')")
     run_page(t)
+
+
+ENVTO = """(async () => {
+  const [core, page] = await Promise.all([import("/ui/app/core.js"), import("/ui/app/placeenv.js")]);
+  core.state.hubLast = "#/machines/vms";
+  await page.viewPlaceEnv("vm:deb");
+  window.q = (s) => document.querySelector(s);
+  window.type = (s, v) => { const i = q(s); i.focus(); i.value = v; i.dispatchEvent(new InputEvent("input", { bubbles: true })); };
+})()"""
+GO = "q('[data-peadd=\"1\"]')"
+
+
+def test_a_tool_is_added_in_a_layer_on_an_environment_that_is_there_already():
+    async def test(b, dev):
+        await b.js(ENVTO)
+        await b.js("q('[data-peenv=here]').click()")
+        assert "on deb already" in await b.js("q('.st-msg').textContent") and await b.js(f"{GO}.disabled") is True
+        await b.js("q('.peown').click()")
+        # What it has is marked, and can't be asked for again; short names beside the labels.
+        assert await b.js("[q('[data-tptool=git]').checked, q('[data-tptool=git]').disabled]") == [True, True]
+        assert "in here already" in await b.js("q('[data-tptool=git]').closest('label').textContent")
+        assert await b.js("q('[data-tptool=qt6]').closest('label').querySelector('.tid').textContent") == "qt6"
+        await b.js("q('[data-tptool=cmake]').click()")
+        await b.js("q('.stnav button:last-child').click()")
+        assert await b.js("q('#pe-name').value") == "here-cmake"
+        await b.until("/deb → here built → cmake to build/.test(q('.pechain').textContent.replace(/\\s+/g, ' '))")
+        await b.js(f"{GO}.click()")
+        await b.until("location.hash === '#/machines/vms'")
+        (_, path, put), *rest = dev.env_calls
+        assert path == "/envs/here-cmake" and put["toml"] == 'base = "here"\ntoolsets = ["cmake"]\n'
+        assert rest == [("POST", "/envs/here-cmake/places", {"target": "vm:deb"}), ("POST", "/containers/tools", {"name": "here-cmake@vm:deb"})]
+    run_page(test)
+
+
+def test_environments_are_layered_moved_and_merged():
+    async def test(b, dev):
+        await b.js(ENVTO)
+        layers = "[...document.querySelectorAll('.pelayer strong')].map((x) => x.textContent)"       # the top one first
+        await b.js("q('[data-peenv=here]').click(); q('[data-peenv=c-dev]').click()")
+        assert await b.js(layers) == ["c-dev", "here"] and "c-dev@here" in await b.js("q('.stchips').textContent")
+        await b.js("q('[data-pelayer=up][data-i=\"0\"]').click()")
+        assert await b.js(layers) == ["here", "c-dev"] and "here@c-dev" in await b.js("q('.stchips').textContent")
+        await b.js("q('[data-pemerge]').click()")
+        assert "c-dev+here" in await b.js("q('.stchips').textContent")
+        await b.js("q('[data-peadd=\"0\"]').click()")
+        await b.until("location.hash === '#/machines/vms'")
+        assert dev.env_calls[0][1:] == ("/envs/c-dev-here", {"toml": 'base = "c-dev+here"\ntoolsets = []\n'})
+    run_page(test)
+
+
+def test_the_full_name_is_shown_and_can_be_typed():
+    async def test(b, dev):
+        await b.js(ENVTO)
+        full, msg = "q('#pe-full').value", "q('.st-msg').textContent"
+        layers = "[...document.querySelectorAll('.pelayers .pelayer strong')].map((x) => x.textContent)"
+        await b.js("q('[data-peenv=here]').click(); q('[data-peenv=c-dev]').click()")
+        assert await b.js(full) == "c-dev@here"
+        # Typed: the same choices as made by hand, and the machine after it is taken as well.
+        await b.js("type('#pe-full', 'qt6@here@vm:deb')")
+        assert await b.js(layers) == ["qt6", "here"] and await b.js(full) == "qt6@here@vm:deb"
+        await b.js("q('#pe-full').dispatchEvent(new Event('change', {bubbles: true})); q('#pe-full').blur()")
+        assert await b.js(full) == "tool:qt6@here"
+        # What isn't one, or can't go here, is said, and nothing is added meanwhile.
+        for text, why in (("nope@here", "No environment or tool nope"), ("here@", "missing"), ("win", "win:"), ("msvc@here", "Windows only"),
+                          ("here+here", "twice"), ("tool:@here", "No environment or tool"), ("cmake=@here", "isn't a version")):
+            await b.js(f"type('#pe-full', '{text}')")
+            assert why in await b.js(msg), text
+            assert await b.js(f"{GO}.disabled") is True and await b.js(full) == text
+        # A tool among the layers, a version, and one an environment below has already.
+        for text, shown in (("here+cmake=3.31.*", ["tool:cmake=3.31.*", "here"]), ("git=2.*@here", ["tool:git=2.*", "here"]), ("c-dev@qt6", ["c-dev", "tool:qt6"])):
+            await b.js(f"type('#pe-full', '{text}')")
+            assert await b.js(layers) == shown
+        # Tools ticked are in it.
+        await b.js("type('#pe-full', 'here'); q('#pe-full').blur(); q('.peown').click(); q('[data-tptool=cmake]').click()")
+        assert await b.js(full) == "tool:cmake@here"
+        await b.js("type('#pe-full', 'c-dev@tool:qt6'); q('#pe-full').blur()")
+        await b.js("q('[data-peadd=\"0\"]').click()")
+        await b.until("location.hash === '#/machines/vms'")
+        assert dev.env_calls[0][1:] == ("/envs/qt6-c-dev", {"toml": 'base = "c-dev@tool:qt6"\ntoolsets = []\n'})
+    run_page(test)
+
+
+def test_adding_the_same_environment_again_uses_the_one_there_is():
+    async def test(b, dev):
+        dev.envs = [*dev.envs, {**dev.envs[0], "name": "here-cmake", "toolsets": ["cmake"], "base": "here", "toml": 'base = "here"\n'}]
+        await b.js(ENVTO)
+        await b.js("type('#pe-full', 'cmake@here'); q('#pe-full').blur()")
+        assert await b.js("q('.st-msg').textContent") == "Uses your environment here-cmake"
+        await b.js("q('[data-pestep=review]').click()")
+        assert await b.js("[q('#pe-name').value, q('#pe-desc').closest('.afld').hidden]") == ["here-cmake", True]
+        # Another name: one of its own.
+        await b.js("type('#pe-name', 'mine')")
+        assert await b.js("[q('.st-msg').textContent, q('#pe-desc').closest('.afld').hidden]") == ["Adds mine to deb", False]
+        await b.js("type('#pe-name', 'here-cmake')")
+        await b.js("q('[data-peadd=\"0\"]').click()")
+        await b.until("location.hash === '#/machines/vms'")
+        assert dev.env_calls == [("POST", "/envs/here-cmake/places", {"target": "vm:deb"})]
+    run_page(test)
+
+
+# A machine's tree: its setup, and the environments put on it (env_rows), as /targets has them.
+TREE = """(async (rows, builds, disks) => {
+  const [hw, docker] = await Promise.all([import("/ui/app/hardware.js"), import("/ui/app/docker.js")]);
+  window.q = (s) => document.querySelector(s);
+  if (!window.treeOn) { window.treeOn = true; docker.start(); }
+  const row = (r) => ({ target: "vm:deb", alias: "", toolsets: [], packages: [], base: "", on: "", want: "", id: "", key: "", state: "none", shared: [], ...r });
+  q("#main").innerHTML = hw.diskRows({ guest: "deb", os: "linux", image: "1", instances: [], layers: [], building: [], busy: [], queued: [], versions: [], problems: [], env_rows: rows.map(row), layer_builds: builds,
+    disks: [{ id: "b", kind: "base", version: "1", versions: ["1"], current: true, bytes: 9, parent: "" }, { id: "s", kind: "setup", version: "1", bytes: 9, parent: "b" }, ...disks] });
+})"""
+
+
+def test_an_environment_waiting_for_another_is_under_it():
+    async def test(b, dev):
+        box, pixi = {"env": "box", "want": "k1"}, {"env": "pixi", "base": "box", "on": "k1", "want": "k2"}
+        build = {"key": "k1", "label": "box tools", "tools": True, "on": "", "user": "me", "since": 1}
+        deep = """(name) => { const e = [...document.querySelectorAll('.lrow')].find((x) => x.querySelector('.lname').textContent.trim().endsWith(name));
+            const at = [...document.querySelectorAll('.lrow')].indexOf(e); return [at, Math.round(e.querySelector('.lname').getBoundingClientRect().left), e.querySelector('.lmeta').textContent.includes('on box')]; }"""
+
+        async def where(name):
+            return await b.js(f"({deep})('{name}')")
+        for rows, builds in (([pixi, box], []), ([pixi, box], [build]), ([pixi], [build])):       # its row, its row building, only a build
+            await b.js(f"{TREE}({json.dumps(rows)}, {json.dumps(builds)}, [])")
+            (i, x, _), (j, y, on) = await where("box"), await where("pixi")
+            assert j == i + 1 and y > x and not on
+        await b.js(f"{TREE}({json.dumps([pixi])}, [], [])")                                       # nowhere yet: said
+        assert (await where("pixi"))[2] is True
+    run_page(test)
+
+
+def test_an_environment_is_deleted_from_a_machine_only_where_nothing_else_has_it():
+    async def test(b, dev):
+        one = [{"target": "vm:deb"}]
+        dev.envs = [{**dev.envs[0], "name": n, "base": base, "on": on, "builtin": n == "own"} for n, base, on in (
+            ("free", "", one), ("two", "", [*one, {"target": "vm:other"}]), ("under", "", one), ("top", "tool:git@under", []), ("own", "", one))]
+        await b.js(f"{TREE}({json.dumps([{'env': n} for n in ('free', 'two', 'under', 'own')])}, [], [])")
+        await b.js("q('.lrow [data-envtools=free]').closest('.menu').querySelector('[data-menu]').click()")
+        item = "(n) => { const e = q(`[data-envtools=${n}]`).closest('.menu').querySelector('.envdel'); return e && [e.firstElementChild.disabled, e.firstElementChild.title]; }"
+        await b.until(f"({item})('free')[0] === false")
+        for n, why in (("two", "Also on other"), ("under", "top is built on it")):
+            await b.js(f"q('[data-envtools={n}]').closest('.menu').querySelector('[data-menu]').click()")
+            await b.until(f"({item})('{n}')[1].includes('{why}')")
+            assert (await b.js(f"({item})('{n}')"))[0] is True
+        await b.js("q('[data-envtools=own]').closest('.menu').querySelector('[data-menu]').click()")
+        await b.until(f"({item})('own') === null")
+        await b.js("q('[data-envdelete=free]').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, button: 0}))")
+        for _ in range(40):
+            if len(dev.env_calls) == 2:
+                break
+            await asyncio.sleep(0.1)
+        assert dev.env_calls == [("DELETE", "/envs/free/places", {"target": "vm:deb"}), ("DELETE", "/envs/free", {})]
+    run_page(test)
+
+
+def test_a_toolsets_definition_has_its_headings_and_saves_without_them():
+    async def test(b, dev):
+        text = "q('#bpeditor .CodeMirror')?.CodeMirror.getValue() ?? q('#bpeditor textarea').value"
+        view = """(async (id, sub) => { window.q = (s) => document.querySelector(s);
+            await (await import("/ui/app/toolsets.js")).viewToolsets(id, sub); })"""
+        await b.js(f"{view}('git', '')")
+        await b.until("!!q('#bpeditor .CodeMirror, #bpeditor textarea')")
+        assert await b.js("q('.bpitem.on .tid').textContent") == "git" and await b.js("q('h1 [data-tscopy]').textContent") == "git"
+        assert await b.js(text) == '[git]\nlabel = "Git"\napt = ["git"]\n\n[git.macos]\nscript = "x.sh"\n'
+        assert await b.js("q('.fvhead').hidden") is True
+        # A copy: its own heading follows the name, and isn't in what's edited or saved.
+        await b.js(f"{view}('git', 'copy')")
+        await b.until("q('.fvhead')?.textContent === '[toolsets.git-custom]' && !!q('#bpeditor .CodeMirror, #bpeditor textarea')")
+        await asyncio.sleep(0.2)
+        for name in ("mine", "Not One"):
+            await b.js(f"q('[name=tsid]').value = '{name}'; q('[name=tsid]').dispatchEvent(new Event('input', {{bubbles: true}}))")
+            assert await b.js("q('.fvhead').textContent") == "[toolsets.mine]"
+            assert await b.js(text) == 'label = "Git (custom)"\napt = ["git"]\n\n[toolsets.mine.macos]\nscript = "x.sh"\n'
+        await b.js("q('[name=tsid]').value = 'mine'; q('[data-fvsave]').click()")
+        await b.until("location.hash === '#/toolsets/mine'")
+        (method, path, put), = dev.env_calls
+        assert (method, path, put["new"]) == ("PUT", "/toolsets/mine", True)
+        assert put["toml"] == 'label = "Git (custom)"\napt = ["git"]\n\n[macos]\nscript = "x.sh"\n'
+    run_page(test)
+
+
+def test_layers_that_cant_be_together_arent_added():
+    async def test(b, dev):
+        dev.env_problem = "two versions of cmake"
+        await b.js(ENVTO)
+        await b.js("q('[data-peenv=here]').click(); q('[data-peenv=c-dev]').click()")
+        await b.until("/two versions of cmake/.test(q('.st-msg').textContent)")
+        assert await b.js(f"{GO}.disabled") is True
+        await b.js("q('[data-pelayer=out]').click(); q('[data-pelayer=out]').click()")
+        assert await b.js("q('.st-msg').textContent") == "Choose an environment"
+    run_page(test)
+
+
+def test_an_existing_environment_is_added_to_a_vm_in_two_clicks():
+    async def test(b, dev):
+        await b.js(ENVTO)
+        assert await b.js(f"{GO}.disabled") is True
+        # Only what can go there is offered; the rest says why.
+        assert await b.js("[...document.querySelectorAll('[data-peenv]')].map((x) => x.dataset.peenv)") == ["c-dev", "here"]
+        off = await b.js("q('.envoff').textContent + q('.envoff').innerHTML")
+        assert "MSVC" in off and "on it" in await b.js("q('[data-peenv=here]').textContent")
+        await b.js("q('[data-peenv=c-dev]').click()")
+        assert "Adds c-dev to deb" in await b.js("q('.st-msg').textContent")
+        await b.js(f"{GO}.click()")
+        await b.until("location.hash === '#/machines/vms'")
+        assert dev.env_calls == [("POST", "/envs/c-dev/places", {"target": "vm:deb"}), ("POST", "/containers/tools", {"name": "c-dev@vm:deb"})]
+    run_page(test)
+
+
+def test_a_new_environment_is_built_from_its_tools_and_named_after_them():
+    async def test(b, dev):
+        await b.js(ENVTO)
+        await b.js("q('[data-pekind=new]').click()")
+        await b.js("q('[data-pestep=tools]').click()")
+        assert await b.js(f"{GO}.disabled") is True
+        await b.js("q('[data-tptool=qt6]').focus(); q('[data-tptool=qt6]').click()")                   # brings CMake
+        assert await b.js("q('[data-tptool=cmake]').checked && document.activeElement === q('[data-tptool=qt6]')") is True
+        await b.js("type('#pe-base', 'win')")                          # one that can't go there
+        assert "Built on win" in await b.js("q('.st-msg').textContent") and await b.js(f"{GO}.disabled") is True
+        await b.js("type('#pe-base', '')")
+        await b.js("type('.tpextra', 'jq')")
+        await b.js("q('.stnav button:last-child').click()")
+        assert await b.js("q('#pe-name').value") == "cmake-qt6"
+        assert "jq" in await b.js("q('.stpane').textContent")
+        for name, no in (("c-dev", "already taken"), ("git", "a tool's name"), ("No Good", "lower-case")):
+            await b.js(f"type('#pe-name', {name!r})")
+            assert no in await b.js("q('.st-msg').textContent") and await b.js(f"{GO}.disabled") is True
+        await b.js("type('#pe-name', 'gui')")
+        await b.js("type('#pe-alias', 'taken')")
+        assert "alias taken is already taken" in await b.js("q('.st-msg').textContent")
+        await b.js("type('#pe-alias', 'g')")
+        # Refused part way: its name is its own when it's tried again.
+        dev.env_fail = "/envs/gui/places"
+        await b.js("q('[data-peadd=\"0\"]').click()")
+        await b.until(f"!{GO}.disabled")
+        assert await b.js("!!q('.pepage')") is True
+        dev.env_calls = []
+        await b.js("q('[data-peadd=\"0\"]').click()")
+        await b.until("location.hash === '#/machines/vms'")
+        (_, path, put), *rest = dev.env_calls
+        assert path == "/envs/gui" and 'toolsets = ["cmake", "qt6"]' in put["toml"] and 'packages = ["jq"]' in put["toml"]
+        assert rest == [("POST", "/envs/gui/places", {"target": "vm:deb"}), ("POST", "/names", {"name": "g", "value": "env:gui@vm:deb"})]
+    run_page(test)
+
+
+def test_a_copy_of_an_environment_keeps_its_versions_packages_and_libraries():
+    async def test(b, dev):
+        await b.js(ENVTO)
+        await b.js("q('[data-pekind=copy]').click()")
+        await b.js("q('[data-peenv=c-dev]').click()")
+        await b.until(f"!{GO}.disabled")
+        await b.js("q('[data-pestep=tools]').click()")
+        await b.js("q('[data-tptool=git]').click()")
+        await b.js(f"{GO}.click()")
+        await b.until("location.hash === '#/machines/vms'")
+        _, path, put = dev.env_calls[0]
+        assert path == "/envs/c-dev-custom"
+        assert put["toml"] == 'description = "C (custom)"\ntoolsets = ["cmake=3.31.*"]\npackages = { apt = ["jq"] }\nvcpkg = ["fmt"]\n'
+        assert dev.env_calls[-1] == ("POST", "/containers/tools", {"name": "c-dev-custom@vm:deb"})
+    run_page(test)

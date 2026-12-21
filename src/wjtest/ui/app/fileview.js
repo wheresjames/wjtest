@@ -7,6 +7,17 @@ import { badge, btn, guardBtn } from "./screentools.js";
 import { codeMirror } from "./blueprints.js";
 
 export const langOf = (n) => (/\.ps1$/i.test(n) ? "powershell" : /\.toml$/i.test(n) ? "toml" : /\.json$/i.test(n) ? "javascript" : "shell");
+// A definition as it is in the file it's a table of: its own tables' headings under its name
+// ([macos] in c: [c.macos]), and back. text: as the daemon writes it, a value to a line.
+export const tomlUnder = (text, name) => text.replace(/^\[/gm, `[${name}.`);
+export const tomlOut = (text, name) => text.split("\n").map((l) => {
+  const t = l.trimStart();
+  return t.startsWith(`[${name}.`) ? `[${t.slice(name.length + 2)}` : t.trimEnd() === `[${name}]` ? "" : l;
+}).join("\n");
+// A toolset's definition, for reading: in wjtest's recipes, or this computer's config.toml.
+export const tsTable = (id, own) => (own ? `toolsets.${id}` : id);
+export const tsFile = (own) => (own ? "config.toml" : "toolsets.toml");
+export const tsText = (d, id, own) => `[${tsTable(id, own)}]\n${tomlUnder(d.toml || "", tsTable(id, own))}`;
 // Edits aren't lost to a link or a reload unasked (one editor at a time).
 let leaveGuard = null;
 export const leaveOk = () => { if (leaveGuard) leaveGuard.ok = true; };
@@ -16,7 +27,7 @@ export const leaveOk = () => { if (leaveGuard) leaveGuard.ok = true; };
 // save(files): the editable ones, {name, text, changed, added}; what it throws is said in the
 // footer, the edits kept. add: {label, title, group: its index, make: async () => {name, text} |
 // null}. onChange(file, text): each edit. creating: a new one (always saved, never discarded).
-// A file's saved: what it is saved as, when its text is an edit made elsewhere. guard: false when
+// A file's head: a line above its text that isn't edited (setHead changes it). A file's saved: what it is saved as, when its text is an edit made elsewhere. guard: false when
 // the page guards its edits itself.
 export async function filesEditor(host, { groups, save, add = null, creating = false, onChange = null, open = "", guard = true }) {
   const files = groups.flatMap((g, gi) => g.files.map((f) => Object.assign(f, { gi, orig: f.added ? null : f.saved ?? f.text })));
@@ -41,7 +52,7 @@ export async function filesEditor(host, { groups, save, add = null, creating = f
   const footHtml = () => `<span class="bpstat fvstat" role="status">${dirty() ? `${badge("unsaved", "warn")} ${creating ? "" : guardBtn("Discard edits", { fvdiscard: "1", title: "Throws away every unsaved edit." })}` : ""}</span>
       <div class="spacer"></div>${btn("Save", { fvsave: "1" }, dirty() || creating ? "primary" : "")}`;
   host.innerHTML = `<div class="bpfiles"><div class="bplist fvlist">${listHtml()}</div>
-    <div class="bped"><div class="row bpedhead">${headHtml()}</div><div id="bpeditor"></div>
+    <div class="bped"><div class="row bpedhead">${headHtml()}</div><div class="fvhead mono" hidden></div><div id="bpeditor"></div>
       ${editable ? `<div class="row bpfoot">${footHtml()}</div>` : ""}</div></div>`;
   const redraw = (keepStat = false) => {
     host.querySelector(".fvlist").innerHTML = listHtml();
@@ -49,8 +60,14 @@ export async function filesEditor(host, { groups, save, add = null, creating = f
     if (editable && !keepStat) host.querySelector(".bpfoot").innerHTML = footHtml();
   };
   const ed = host.querySelector("#bpeditor");
+  const drawHead = () => {
+    const el = host.querySelector(".fvhead");
+    el.textContent = files[cur].head || "";
+    el.hidden = !files[cur].head;
+  };
   const load = (k) => {
     cur = k;
+    drawHead();
     if (cm) { cm.swapDoc(files[k].doc); cm.setOption("readOnly", !files[k].editable); } else { ta.value = files[k].text; ta.readOnly = !files[k].editable; }
   };
   try {
@@ -126,5 +143,5 @@ export async function filesEditor(host, { groups, save, add = null, creating = f
       stat.innerHTML = `${badge("not saved", "bad")} ${esc(e.message)}`;
     } finally { b.disabled = false; }
   });
-  return { dirty, files, textOf, setText: (name, text) => { const f = files.find((x) => x.name === name); if (f) { if (f.doc) f.doc.setValue(text); else f.text = text; } } };
+  return { dirty, files, textOf, setHead: (f, head) => { f.head = head; drawHead(); }, setText: (name, text) => { const f = files.find((x) => x.name === name); if (f) { if (f.doc) f.doc.setValue(text); else f.text = text; } } };
 }

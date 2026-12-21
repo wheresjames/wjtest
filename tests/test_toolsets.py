@@ -132,7 +132,7 @@ def test_availability_refused_with_why():
     assert toolsets.why_not("uv", "apt", arch="riscv64") == "amd64, arm64 only"     # an installer: its downloads
 
 
-def test_installer_steps_in_the_dockerfile():
+def test_installer_steps_in_the_dockerfile(tmp_path):
     from wjtest.containers import envs
     sp = envs.spec({"toolsets": ["uv", "conda"]}, "apt", "", "amd64")
     df = envs.dockerfile("wjtest-t", sp, toolsets.plan(sp["toolsets"], "apt", "", "amd64"))
@@ -141,6 +141,13 @@ def test_installer_steps_in_the_dockerfile():
     assert "sh ./uv.sh && rm -rf /tmp/wjtest-toolsets" in df
     assert "ENV PATH=/opt/uv/bin:/opt/conda/condabin:$PATH" in df
     assert "/etc/profile.d/wjtest-conda.sh" in df and "its check failed: uv --version" in df
+    # On PATH in a login shell too, which sets its own (Debian's), once each and in their order.
+    line = next(x for x in df.splitlines() if "wjtest-path.sh" in x).removeprefix("RUN ")
+    script = line.replace("/etc/profile.d/wjtest-path.sh", "path.sh")
+    subprocess.run(["sh", "-c", script], cwd=tmp_path, check=True)
+    for path in ("/usr/bin:/bin", "/opt/uv/bin:/opt/conda/condabin:/usr/bin:/bin"):
+        r = subprocess.run(["sh", "-c", '. ./path.sh; echo "$PATH"'], cwd=tmp_path, env={"PATH": path}, capture_output=True, text=True)
+        assert r.stdout.strip() == "/opt/uv/bin:/opt/conda/condabin:/usr/bin:/bin"
     # The package step first, with what the downloads need.
     assert df.index("apt-get install") < df.index("COPY toolsets/") and " curl ca-certificates " in df
 

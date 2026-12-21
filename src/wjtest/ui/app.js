@@ -12,6 +12,7 @@ import { start as machinesStart } from "./app/machines.js";
 import "./app/dashboard.js";
 import "./app/addmachine.js";
 import "./app/addenv.js";
+import "./app/placeenv.js";
 import "./app/adddevice.js";
 import { start as dockerStart } from "./app/docker.js";
 import "./app/environments.js";

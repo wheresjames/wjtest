@@ -508,10 +508,8 @@ class Routes:
             if kind not in ("vm", "docker"):
                 raise Refused("a pick's kind: vm or docker")
             if env and env not in have_envs:
-                if not envs.is_combined(env):
-                    raise Refused(f"no environment {env} here")
                 try:
-                    envs.levels_of(env, have_envs)          # a+b, a@b: each of them here, and they go together
+                    envs.levels_of(env, have_envs)          # a+b, a@b, tools: each of them here, and they go together
                 except ValueError as ex:
                     raise Refused(f"{env}: {ex}") from None
             if kind == "docker" and env and where:

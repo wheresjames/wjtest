@@ -470,19 +470,19 @@ def test_an_environment_has_one_alias_in_each_place():
 
 def test_an_alias_moves_and_says_from_where():
     envs.set_user_env("qt", {"toolsets": ["git"]})
-    envs.set_user_env("c", {"toolsets": ["c"]})
-    for n in ("qt", "c"):
+    envs.set_user_env("cc", {"toolsets": ["c"]})
+    for n in ("qt", "cc"):
         envs.place(n, T)
     assert aliases.name_env("deb", f"env:qt@{T}") == ""
-    assert aliases.name_env("deb", f"env:c@{T}") == f"qt on {T}"
-    assert aliases.name_env("deb", f"env:c@{T}") == ""                    # the same again: nothing moved
-    assert aliases.layer_aliases() == {"deb": f"env:c@{T}"}
+    assert aliases.name_env("deb", f"env:cc@{T}") == f"qt on {T}"
+    assert aliases.name_env("deb", f"env:cc@{T}") == ""                    # the same again: nothing moved
+    assert aliases.layer_aliases() == {"deb": f"env:cc@{T}"}
     for bad in (T, "no.dots"):
         with pytest.raises(ui.Fatal):
-            aliases.name_env(bad, f"env:c@{T}")
+            aliases.name_env(bad, f"env:cc@{T}")
     with pytest.raises(ui.Fatal):
         aliases.name_env("x", f"layer:{K}")
-    assert aliases.layer_aliases() == {"deb": f"env:c@{T}"}
+    assert aliases.layer_aliases() == {"deb": f"env:cc@{T}"}
 
 
 def test_an_environment_renamed_everywhere(monkeypatch):
@@ -494,11 +494,11 @@ def test_an_environment_renamed_everywhere(monkeypatch):
     for bad in ("there", "no.dots"):
         with pytest.raises(ui.Fatal):
             envs.rename_env("long-name", bad)
-    envs.rename_env("long-name", "git")
-    assert envs.user_envs()["git"] == {"toolsets": ["git"], "packages": {"apt": ["jq"]}, "on": [T, "fedora-45-xfce"]}
+    envs.rename_env("long-name", "short")
+    assert envs.user_envs()["short"] == {"toolsets": ["git"], "packages": {"apt": ["jq"]}, "on": [T, "fedora-45-xfce"]}
     assert "long-name" not in envs.user_envs()
-    assert aliases.layer_aliases() == {"deb": f"env:git@{T}", "fed": "env:git@fedora-45-xfce"}
-    assert envs.layers()[K]["envs"] == ["git"]
+    assert aliases.layer_aliases() == {"deb": f"env:short@{T}", "fed": "env:short@fedora-45-xfce"}
+    assert envs.layers()[K]["envs"] == ["short"]
 
 
 # ---- an environment's row -------------------------------------------------------------------

@@ -385,15 +385,29 @@ def empty(req: dict | None) -> bool:
 
 # ---- combined environments: merged (a+b) and stacked (a@b, base = "b") -------------------------
 # Combined environments. A name's levels, bottom first: each is one layer, the merged request of
-# its environments; `+` binds tighter than `@`, and an environment's `base` goes under it.
+# its environments and tools; `+` binds tighter than `@`, and an environment's `base` goes under it.
+# A tool is a toolset by its short name (conda@toolbox), where no environment has that name;
+# tool:<name> is the tool whichever there is (tool:rust, wjtest's own environment being rust).
 
 ENV_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,47}")
 # A toolset's version in a name, merged with the environments beside it: android-emulator=34.
 PIN_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}=[^\s+@/=]+")
 
 
+TOOL = "tool:"
+
+
 def is_pin(item: str) -> bool:
-    return bool(PIN_RE.fullmatch(item))
+    return bool(PIN_RE.fullmatch(item.removeprefix(TOOL)))
+
+
+def tool_of(item: str, table: dict | None = None) -> str:
+    """The toolset an item of a name is, with its version if it has one (conda, tool:rust,
+    cmake=3.31.*); "" for an environment's name, or one that's neither. table: the environments."""
+    if item.startswith(TOOL) or is_pin(item):
+        return item.removeprefix(TOOL)
+    table = user_envs() if table is None else table
+    return item if item not in table and item in toolsets.catalog() else ""
 
 
 def with_versions(req: dict, pins: list[str] | tuple) -> dict:
@@ -424,19 +438,16 @@ def is_combined(text: str) -> bool:
 
 def parse_levels(text: str) -> list[list[str]]:
     """'a+b@c' -> [['c'], ['a', 'b']]: an environment's name as its levels, bottom first, each the
-    environments merged there, and the toolset versions given there (a+cmake=3.31.*: a with that
-    CMake). ValueError for one that isn't a name."""
+    environments and tools merged there (tool:<name>: a tool), and the toolset versions given there
+    (a+cmake=3.31.*: a with that CMake). ValueError for one that isn't a name."""
     out = []
     for part in reversed(text.split("@")):
         names = list(dict.fromkeys(part.split("+")))
-        bad = [n for n in names if not ENV_NAME_RE.fullmatch(n) and not is_pin(n)]
-        if part and not bad and all(is_pin(n) for n in names):
-            raise ValueError(f"{text}: a toolset's version goes beside an environment that has it "
-                             f"(android-emulator+android-emulator=34), not alone")
+        bad = [n for n in names if not ENV_NAME_RE.fullmatch(n.removeprefix(TOOL)) and not is_pin(n)]
         if bad or not part:
             raise ValueError(f"{text}: not an environment's name ({', '.join(repr(b) for b in bad if b) or 'an empty one'}): "
-                             "names joined by + (merged) or @ (each on the next), a toolset's version "
-                             "beside them (android-emulator+android-emulator=34)")
+                             "names of environments and tools joined by + (merged) or @ (each on the next), a tool's "
+                             "version after it (android-emulator+android-emulator=34)")
         out.append(names)
     return out
 
@@ -493,8 +504,8 @@ def merge_requests(reqs: list[dict]) -> dict:
 
 
 def levels_of(text: str, table: dict | None = None, project=None, _depth: int = 0) -> list[dict]:
-    """A name's levels, bottom first: [{name, names, request (normalized)}]. text: an environment,
-    a merge (a+b), a stack (a@b), or both; an environment's `base` adds the levels of what it names
+    """A name's levels, bottom first: [{name, names (its environments), request (normalized)}].
+    text: an environment or a tool, a merge (a+b), a stack (a@b), or both; an environment's `base` adds the levels of what it names
     under its own. The whole stack is checked as one environment (two versions of a tool, tools that
     can't be together); a toolset a level has below it is left out of it, and a level left with
     nothing goes. ValueError says why it can't be."""
@@ -504,11 +515,15 @@ def levels_of(text: str, table: dict | None = None, project=None, _depth: int = 
     mine = project_envs(project)
     out: list[dict] = []
     for level in parse_levels(text):
-        names, pins = [n for n in level if not is_pin(n)], [n for n in level if is_pin(n)]
+        tools = {n: t for n in level if (t := tool_of(n, table))}
+        names, pins = [n for n in level if n not in tools], [t for t in tools.values() if is_pin(t)]
+        for t in tools.values():
+            if t.split("=")[0] not in toolsets.catalog():
+                raise ValueError(f"{text}: no toolset {t.split('=')[0]}")
         missing = [n for n in names if n not in table]
         if missing:
             where = "wjtest.toml's [envs] or config.toml's" if project else "config.toml's [envs]"
-            raise ValueError(f"no environment {', '.join(missing)} ({where} has {', '.join(table) or 'none'})")
+            raise ValueError(f"no environment {', '.join(missing)}, nor a tool of that name ({where} has {', '.join(table) or 'none'})")
         bases = {n: str(table[n]["base"]).strip() for n in names if table[n].get("base")}
         if len(set(bases.values())) > 1:
             raise ValueError(f"{' and '.join(f'{n} is built on {b}' for n, b in bases.items())}: environments merge "
@@ -523,8 +538,11 @@ def levels_of(text: str, table: dict | None = None, project=None, _depth: int = 
         for lv in out:
             lv["request"] = with_versions(lv["request"], [x for x in pins if has(lv["request"], x)])
         req = with_versions(req, [x for x in pins if has(req, x) or not any(has(lv["request"], x) for lv in out)])
+        # A tool by its name alone: any version, so the one the stack has already does.
+        req["toolsets"] = [*(req.get("toolsets") or []), *(t for t in tools.values() if not is_pin(t) and not has(req, t)
+                                                           and not any(has(lv["request"], t) for lv in out))]
         out.append({"name": "+".join(level), "names": names, "request": req,
-                    "project": project.name if project and all(n in mine for n in names) else ""})
+                    "project": project.name if project and names and all(n in mine for n in names) else ""})
     if sum(1 for lv in out if lv["request"].get("vcpkg")) > 1:
         raise ValueError(f"{text}: vcpkg libraries in two levels of it: put them in one")
     normalize_request(merge_requests([lv["request"] for lv in out]))      # the whole stack, as one
@@ -549,7 +567,7 @@ def have_below(levels: list[dict], i: int) -> list[str]:
 
 def label(text: str) -> str:
     """How a combined name reads: 'installer-windows on msvc-cmake', 'msvc-cmake and qt6'."""
-    return " on ".join(" and ".join(part.split("+")) for part in text.split("@"))
+    return " on ".join(" and ".join(n.removeprefix(TOOL) for n in part.split("+")) for part in text.split("@"))
 
 
 def check(text: str, target: str = "") -> dict:
@@ -1220,9 +1238,9 @@ def current_for(rec: dict, have: dict[str, dict] | None = None) -> list[str]:
 
 def _known(name: str, have: dict) -> bool:
     """A name recorded for a layer that's this computer's still: an environment, or a combined one
-    of them."""
+    of them and tools."""
     try:
-        return all(n in have for lv in parse_levels(name) for n in lv if not is_pin(n))
+        return all(n in have or tool_of(n, have) for lv in parse_levels(name) for n in lv)
     except ValueError:
         return False
 
@@ -1504,6 +1522,9 @@ def check_env_name(name: str) -> None:
         ui.die(f"environment {name!r}: lowercase letters, digits, _ and - (no dots), up to 48")
     if is_builtin(name):
         ui.die(f"{name} is one of wjtest's built-in environments: choose another name for a custom one")
+    # A new one doesn't take a tool's name: conda@... would mean something else from then on.
+    if name in toolsets.catalog() and name not in (config.settings("envs") or {}):
+        ui.die(f"{name} is a tool's name: choose another name for an environment ({name}-env)")
 
 
 def set_user_env(name: str, env: dict) -> None:

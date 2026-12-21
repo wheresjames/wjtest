@@ -10,12 +10,24 @@ import { envWhyNot } from "./environments.js";
 // computer itself, ps.family its conda family; no Other packages there). Its state (newToolPicker) is the page's: what's chosen (Set of ids), what's
 // locked (inherited: id -> the blueprint it's from), Other packages as typed, and its own
 // filter, tab, Show and scroll. ps.catalog is GET /toolsets'; ps.family and ps.distro the
-// image's. ps.onChange(): a tick, a chip's ×, Other packages left; the page redraws from it.
+// image's; ps.have ({id: where}) what the layers below have already. ps.onChange(): a tick, a chip's ×, Other packages left; the page redraws from it.
 // Other packages: a name as toolsets.PACKAGE_RE has it.
 export const PACKAGE_RE = /^[A-Za-z0-9][A-Za-z0-9.+_:@=<>~-]{0,127}$/;
 export function newToolPicker(onChange) {
   return { catalog: [], family: "", distro: "", chosen: new Set(), extra: "", extraFam: "",
     filter: "", group: "", away: false, scroll: 0, onChange, any: false, sys: "" };
+}
+// An environment's tools, versions and other packages ({toolsets, packages}) into the picker. Its
+// other packages are a list per package family ("": every one without its own); listFor: the one shown.
+export function tpLoad(ps, { toolsets, packages = [] }, listFor = "") {
+  const ts = [].concat(toolsets || []);
+  ps.chosen = new Set(ts.map((t) => t.split("=")[0]));
+  ps.pins = Object.fromEntries(ts.filter((t) => t.includes("=")).map((t) => [t.split("=")[0], t.slice(t.indexOf("=") + 1)]));
+  const all = (f) => (f === "all" || f === "*" ? "" : f), own = !Array.isArray(packages);
+  ps.lists = own ? Object.fromEntries(Object.entries(packages).map(([f, l]) => [all(f), [].concat(l).join(" ")])) : { "": packages.join(" ") };
+  ps.noneFor = own ? Object.keys(packages).filter((f) => !packages[f].length) : [];      // an empty list: none there
+  ps.listFor = listFor;
+  ps.extra = ps.lists[listFor] || "";
 }
 // Other packages as an environment keeps them: one list, or {family: list} ("all": the rest).
 export function tpPackages(ps) {
@@ -82,7 +94,7 @@ function tpWithRequired(ps, id, out = []) {
 function tpTick(ps, id, on) {
   const label = (x) => tpTool(ps, x)?.label || x;
   if (on) {
-    const add = tpWithRequired(ps, id).filter((x) => !ps.chosen.has(x));
+    const add = tpWithRequired(ps, id).filter((x) => !ps.chosen.has(x) && !ps.have?.[x]);
     // Two that can't be together (two versions of one compiler): the one just picked stays.
     const out = [...ps.chosen].filter((x) => add.some((a) => (tpTool(ps, a)?.conflicts || []).includes(x)));
     out.forEach((x) => ps.chosen.delete(x));
@@ -154,18 +166,18 @@ function toolRowsHtml(ps) {
   const onSys = (t) => !ps.any || !ps.sys || tpFamilies(t).some((f) => (VM_SYSTEMS[f] ? f : "linux") === ps.sys);
   const match = (t) => onSys(t) && (!ps.group || t.group === ps.group) && (!q || `${t.label} ${t.id} ${t.group} ${(fam && t.by_family[fam] || []).join(" ")}`.toLowerCase().includes(q));
   const shown = ps.catalog.filter(match);
-  const here = (t) => !fam || !tpWhy(ps, t) || ps.chosen.has(t.id);
+  const here = (t) => !fam || !tpWhy(ps, t) || ps.chosen.has(t.id) || ps.have?.[t.id];
   const away = fam ? shown.filter((t) => !here(t)) : [];
   const row = (t) => {
-    const why = tpWhy(ps, t), on = ps.chosen.has(t.id);
-    const off = ps.any ? !tpFamilies(t).length && !on : !fam || (!!why && !on);
+    const why = tpWhy(ps, t), on = ps.chosen.has(t.id), below = !on && ps.have?.[t.id];
+    const off = below || (ps.any ? !tpFamilies(t).length && !on : !fam || (!!why && !on));
     const meth = fam ? t.method?.[fam] : null;
     const ver = t.versions?.[fam] || t.version, size = t.sizes?.[fam] ?? t.size;
     const what = ps.any ? tpOn(t).join(" · ") : meth === "script" ? `installer · v${ver}${size ? ` · ${size}` : ""}` : meth === "packages" ? (t.by_family[fam] || []).join(" ") : "";
-    const sub = why || (fam ? t.notes?.[fam] || "" : "");
+    const sub = below ? `in ${below} already` : why || (fam ? t.notes?.[fam] || "" : "");
     const req = (t.requires || []).length ? `with ${t.requires.map((r) => tpTool(ps, r)?.label || r).join(", ")}` : "";
-    return `<label class="trow${on ? " on" : ""}${off && !on ? " off" : ""}"><input type="checkbox" data-tptool="${esc(t.id)}"${on ? " checked" : ""}${off ? " disabled" : ""}>
-      <span class="tname">${esc(t.label)}${sub || req ? `<small>${esc([sub, req].filter(Boolean).join(" · "))}</small>` : ""}</span>
+    return `<label class="trow${on ? " on" : ""}${off && !on ? " off" : ""}"><input type="checkbox" data-tptool="${esc(t.id)}"${on || below ? " checked" : ""}${off ? " disabled" : ""}>
+      <span class="tname">${esc(t.label)} <span class="tid" title="Its short name">${esc(t.id)}</span>${sub || req ? `<small>${esc([sub, req].filter(Boolean).join(" · "))}</small>` : ""}</span>
       <span class="tpk${meth === "script" || ps.any ? " tinst" : ""}" title="${esc(meth === "script" ? `Installed by wjtest: ${t.label} ${ver}, its download's sha256 checked` : what && fam ? `${fam}: ${what}` : "")}">${esc(what)}</span></label>`;
   };
   const list = shown.filter(here);
