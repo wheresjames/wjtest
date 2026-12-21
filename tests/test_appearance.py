@@ -83,6 +83,36 @@ def test_apply_copies_the_script_for_the_guests_desktop(monkeypatch):
     assert not appearance.apply(v) and v.calls == []
 
 
+def test_xfce_sets_the_monitors_there_are_not_only_those_listed(tmp_path):
+    """Debian's defaults list a monitor0 that isn't there: the connected output gets the colour."""
+    home, bin_, out = tmp_path / "home", tmp_path / "bin", tmp_path / "set"
+    (home / ".cache/wjtest").mkdir(parents=True)
+    (home / ".cache/wjtest/session.env").write_text("XDG_CURRENT_DESKTOP=XFCE\n")
+    bin_.mkdir()
+    for name, body in {
+        "sleep": "",
+        "xrandr": "echo 'Screen 0: current 1280 x 800'; echo 'Virtual-1 connected 1280x800+0+0'; echo 'Virtual-2 disconnected'",
+        "xfconf-query": f"""case "$*" in
+  *workspace_count) echo 2 ;;
+  "-c xfce4-desktop -l") echo /backdrop/screen0/monitor0/last-image ;;
+  *) echo "$*" >> {out} ;;
+esac"""}.items():
+        (bin_ / name).write_text(f"#!/bin/sh\n{body}\n")
+        (bin_ / name).chmod(0o755)
+
+    def run(bg):
+        out.write_text("")
+        subprocess.run(["sh", str(appearance.SCRIPTS / "linux.sh"), "", bg], check=True, timeout=20,
+                       env={"HOME": str(home), "PATH": f"{bin_}:/usr/bin:/bin"})
+        return out.read_text()
+    dirs = [f"/backdrop/screen0/{d}" for d in ("monitor0", "monitorVirtual-1/workspace0", "monitorVirtual-1/workspace1")]
+    got = run("#ff0000")
+    assert all(f"-p {d}/image-style -n -t int -s 0" in got and f"-p {d}/rgba1 -n" in got for d in dirs)
+    assert "Virtual-2" not in got and "1.000000 -s 0.000000 -s 0.000000 -s 1" in got
+    got = run("")                                    # the picture again
+    assert all(f"-p {d}/image-style -r" in got for d in dirs)
+
+
 def test_windows_runs_it_in_the_desktop_session(monkeypatch):
     name, _ = machines.add("windows-11", name="w", theme="light", background="#ffffff")
     vm = FakeVM(guests.load(name, config.Layout()))

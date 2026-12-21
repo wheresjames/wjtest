@@ -169,3 +169,6 @@
 - `!` Debian and Ubuntu images: tools wjtest installs itself (uv, conda, the Android SDK) are on PATH in
   terminals and runs; an image built before needs a rebuild
 
+## 1.3.3
+
+- `!` Xfce on Debian: a VM gets its background colour, not the desktop's picture

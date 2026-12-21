@@ -94,15 +94,19 @@ case $desk in
       light) xfconf-query -c xsettings -p /Net/ThemeName -s "$(gtk_theme "$base" Adwaita)" ;;
       *) xfconf-query -c xsettings -p /Net/ThemeName -r 2>/dev/null || true ;;
     esac
-    # The backdrop is set per monitor and workspace (xfdesktop names them as it finds them):
-    # each one xfdesktop has, waiting a moment for it to list them.
+    # The backdrop is set per monitor and workspace. xfdesktop lists one only once it's been
+    # changed, and a distribution's defaults list others (Debian's monitor0), so they're named
+    # here as xfdesktop names them: by each connected output. Those listed are set as well.
+    n=$(xfconf-query -c xfwm4 -p /general/workspace_count 2>/dev/null)
+    case $n in ''|*[!0-9]*) n=4 ;; esac
+    outs=$(xrandr --query 2>/dev/null | awk '$2 == "connected" {print $1}')
     for _ in $(seq 20); do
-      props=$(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep '/last-image$')
-      [ -n "$props" ] && break
+      dirs=$({ for o in $outs; do for w in $(seq 0 $((n - 1))); do echo "/backdrop/screen0/monitor$o/workspace$w"; done; done
+               xfconf-query -c xfce4-desktop -l 2>/dev/null | sed -n 's,/last-image$,,p'; } | sort -u)
+      [ -n "$dirs" ] && break
       sleep 1
     done
-    for p in $props; do
-      d=${p%/last-image}
+    for d in $dirs; do
       if [ -n "$bg" ]; then
         xfconf-query -c xfce4-desktop -p "$d/image-style" -n -t int -s 0       # no picture
         xfconf-query -c xfce4-desktop -p "$d/color-style" -n -t int -s 0       # a solid colour
@@ -113,7 +117,7 @@ case $desk in
         for k in image-style color-style rgba1; do xfconf-query -c xfce4-desktop -p "$d/$k" -r 2>/dev/null || true; done
       fi
     done
-    [ -n "$props" ] || [ -z "$bg" ] || log "xfdesktop shows no backdrop here: background left as it is"
+    [ -n "$dirs" ] || [ -z "$bg" ] || log "xfdesktop shows no backdrop here: background left as it is"
     ;;
   *kde*|*plasma*)
     case $theme in
