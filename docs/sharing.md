@@ -174,7 +174,8 @@ wjtest leases                    # this computer's leases, here and there
 - In the Lab, a node this computer has control of has **Restart wjtest…** in its
   menu: its wjtestd starts again with the code installed there (after an update), and its tray
   and desktop widget too ([The daemon](daemon.md#restarting-it)).
-- Containers run where the CLI is; they aren't leased on other nodes.
+- Containers run where the CLI is; they aren't leased on other nodes. A [group](groups.md#several-computers)
+  can have some of its containers on computers this one has control of.
 - A node's physical machines are for that computer's own users, and for the paired computers
   it shares one with (`wjtest physical share <machine> <computer>...` there; see
   [Physical machines](physical-machines.md#sharing-one-through-a-node)).

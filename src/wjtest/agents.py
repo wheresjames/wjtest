@@ -265,6 +265,22 @@ def check_container(layout: config.Layout, agent: str, e: str) -> None:
                       "(wjtest container ps; wjtest container stop <name>). The user can raise it: wjtest agent limits --containers N")
 
 
+def check_group(layout: config.Layout, agent: str, e: str, name: str, count: int) -> None:
+    """A group of `count` nodes for an agent, before any is started: each is a container of its
+    own (on other computers too). A group of that name it has already is replaced: not counted."""
+    from .run import groups
+    most = container_limit()
+    raise_it = "The user can raise it: wjtest agent limits --containers N"
+    if count > most:
+        raise NotAllowed(f"a group of {count} nodes is {count} containers, and {most} at once is this agent's limit. {raise_it}")
+    n = sum(1 for x in live_containers(layout, e, agent) if not x["name"].startswith(f"wjtest-group-{name}-"))
+    n += sum(len(p["nodes"]) for r in groups.records(layout) if r.get("agent") == agent and r["name"] != name
+             for p in r["parts"] if p["at"] != groups.LOCAL)
+    if n + count > most:
+        raise ui.Busy(f"this agent has {n} container{'s' if n != 1 else ''} already, the group {name} needs {count}, and {most} "
+                      f"at once is its limit: stop some (wjtest group down <name>; wjtest container stop <name>). {raise_it}")
+
+
 def expire_containers(layout: config.Layout) -> list[str]:
     """Agents' containers past their time go, by their ids: another with the name stays."""
     import subprocess
@@ -762,6 +778,13 @@ def needs(argv: list[str]) -> list[Need]:
         perm = "others" if sub in ("rm", "rm-image") or "--rm" in rest else "change"
         # Only the whole of a target it built; never one of its versions.
         return [*out, (perm, f"image:{t}" if sub in ("rm", "setup", "update") and t else "", f"container {sub} {t}".strip() + ", which it didn't make")]
+    if cmd == "group":
+        name = words[1].partition("/")[0] if len(words) > 1 else ""
+        if sub in ("", "ps", "logs", "up", "test"):
+            return out                  # up and test: over a group it didn't start, groupcmds asks
+        if sub == "down" and "--all" in rest:
+            return [*out, ("others", "", "removing every group")]
+        return [*out, ("others", f"group:{name}", f"group {sub} of {name}, which it didn't start")]
     if cmd == "layer":
         key = f"layer:{_machine(words[1])}/{words[2]}" if len(words) > 2 else ""
         if sub == "list" or not sub:
@@ -880,7 +903,7 @@ FREE = [                                # (methods, path) an agent may always se
     ("POST", r"/instances/[^/]+/[^/]+/(progress|track|net/.*)"), ("POST", r"/uploads(/forward)?"), ("POST", r"/start"),
     ("POST", r"/disks/[^/]+/(diff|export)"), ("POST", r"/errors"), ("POST", r"/downloads/[^/]+/sha256"),
     ("POST", r"/recipes/[^/]+/preview"), ("POST", r"/runs/sequence"), ("POST", r"/start/staged"),
-    ("POST", r"/ui/(code|ticket)"),
+    ("POST", r"/ui/(code|ticket)"), ("POST", r"/groups/[^/]+/[^/]+"),
 ]
 OWN = [                                 # ... and these, on what it made itself
     ("DELETE", r"/leases/([^/]+)", "lease"), ("POST", r"/leases/([^/]+)/pair", "lease"), ("DELETE", r"/jobs/([^/]+)", "job"),
@@ -895,7 +918,7 @@ OWN = [                                 # ... and these, on what it made itself
     ("DELETE", r"/docker/containers/([^/]+)", "container"),
     ("PUT", r"/envs/([^/]+)", "env"), ("DELETE", r"/envs/([^/]+)", "env"), ("POST", r"/envs/([^/]+)/(?:places|rename)", "env"),
     ("DELETE", r"/envs/([^/]+)/places", "env"), ("PUT", r"/aliases/([^/]+)", "alias"), ("DELETE", r"/aliases/([^/]+)", "alias"),
-    ("DELETE", r"/recipes/([^/]+)", "recipe"),
+    ("DELETE", r"/recipes/([^/]+)", "recipe"), ("DELETE", r"/groups/links/([^/]+)", "group"),
 ]
 # Here or on a node (/nodes/<node>/host/terminal: a shell on that computer).
 SCREEN_READS = re.compile(r"(?:/nodes/[^/]+)?/host/.*(vnc|shell|terminal|ws).*")
@@ -920,7 +943,7 @@ def check_request(method: str, path: str, layout: config.Layout, agent: str, own
         return need("admin" if path.endswith("/network") else "change", "opening a VM's or container's ports on this computer")
     m = re.fullmatch(r"/nodes/([^/]+)/(.*)", path)
     if m and not m.group(2).startswith("update"):
-        if not re.match(r"(leases|instances|jobs|images|machines|layers|uploads|host-devices)(/|$)", m.group(2)):
+        if not re.match(r"(leases|instances|jobs|images|machines|layers|uploads|host-devices|groups)(/|$)", m.group(2)):
             need("admin", "changing another computer")
         return                           # what's asked of a node, the node checks itself
     if re.match(r"/agents(/|$)", path):

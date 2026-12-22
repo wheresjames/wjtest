@@ -180,6 +180,7 @@ The [documentation](docs/README.md) covers everything in depth. Good places to s
 | [Projects and wjtest.toml](docs/projects.md) | How a project tells wjtest how to build and check it |
 | [Writing checks](docs/checks.md) | Check runners, window drivers, screenshots, results |
 | [Runs](docs/runs.md) | Any command on any target, recipes and examples |
+| [Groups](docs/groups.md) | Several instances of an application on one network, for testing distributed applications ([example](examples/primes/)) |
 | [Machines](docs/machines.md) and [VMs](docs/vms.md) | Adding machines, leases, screens, layers |
 | [Android workflows](docs/android.md) | Testing an Android app on emulators and phones |
 | [Sharing and nodes](docs/sharing.md) | Using other computers' machines |

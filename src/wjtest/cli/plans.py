@@ -87,6 +87,11 @@ def machine(name: str, layout: config.Layout, *, disks: bool, card: bool) -> lis
 
 def plan(argv: list[str], layout: config.Layout) -> list[dict] | None:
     """What it would delete; None for a command that has no dry run."""
+    if argv[:2] == ["group", "down"]:
+        from ..run import groups
+        recs = groups.records(layout)
+        return [_row("group", r["name"], note=f"{r['count']} nodes on " + ", ".join(p["at"] for p in r["parts"]))
+                for r in recs if "--all" in argv or r["name"] in argv[2:]]
     from ..catalog import aliases
     from ..containers import envs
     from ..catalog import guests

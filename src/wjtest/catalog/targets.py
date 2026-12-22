@@ -168,7 +168,7 @@ def project_targets(project) -> list[str | Want]:
     t = project.section("targets")
     out: list[str | Want] = []
     for k, v in t.items():
-        if k in ("containers", "reuse", "local"):
+        if k in ("containers", "groups", "reuse", "local"):
             continue
         if k == "vm":
             for i, row in enumerate(v if isinstance(v, list) else [v]):

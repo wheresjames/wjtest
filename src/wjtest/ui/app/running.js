@@ -12,6 +12,7 @@ import { termButtons } from "./clipboard.js";
 import { viewContainer } from "./containers.js";
 import { nodeDot } from "./settings.js";
 import { labNote, labSeen } from "./labactivity.js";
+import { apart, groupFactsAgain, groupFold } from "./groups.js";
 import { routeLeft, routeNow } from "./routing.js";
 import { viewScreen } from "./hostscreen.js";
 import { viewDevice } from "./device.js";
@@ -223,7 +224,7 @@ async function runOverview(host) {
       <span class="muted">${b.by_hand ? "set it up by hand on its install screen" : esc(b.status || "")}${b.user && b.user !== user ? ` · ${esc(b.user)}` : ""}${b.since ? ` · since ${actHm(b.since)}` : ""}</span>
       ${!b.by_hand && b.progress != null ? progHtml({ progress: b.progress }) : ""}</div>`; };
   // A computer's head (labHead): the same columns as Machines › Dashboard's.
-  const runHead = (c) => labHead({ where: c.where, cpu: c.row?.cpu, t: c.t, n: c.vms.length + c.ctrs.length + c.tests.length + c.builds.length,
+  const runHead = (c) => labHead({ where: c.where, cpu: c.row?.cpu, t: c.t, n: c.vms.length + c.ctrs.length + c.groups.length + c.tests.length + c.builds.length,
     down: !c.ok, error: c.error, links: labLinks(c.where, "running") });
   // Each computer on its own: drawn as soon as this one has answered, the others added as each
   // does (one slow to answer holds up only its own section: "asking…" meanwhile).
@@ -252,7 +253,10 @@ async function runOverview(host) {
       const vms = (r?.t?.vms || []).flatMap((g) => (g.instances || []).filter((i) => i.running).map((i) => ({ ...i, ico: machIco(g) })));
       const shown = all ? vms : vms.filter((i) => !who(i) || who(i) === user);
       others += vms.length - shown.length;
-      const ctrs = (r?.c?.running || []).filter((x) => x.up && !x.name.startsWith("wjtest-browse-"));
+      // A group's containers are one entry, its stopped nodes with it.
+      const { rest, groups: gs } = apart(r?.c?.running || []);
+      const ctrs = rest.filter((x) => x.up && !x.name.startsWith("wjtest-browse-"));
+      const groups = gs.filter((g) => g.up);
       // Tests on a VM shown as a tile say so there; the others (containers, physical) here.
       const onTiles = new Set(shown.map((i) => i.ref));
       const tests = (c.row?.tests || []).filter((t) => !onTiles.has(t.ref));
@@ -260,15 +264,16 @@ async function runOverview(host) {
       const builds = c.row?.items?.builds || [];
       // Android devices on the computer itself (hosts' emulators): every user's, the caller's marked.
       const devs = r?.devs || [];
-      return { ...c, vms: shown, ctrs, tests, builds, devs, t: r?.t, hidden: vms.length - shown.length, waiting: c.ok && !r };
+      return { ...c, vms: shown, ctrs, groups, tests, builds, devs, t: r?.t, hidden: vms.length - shown.length, waiting: c.ok && !r };
     });
-    const now = JSON.stringify([all, comps.map((c) => [c.where, c.ok, c.waiting, c.vms.map((i) => [i.ref, i.vnc]), c.ctrs.map((x) => x.name), c.tests.map((t) => t.ref), c.builds.map((b) => [b.id, b.state, handWait(b)]), c.devs.map((x) => x.serial)]),
+    const now = JSON.stringify([all, comps.map((c) => [c.where, c.ok, c.waiting, c.vms.map((i) => [i.ref, i.vnc]), c.ctrs.map((x) => x.name), c.groups.map((g) => g.all.map((x) => [x.name, x.up])), c.tests.map((t) => t.ref), c.builds.map((b) => [b.id, b.state, handWait(b)]), c.devs.map((x) => x.serial)]),
       phys.map((p) => [p.name, (p.tests || []).length, p.leased_by]), others]);
     if (now === sig) {
       // The same machines: their lines only (time left, uptime, progress, load).
       for (const c of comps) {
         c.vms.forEach((i) => { const m = host.querySelector(`[data-rmeta="${CSS.escape(runKey(c.where, i.ref))}"]`); if (m) m.innerHTML = vmMeta(i); });
         c.ctrs.forEach((x) => { const m = host.querySelector(`[data-rmeta="${CSS.escape(runKey(c.where, x.name))}"]`); if (m) m.innerHTML = ctrMeta(x); });
+        c.groups.forEach((g) => groupFactsAgain(host, c.where, g));
         const l = host.querySelector(`[data-rhead="${CSS.escape(c.where)}"]`);
         if (l) l.outerHTML = runHead(c);
         const ts = host.querySelector(`[data-rtests="${CSS.escape(c.where)}"]`);
@@ -294,18 +299,19 @@ async function runOverview(host) {
     const section = (c) => {
       if (c.waiting) return `<section class="rcomp idle"><div class="rchead"><strong>${esc(c.name)}</strong><span class="muted asmall"> asking…</span></div></section>`;
       const tiles = c.vms.map((i) => vmTile(c, i)).join("") + c.devs.map((x) => devTile(c, x)).join("") + c.ctrs.map((x) => ctrTile(c, x)).join("");
-      const idle = c.ok && !tiles && !c.tests.length && !c.builds.length && !c.devs.length;
+      const idle = c.ok && !tiles && !c.groups.length && !c.tests.length && !c.builds.length && !c.devs.length;
       const head = runHead(c);
       // Nothing shown: a line saying so (others' VMs hidden: how many).
       const empty = !idle ? "" : idleLine(c.hidden ? `None running for this user: ${c.hidden} for other users (<em>All users</em> shows them)` : undefined);
       return `<section class="rcomp${c.ok ? "" : " idle"}">${head}${empty}
         <div data-rtests="${esc(c.where)}">${c.tests.map(testLine).join("")}${c.builds.map((b) => buildLine(c, b)).join("")}</div>
+        ${c.groups.map((g) => groupFold(c.where, g)).join("")}
         ${tiles ? `<div class="rgrid">${tiles}</div>` : ""}</section>`;
     };
     const physSection = phys.length ? `<section class="rcomp"><div class="rchead"><strong>Physical machines</strong></div>
         ${phys.map((p) => (p.tests || []).length ? (p.tests || []).map(testLine).join("")
           : `<div class="rtest">${sico("physical")}<strong>${esc(p.name)}</strong> <span class="muted">${p.leased_by ? `leased by ${esc(p.leased_by)}` : "idle"}</span></div>`).join("")}</section>` : "";
-    const anything = comps.some((c) => c.vms.length || c.ctrs.length || c.tests.length || c.builds.length || c.devs.length) || phys.some((p) => (p.tests || []).length);
+    const anything = comps.some((c) => c.vms.length || c.ctrs.length || c.groups.length || c.tests.length || c.builds.length || c.devs.length) || phys.some((p) => (p.tests || []).length);
     const toggle = `<div class="seg rall" id="rall" role="radiogroup" aria-label="VMs by owner">
       <label title="VMs leased or owned by ${esc(user)}"><input type="radio" name="rall" value=""${all ? "" : " checked"}>${esc(user || "this user")}</label>
       <label title="VMs of every user (other users': view only)"><input type="radio" name="rall" value="1"${all ? " checked" : ""}>All users</label></div>`;

@@ -46,6 +46,7 @@ import "./app/hostscreen.js";
 import "./app/limits.js";
 import "./app/licences.js";
 import "./app/hostenvdetail.js";
+import { start as groupsStart } from "./app/groups.js";
 
 screentoolsStart();
 viewsStart();
@@ -58,4 +59,5 @@ workbenchStart();
 disksStart();
 themeStart();
 highlightStart();
+groupsStart();
 init();

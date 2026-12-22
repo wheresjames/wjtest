@@ -11,6 +11,7 @@ import { runDur } from "./start.js";
 import { actHm } from "./activity.js";
 import { knowAdmin } from "./containers.js";
 import { labNote, labSeen } from "./labactivity.js";
+import { apart, groupFold } from "./groups.js";
 import { routeLeft, routeNow } from "./routing.js";
 import { refreshSoon } from "./theme.js";
 import { hostScreenUseful } from "./hostscreen.js";
@@ -194,7 +195,9 @@ export async function viewLabDashboard() {
         }
       }
       // A test's containers (wjtest test): the test on their lines, as on a VM's, not a line of its own.
-      const ctrs = (c?.running || []).filter((y) => y.up && !y.name.startsWith("wjtest-browse-"));
+      const { rest, groups } = apart(c?.running || []);
+      groups.filter((g) => g.up).forEach((g) => out.push(groupFold(w, g)));
+      const ctrs = rest.filter((y) => y.up && !y.name.startsWith("wjtest-browse-"));
       const testOf = (x) => (row.tests || []).find((y) => x.target && y.ref === x.target);
       for (const x of ctrs) {
         const tx = testOf(x);

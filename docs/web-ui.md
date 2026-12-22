@@ -572,6 +572,7 @@ it says:
 - **who tests what here:** each test (a check, a deploy, a run) with its machine, who started
   it (`alice`, or `alice@laptop` for a test from another computer), for how long, and its
   progress bar and status line;
+- **groups:** a [group](groups.md) is one line on each computer it has nodes on, with how many;
 - **what waits and what builds:** leases queued for a machine, image builds, machines leased
   but idle;
 - **AI agents at work:** under this computer, an **AI** line for each agent with something

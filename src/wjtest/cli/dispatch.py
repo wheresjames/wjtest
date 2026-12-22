@@ -98,6 +98,30 @@ A project's tests (run here, in the project's directory; results in <project>/.w
   targets [--build]               [targets]: the machine that fits each, built or not; --build adds
                                   and builds what's missing
 
+Groups (several instances of an application on one network, in containers):
+  group up [name] [--count N] [--env NAME=VALUE]... [--on T] [-- command]
+                                  install the project once and start N nodes from it, on a network
+                                  of their own where they are node1, node2, ...; from
+                                  [groups.<name>] in wjtest.toml, or from options (--packages
+                                  --install --port --ready --in-order --memory --root --no-src);
+                                  returns when every node is ready; a group that is up is replaced
+                                  --across local,lab1 --per-computer N: over several computers
+  group test [name] [--steps S] [--keep-failed] [--repeat N]
+                                  a fresh group, its test ([groups.<name>.test]), its logs, removed
+  group ps | group logs <group>[/node] [-f] | group exec <group>/<node> [-- command]
+                                  the groups that are up; what their nodes write, merged; a
+                                  command (or a shell) in a node
+  group stop|kill|start|pause|resume <group>[/nodes]
+                                  nodes: 2, 2,3, 1-3 or all
+  group netdown|netup <group>/<nodes> | group split <group> 1 2,3 | group heal <group>
+  group net <group>/<nodes> delay=200ms loss=5% | group net <group>/<nodes> ok
+                                  the network: cut off, separated, bad (also jitter= corrupt=
+                                  duplicate= rate=1mbit)
+  group do <group> 'netdown 2; sleep 3s; netup 2'
+                                  several of these in turn; also ready, exec 2 <cmd>, until 10s exec 2 <cmd>
+  group down <group> | group down --all
+                                  remove it; groups also end by themselves after 8 hours
+
 Machines:
   machine available               the catalog: what can be added
   machine add <blueprint> [--desktop D|console] [--name N] [--memory 6G] [--disk 40G]
@@ -517,6 +541,7 @@ OWN_HELP = {(x,) for x in ("run", "test", "check", "prepare", "lease", "clean", 
                            "copy")} | {
     ("container", "save"), ("container", "tools"), ("vm", "tools"), ("env", "set"), ("image", "push"), ("image", "pull"), ("machine", "add"),
     ("machine", "remove"), ("node", "add"), ("node", "install"), ("node", "uninstall"), ("node", "update"),
+    ("group", "up"), ("group", "test"), ("group", "logs"), ("group", "exec"),
     ("blueprint", "copy"), ("blueprint", "export"), ("blueprint", "import"), ("blueprint", "preview"),
     ("blueprint", "save"), ("blueprint", "verify")}
 
@@ -582,6 +607,9 @@ def _main(argv: list[str]) -> int:
         if argv[:1] == ["_hostrun"] and len(argv) == 2:        # a node's wjtestd: a run's command here
             from ..run import nodehost
             return nodehost.hostrun(argv[1])
+        if argv[:1] == ["group"]:
+            from . import groupcmds
+            return groupcmds.command(argv[1:], config.Layout(), LOCAL)
         if argv[:1] == ["android"]:
             from . import androidcmds
             return androidcmds.command(argv[1:], config.Layout())

@@ -174,6 +174,9 @@ says so and `wjtest targets --build` adds and builds a machine for it (20 to 60 
         └─ else: wjtest targets says none fits; wjtest targets --build adds one
 ```
 
+**Groups:** `groups = ["cluster"]` names groups of [`[groups]`](#groupsname) whose tests
+`wjtest test` runs after the other targets.
+
 **A name** means that machine: `vms = ["windows-11"]` is the machine called `windows-11` here,
 and a blueprint when no machine has that name.
 
@@ -728,6 +731,25 @@ tables, each `run = "<name>"` or a run in full.
 A named run takes the project's settings from the rest of the file (`[targets]` as its machines
 when it names none, `[project] exclude`, packages and toolsets), but not the project's own test:
 its steps, `[check.*]`, `try` and `[checks]` are left out.
+
+## [groups.\<name\>]
+
+Several instances of the application on one network, for testing a distributed application, and
+the test they are for:
+
+```toml
+[groups.cluster]
+on = "debian-13-xfce"
+count = 3
+command = "exec ./myapp --join $WJTEST_PEERS"
+port = 7000
+
+[groups.cluster.test]
+steps = "exec 1 ./myapp status; kill 2; until 10s exec 1 ./myapp has-leader"
+```
+
+`wjtest group test cluster` runs it. Every key, the steps and groups over several computers are in
+[Groups](groups.md).
 
 ## Environment overrides
 

@@ -9,7 +9,8 @@ alias, <env>@<target>, docker:<name>; a machine, an environment on one, a target
 needs, vm:<name>. Containers go first, side by side (built, then checked in a session each:
 providers/container.py); then the machines one after another, each on a fresh lease (lease,
 deploy, check, release); then the Android devices (mobile/projectapp.py: the APK built once,
-each device started for its check and stopped). Everything goes into one run folder: a
+each device started for its check and stopped); then the groups ([targets] groups: each one's own
+test, run/grouptest.py). Everything goes into one run folder: a
 summary.md, and the report.
 
 wjtest check <ref> is the checks alone, on a held instance (after wjtest deploy <ref>).
@@ -48,7 +49,7 @@ def repeat_count(text: str) -> int:
 def parse(argv: list[str]) -> argparse.Namespace:
     p = util.Parser(prog="wjtest test", description="The project's checks on its targets: "
                                 "[targets]'s containers and machines, or the ones named.")
-    p.add_argument("targets", nargs="*", help="containers or machines (docker:<name>, vm:<name> to say which)")
+    p.add_argument("targets", nargs="*", help="containers, machines or groups (docker:<name>, vm:<name>, group:<name> to say which)")
     kind = p.add_mutually_exclusive_group()
     kind.add_argument("--all", action="store_true", help="every target of [targets] (without it: pick them from a list)")
     kind.add_argument("--containers", action="store_true", help="all the containers of [targets]")
@@ -67,6 +68,21 @@ def parse(argv: list[str]) -> argparse.Namespace:
                    help="machines: place each plain machine name on the first computer in the preferred order "
                         "that can run it (wjtest where shows the choice)")
     return p.parse_args(argv)
+
+
+class GroupName(str):
+    """A group of wjtest.toml's among the targets to test."""
+
+
+def project_groups(proj: Project) -> list[GroupName]:
+    """[targets] groups, each one of [groups]."""
+    from ..run import groups
+    v = proj.section("targets").get("groups") or []
+    out = [GroupName(x) for x in dict.fromkeys(map(str, v if isinstance(v, list) else [v]))]
+    for n in out:
+        if n not in groups.defined(proj):
+            ui.die(f"[targets] groups: there is no [groups.{n}] in {proj.root / 'wjtest.toml'}")
+    return out
 
 
 def is_container(name: str, proj: Project | None, layout: config.Layout) -> bool:
@@ -97,15 +113,22 @@ def split_targets(names: list[str], proj: Project, layout: config.Layout) -> tup
     from ..catalog import targets as tg
     from ..providers import container
     if names:
+        from ..run import groups
         containers, vms = [], []
         for n in dict.fromkeys(names):
-            if is_container(n, proj, layout):
+            if n.startswith("group:") or n in project_groups(proj):
+                n = n.removeprefix("group:")
+                if n not in groups.defined(proj):
+                    ui.die(f"no [groups.{n}] in {proj.root / 'wjtest.toml'}")
+                vms.append(GroupName(n))
+            elif is_container(n, proj, layout):
                 containers.append(n.removeprefix("docker:"))
             else:
                 vms.append(n)
         return containers, vms
     from ..mobile import projectapp
-    containers, vms = container.project_containers(proj), [*tg.project_targets(proj), *projectapp.project_devices(proj)]
+    containers = container.project_containers(proj)
+    vms = [*tg.project_targets(proj), *projectapp.project_devices(proj), *project_groups(proj)]
     if not containers and not vms:
         containers = [t for t in container.built_targets() if container.has_desktop(t)]
     return containers, vms
@@ -158,10 +181,10 @@ def pick(proj: Project, layout: config.Layout, node: str | None = None) -> tuple
         items = [(projectapp.target_row(d := projectapp.on_node(t, node, layout), layout, proj), d) if r["kind"] == "device"
                  else (r, t) for r, t in items]
     if not project_local_allowed(proj):         # [targets] local = false: its containers aren't offered
-        items = [(r, t) for r, t in items if r["kind"] != "container"]
-    if not proj.checks_dir:                     # no checks: only its devices can be tested (their [check.android])
+        items = [(r, t) for r, t in items if r["kind"] not in ("container", "group")]
+    if not proj.checks_dir:                     # no checks: only its devices ([check.android]) and groups have a test of their own
         offered = items
-        items = [(r, t) for r, t in items if r["kind"] == "device"]
+        items = [(r, t) for r, t in items if r["kind"] in ("device", "group")]
         if offered and not items:
             ui.die(f"no [checks] dir in {proj.root / 'wjtest.toml'}: wjtest test runs the project's checks (docs/checks.md)")
     if not items:
@@ -209,6 +232,8 @@ def run(argv: list[str], layout: config.Layout, hold, hold_instance, local: bool
         containers = []
     if a.containers:
         vms = []
+    group_names = [] if a.vms or a.containers else [v for v in vms if isinstance(v, GroupName)]
+    vms = [v for v in vms if not isinstance(v, GroupName)]
     from ..mobile import projectapp
     devices = [v for v in vms if projectapp.looks_like(v)]
     vms = [v for v in vms if not projectapp.looks_like(v)]
@@ -218,7 +243,7 @@ def run(argv: list[str], layout: config.Layout, hold, hold_instance, local: bool
         ui.die(f"no [checks] dir in {proj.root / 'wjtest.toml'}: wjtest test runs the project's checks (docs/checks.md)")
     if containers:
         project.refuse_local(proj, f"testing in containers ({', '.join(map(str, containers))})")
-    if not containers and not vms and not devices:
+    if not containers and not vms and not devices and not group_names:
         what = "containers" if a.containers else "machines" if a.vms else "targets"
         ui.die(f"no {what} to test: list them in [targets] of {proj.root / 'wjtest.toml'} "
                "(containers = [...], vms = [...]), or name them: wjtest test <target>... "
@@ -235,18 +260,19 @@ def run(argv: list[str], layout: config.Layout, hold, hold_instance, local: bool
     # On the UI's Activity page as a run of its own: what this terminal shows, live, and the
     # report. Its log is in a hidden folder of the run's (a folder with a log.txt is a target's to
     # the report); each machine's deploy and check are runs of their own as well.
-    names = [str(getattr(x, "label", x)) for x in [*containers, *vms, *devices]]
+    names = [str(getattr(x, "label", x)) for x in [*containers, *vms, *devices, *group_names]]
     label = f"{proj.name} test"
     with runcore.recorded(layout, label, {"kind": "test", "name": names[0] if len(names) == 1 else f"{len(names)} targets",
                                           "targets": names}, out / ".console", label=label, project=proj.name,
                           command=" ".join(["wjtest test", *argv]) if argv else f"wjtest test {' '.join(names)}",
                           nest=True) as rec:
-        rec.rc = _test(a, proj, layout, containers, vms, hold, hold_instance, run_id, out, rec.fields, devices)
+        rec.rc = _test(a, proj, layout, containers, vms, hold, hold_instance, run_id, out, rec.fields, devices, group_names)
     return rec.rc
 
 
 def _test(a, proj: Project, layout: config.Layout, containers: list, vms: list, hold, hold_instance,
-          run_id: str, out: Path, record: dict | None = None, devices: list | None = None) -> int:
+          run_id: str, out: Path, record: dict | None = None, devices: list | None = None,
+          group_names: list | None = None) -> int:
     from ..containers import envs
     from ..providers import container
     t0 = time.time()
@@ -267,7 +293,26 @@ def _test(a, proj: Project, layout: config.Layout, containers: list, vms: list, 
     if devices:
         from ..mobile import projectapp
         machine_rows += projectapp.test_devices(proj, layout, list(dict.fromkeys(devices)), run_id, out, a.keep_failed)
+    machine_rows += [test_group(n, proj, layout, out, a.keep_failed) for n in group_names or []]
     return finish(proj, run_id, out, done, machine_rows, t0, record)
+
+
+def test_group(name: str, proj: Project, layout: config.Layout, out: Path, keep_failed: bool) -> dict:
+    """One of [targets] groups: its own test ([groups.<name>.test]), as a row of the summary."""
+    from ..providers.container import counts
+    from ..run import groups
+    from . import groupcmds
+    ui.heading(f"group {name}")
+    t0, folder = time.time(), f"group-{name}"
+    try:
+        d = groups.definition(name, groups.defined(proj)[name], f"[groups.{name}]", testing=True)
+        r = groupcmds.recorded(d, proj, proj.root, layout, out / folder, keep_failed, f"wjtest group test {name}")
+    except ui.Fatal as e:
+        ui.bad(f"group {name}: {e}")
+        r = {"result": "error", "why": str(e), "tests": None}
+    return {"name": f"group {name}", "kind": "group", "result": r["result"], "checks": counts(out / folder / "results.json"),
+            "minutes": f"{(time.time() - t0) / 60:.0f}", "report": "",
+            "data": {"why": r["why"], "tests": r["tests"], "dir": str(out / folder)}}
 
 
 def finish(proj: Project, run_id: str, out: Path, containers: list[dict], machine_rows: list[dict], t0: float,
@@ -302,7 +347,9 @@ def finish(proj: Project, run_id: str, out: Path, containers: list[dict], machin
              "machines": [{"ref": None, "rc": None, "checks": None, "tests": None, "dir": None, "screen": None,
                            **r["data"], "machine": r["name"], "result": r["result"],
                            "why": r["checks"] if r["result"] == "skipped" else r["data"].get("why", "")}
-                          for r in machine_rows]})
+                          for r in machine_rows if r.get("kind") != "group"],
+             "groups": [{"group": r["name"].removeprefix("group "), "result": r["result"], **r["data"]}
+                        for r in machine_rows if r.get("kind") == "group"]})
     secs = time.time() - t0
     ui.log(f"{int(secs // 60)} min {int(secs % 60)} s; summary: {out / 'summary.md'}")
     from .. import reporting

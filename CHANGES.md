@@ -196,3 +196,18 @@
 - `!` Closing a container's terminal ends what still runs in it
 - `!` A long paste into a terminal arrives whole
 - `+` `wjtest term --on <Linux VM> --x11`: graphical programs started in the shell open on this desktop
+
+## 1.3.6
+
+- `+` **Groups** (`wjtest group`, `[groups.<name>]`): several instances of an application in containers on
+  one network, for testing distributed applications. The project is installed once; nodes find each other by
+  name, have variables with their number (`NODE_NAME = "Node{n}"`), and are ready when they listen
+- `+` Faults while a group runs: nodes stopped, killed, frozen, cut off, separated from each other or given a
+  bad connection, by command or as steps: `netdown 2; sleep 3s; netup 2`
+- `+` `wjtest group test`: a group's test (`[groups.<name>.test]`: steps, a command or a script), with every
+  node's log merged; `[targets] groups` has `wjtest test` run them too
+- `+` A group over several computers (`--across local,lab1 --per-computer 3`), its network through the
+  connection wjtestd already has. Each of them needs this version
+- `+` `examples/`: a first example project, primes, a small cluster and its test
+- `+` The web UI and the desktop widget show a group as one entry with its number of nodes, which unfolds in
+  the web UI

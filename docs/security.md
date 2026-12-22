@@ -101,7 +101,7 @@ are kept shut:
 | Lease, watch read-only, see who holds what | computers with test |
 | Hold, SSH relay, input, save as layer | the lease's holder only |
 | Stop, reset, release, extend | the holder, and computers with control |
-| Images, machines, layers' deletion, containers, generic jobs, storage, pairings, stopping the daemon | computers with control |
+| Images, machines, layers' deletion, containers, parts of groups, generic jobs, storage, pairings, stopping the daemon | computers with control |
 
 - Test and control are switches the node sets for each paired computer, at any time (control
   includes test). The node's own user (its UI, its Unix socket) may do everything.

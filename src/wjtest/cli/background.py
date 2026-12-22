@@ -30,7 +30,7 @@ ID = re.compile(r"b-[0-9a-f]{8}")
 # What can be started this way: the commands that take a while and need nobody at the keyboard.
 CAN = {"run": None, "test": None, "check": None, "deploy": None, "task": None, "prepare": None, "lease": None,
        "vm": {"create", "update", "setup", "up", "tools", "reset"}, "machine": {"add"}, "image": {"gc", "push"},
-       "container": {"build", "setup", "update", "tools"}, "blueprint": {"verify"}, "runs": {"again"}}
+       "container": {"build", "setup", "update", "tools"}, "blueprint": {"verify"}, "runs": {"again"}, "group": {"up", "test"}}
 
 
 def root(layout: config.Layout) -> Path:

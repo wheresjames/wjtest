@@ -189,7 +189,8 @@ here (who, what, since when, their progress), leases queued, builds, the last ru
 at work, the machine's load, and whether this computer's own desktop is under test. `?lab=1` adds a line
 for each node this computer uses (each node's own `/status`, over the mutual-TLS link) and
 for each physical machine it drives. Other computers' users see a node's `/status` without
-runs, and without who tests unless `[node] status_users` allows it.
+runs, and without who tests unless `[node] status_users` allows it. A [group](groups.md)'s containers are one
+of the running rows (`group`, `nodes`, `from`).
 
 `GET /widget` says whether this computer's widget runs and starts at login, and `POST /widget`
 (`{running, at_login, stacking}`) changes that: Settings › System's **Desktop widget**. Started from

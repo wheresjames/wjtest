@@ -47,6 +47,24 @@ Run in the project's directory; results go into `<project>/.wjtest/`.
 | `prepare <machine> [--force]` | Build the project's layer on a machine. |
 | `targets` | `[targets]`: which machines are added, built and prepared. |
 
+## Groups
+
+Several instances of an application on one network, in containers. See [Groups](groups.md).
+
+| Command | Does |
+|---|---|
+| `group up [name] [options] [-- command]` | Install the project once, start the nodes, wait until they are ready. Options replace what `[groups.<name>]` says: `--count`, `--env NAME=VALUE`, `--on`, `--packages`, `--install`, `--port`, `--ready`, `--ready-timeout`, `--in-order`, `--memory`, `--root`, `--no-src`, `--name`, `--across A,B`, `--per-computer N`. |
+| `group test [name] [--steps S] [--timeout T] [--keep-failed] [--repeat N]` | A fresh group, its test, its logs; the group removed. |
+| `group ps` | The groups that are up, their nodes and the faults in force. |
+| `group logs <group>[/nodes] [-f] [--tail N]` | What the nodes write, merged in order of time. |
+| `group exec <group>[/nodes] [--root] [-- command]` | A command in a node, or in several; without one, a shell in a node. |
+| `group stop\|kill\|start\|pause\|resume <group>[/nodes]` | The nodes: `2`, `2,3`, `1-3` or `all`. |
+| `group netdown\|netup <group>/<nodes>` | Cut nodes off the network, and end it. |
+| `group split <group> 1 2,3` / `group heal <group>` | Separate nodes from each other, and end it. |
+| `group net <group>/<nodes> delay=200ms loss=5%` / `... ok` | A bad connection (`delay`, `jitter`, `loss`, `corrupt`, `duplicate`, `rate`), and its end. |
+| `group do <group> '<steps>'` | Several of these in turn, with `sleep`, `ready`, `exec` and `until`. |
+| `group down <group>` / `group down --all` | Remove a group, or all of them. |
+
 ## Machines
 
 | Command | Does |

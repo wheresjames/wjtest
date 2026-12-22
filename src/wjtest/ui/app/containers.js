@@ -12,6 +12,7 @@ import { layoutStage, startHandoverContainer, terminalAt, wireDragbar, wireStage
 import { appearanceFields, appearanceValues, dialog, field, tabsDialog } from "./workbench.js";
 import { n0, sizeTxt } from "./disks.js";
 import { refreshSoon } from "./theme.js";
+import { groupHint } from "./groups.js";
 
 // ---- containers: started from an image, watched (Docker page) ----------------------------
 // Start on an image: a new container from it. wjtest's images only with a shell (their own
@@ -159,6 +160,7 @@ export async function viewContainer(name) {
   const panel = (x) => {
     const paused = x.state === "paused";
     const gone = x.auto_remove ? " It's removed when it stops, with what it wrote." : "";
+    if (groupHint(x.name)) return groupHint(x.name);
     const stop = x.auto_remove ? holdBtn("Stop", { dact: "stop", name: x.name, confirm: `Stop ${x.name}?${gone}` }) : btn("Stop", { dact: "stop", name: x.name });
     const acts = paused
       ? btn("Resume", { dact: "unpause", name: x.name, title: "Carry on where it was paused" }, "primary") + stop

@@ -63,6 +63,9 @@ SCHEMA: dict = {
               "android": {"app", "wait", "command", "reports", "env"}},
     "tasks": {"*": {"command", "host", "push_source", "guest_os", "lease", "deploy"}},
     "runs": "*",
+    "groups": {"*": {**{k: None for k in ("on", "count", "packages", "install", "command", "env", "port", "ready", "ready_timeout",
+                                          "start", "root", "memory", "per_computer", "across", "source")},
+                     "test": {"steps", "command", "host", "timeout", "reports", "allow_exit"}}},
 }
 _said: set[str] = set()
 

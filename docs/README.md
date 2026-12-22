@@ -49,6 +49,8 @@ Then pick a path:
   progress and results.
 - [Containers](containers.md): fast automated checks in desktop containers, and environments
   of build tools.
+- [Groups](groups.md): several instances of an application on one network, for testing
+  distributed applications: nodes stopped, cut off and separated, on one computer or several.
 - [Runs](runs.md): `wjtest run`, any command on any target, recorded, with or without a
   `wjtest.toml`.
 - [Suggest](suggest.md): what Start's **Plan** finds in a project, and how the ticked steps

@@ -53,6 +53,8 @@ EXAMPLES = {
     "env": ["wjtest env set build-tools cmake ninja --on debian-13-xfce"],
     "machine": ["wjtest machine add debian-13 --desktop xfce", "wjtest machine remove old --images --dry-run"],
     "vm": ["wjtest vm list --json", "wjtest vm rm old --dry-run", "wjtest vm port debian-13-xfce/work add 8000"],
+    "group": ["wjtest group up cluster --count 5", "wjtest group kill cluster/2", "wjtest group test cluster",
+              "wjtest group up --on image:python:3.13-alpine --count 3 --port 7000 -- 'python3 app.py'"],
     "agent": ["wjtest agent status", "wjtest agent allow others --for 30m", "wjtest agent limits --vms 2 --hours 1"],
 }
 

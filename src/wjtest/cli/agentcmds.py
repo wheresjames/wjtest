@@ -233,6 +233,7 @@ def running(layout: config.Layout, agent: str = "") -> list[dict]:
     from . import background
     from .. import util
     from ..client import Client
+    from ..run import groups
     c = Client(layout).ensure()
 
     def theirs(a: str) -> bool:
@@ -254,8 +255,10 @@ def running(layout: config.Layout, agent: str = "") -> list[dict]:
             serial = (x.get("info") or {}).get("serial")
             out.append({"what": "Android device" if device else "VM", "agent": a, "lease": x["id"],
                         "name": f"host/{serial}" if device and serial else x["ref"]})
+    out += [{"what": "group", "name": r["name"], "agent": r["agent"]} for r in groups.records(layout) if theirs(r.get("agent") or "")]
     e = util.engine()
-    out += [{"what": "container", "name": x["name"], "agent": x["agent"]} for x in (agents.live_containers(layout, e, agent) if e else [])]
+    out += [{"what": "container", "name": x["name"], "agent": x["agent"]} for x in (agents.live_containers(layout, e, agent) if e else [])
+            if not x["name"].startswith("wjtest-group-")]
     return out
 
 
@@ -264,6 +267,7 @@ def cleanup(layout: config.Layout, agent: str, me: str) -> int:
 
     from . import background
     from ..client import Client, DaemonError
+    from ..run import groups
     if me and agent and agent != me:
         raise agents.refuse(me, "others", f"ending what {agent} has running")
     agent = me or agent
@@ -281,6 +285,8 @@ def cleanup(layout: config.Layout, agent: str, me: str) -> int:
                     c.request("DELETE", f"/jobs/{x['name']}")
                 elif x["what"] == "kept run":
                     c.request("POST", f"/runs/{x['name']}/discard", timeout=120)
+                elif x["what"] == "group":
+                    groups.find(layout, x["name"]).down()
                 elif x["what"] in ("VM", "Android device"):
                     c.request("DELETE", f"/leases/{x['lease']}", timeout=120)
                 else:

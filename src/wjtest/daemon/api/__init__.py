@@ -10,6 +10,7 @@ from . import (
     disks,
     errors,
     general,
+    groups,
     hostwork,
     images,
     instances,
@@ -29,4 +30,4 @@ from . import (
     workbench,
 )
 
-SECTIONS = (general, agents, leases, runs, hostwork, instances, ports, images, blueprints, containers, errors, named_containers, container_layers, devices, terminal, node, remote_cli, lan, workbench, start, disks, network, paired, settings, nodes,)
+SECTIONS = (general, agents, leases, runs, hostwork, groups, instances, ports, images, blueprints, containers, errors, named_containers, container_layers, devices, terminal, node, remote_cli, lan, workbench, start, disks, network, paired, settings, nodes,)

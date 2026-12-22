@@ -1,0 +1,35 @@
+[project]
+name = "primes"
+
+[groups.cluster]
+on = "image:python:3.13-alpine"        # or a container target: debian-13-xfce
+count = 3
+command = "exec python3 node.py"
+port = 7000                            # a node is ready when it listens here
+
+[groups.cluster.test]
+timeout = "2m"
+steps = """
+exec 1 python3 ask.py --by 3           # all three share the work
+
+netdown 2                              # a pulled cable: node2 runs, but nothing reaches it
+exec 1 python3 ask.py --by 2           # the same result from the two that are left
+netup 2
+until 10s exec 1 python3 ask.py --by 3
+
+kill 3                                 # a crash
+exec 2 python3 ask.py --by 2
+start 3
+exec 3 python3 ask.py --by 3           # the node that came back can be asked too
+
+split 1 2,3                            # node1 alone on one side
+exec 1 python3 ask.py --by 1
+exec 2 python3 ask.py --by 2
+heal
+
+net 2 delay=100ms                      # slow, but within the program's timeout
+exec 1 python3 ask.py --by 3
+"""
+
+[targets]
+groups = ["cluster"]                   # wjtest test --all runs the group's test too

@@ -30,6 +30,7 @@ import aiohttp
 from .. import __version__, config
 from ..catalog import guests, machines
 from ..network import netwatch
+from ..run import grouppart
 from ..sharing import nodes
 from ..desktop import sysstat
 from .. import util
@@ -190,14 +191,14 @@ class Status:
         """What runs and is being built in each Machines section, {section: {run, building}}:
         the one count the UI's badges all show (each computer's is the sum).
         run: each VM running or held by a test (once, whichever it is), each wjtest container
-        running (a test's, a terminal's, a kept run's, wjtest's own services), each real computer
+        running (a test's, a terminal's, a kept run's, wjtest's own services; a group's are one), each real computer
         held or tested, runs on this computer itself and its Android devices. building: each build job under way or
         waiting (by its machine's section; a container target's: docker), each layer built."""
         n = {k: {"run": 0, "building": 0} for k in ("qemu", "applevirt", "docker", "physical")}
         vms = set(getattr(self.d, "_seen_running", None) or ())
         containers = self._containers()
-        running_targets = {c["target"] for c in containers if c["target"]}
-        n["docker"]["run"] = len(containers)
+        running_targets = {c["target"] for c in containers if c["target"] and not grouppart.member(c["name"])}
+        n["docker"]["run"] = grouppart.entries(c["name"] for c in containers)
         for t in tests:
             if t.get("kind") == "host":
                 continue                                 # counted below, from the runs
@@ -350,14 +351,15 @@ class Status:
                             "physical": ref.split("/", 1)[0] in self.physical_names()})
         # wjtest's containers running (a term's, one started from the Docker page, a kept run's),
         # each as a running machine is: its target, its name, since when. A test run's or a
-        # check's is its test above (its target is held), so it isn't listed twice.
+        # check's is its test above (its target is held), so it isn't listed twice. A group's: one row.
         held_targets = {t["ref"] for t in tests if t.get("kind") == "container"}
         for c in self._containers():
-            if c["target"] and c["target"] in held_targets:
+            if c["target"] in held_targets and not grouppart.member(c["name"]):
                 continue
             running.append({"ref": f"{c['target']}/{c['short']}" if c["target"] else c["short"], "user": "",
                             "since": c["since"], "kept": c["kept"], "physical": False, "container": c["name"],
                             **({"service": True} if c["service"] else {})})
+        running = [{**x, "from": who(x["from"])} if x.get("group") else x for x in grouppart.folded(running)]
         screen = next((x for x in d.leases.current() if x.target == "host:screen" and x.state == ACTIVE), None)
         on_desktop = [t for t in tests if t["desktop"]]
         busy_by = ""
@@ -426,6 +428,7 @@ class Status:
             row.update(ok=False, error=explain(n.name, e))
             return row
         res = st.get("resources") or {}
+        st["running"] = grouppart.folded(st.get("running") or [])          # an older wjtestd lists each node
         # What's on it, item by item (the widget trees them under the node), and as counts.
         row.update(items={k: (st.get(k) or [])[:8] for k in ("running", "leases", "queued", "builds", "activity")})
         row.update(ok=True, tests=st.get("tests") or [], devices=st.get("devices") or [], running=len(st.get("running") or []), queued=len(st.get("queued") or []),

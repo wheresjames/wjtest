@@ -447,7 +447,13 @@ def machine_items(st: dict, now: float, suffix: str = "", skip: set | None = Non
         if t.get("ref") not in skip:
             rows.append(_test_row(t, now, suffix))
     for x in st.get("running") or []:
-        if x["ref"] not in skip:
+        if x.get("group"):
+            # A group's nodes on this computer: one row, however many there are.
+            n = x.get("nodes") or 0
+            rows.append(Row("instance", x["ref"], f"from {x['from']}" if x.get("from") else "", page="running",
+                            extra={"since": fmt_since(x.get("since"), now), "live": True,
+                                   "tag": f"group · {n} node{'s' if n != 1 else ''}" if n else "group · starting"}))
+        elif x["ref"] not in skip:
             # A container (wjtest's: a term's, one started from the Docker page): its own page.
             ctr = x.get("container")
             rows.append(Row("instance", x["ref"], (x.get("user") or "") + (suffix if x.get("user") else ""),

@@ -60,7 +60,7 @@ from ..catalog import layers, machines
 from ..network import netwatch
 from .. import ui, util
 from ..providers.container import TARGETS as CONTAINER_TARGETS
-from . import agentlog, devicelease, hostscreen, lan, pools, ports, rfb, terminals
+from . import agentlog, devicelease, grouplinks, hostscreen, lan, pools, ports, rfb, terminals
 
 # Split out of this module (2026-12-09 review, R2); every name stays importable from here.
 from .commands import Commands, core_duration, form_extras, form_options, has_build  # noqa: F401
@@ -406,6 +406,7 @@ class Daemon(Commands, Holds, Transfers):
         self.agent_log = agentlog.AgentLog(layout.state / "agent-sessions",
                                            on_change=lambda agent, e: self._emit("agent", {"event": e["kind"], "agent": agent, "ref": e.get("ref")}))
         self.started = time.time()
+        self.groups = grouplinks.Links(self)         # groups on several computers (wjtest group)
         self.update_pending: dict | None = None      # a staged update (POST /daemon/update), for when idle
         self.stopping = asyncio.Event()
         self._storage: tuple[float, dict] | None = None
@@ -1088,6 +1089,8 @@ class Daemon(Commands, Holds, Transfers):
             with contextlib.suppress(Exception):
                 for name in await asyncio.get_running_loop().run_in_executor(None, agents.expire_containers, self.layout):
                     self._emit("container", {"event": "removed", "name": name})
+            with contextlib.suppress(Exception):
+                await self.groups.tick()
             with contextlib.suppress(Exception):
                 for added in await self.remote.poll_requests():
                     self._emit("node", {"event": "added", "name": added["name"], "by": "request"})
@@ -2001,11 +2004,12 @@ class Daemon(Commands, Holds, Transfers):
 
     def counts(self, remote: bool) -> dict:
         """What runs now on each of the UI's main pages, for the counts on their tabs: VMs
-        running, wjtest's containers running (not the browser's own), and deploys, checks and
+        running, wjtest's containers running (not the browser's own; a group's are one), and deploys, checks and
         runs under way on real computers (none for a remote caller, which sees no runs); and the
         image builds under way on the VMs and Docker pages (<page>_building). items: what each
         page lists (its machines, its images), running or not."""
         from ..providers.container import image_name
+        from ..run import grouppart
         from ..util import engine
         feats = config.features()
         vms, phys = 0, set()
@@ -2027,8 +2031,8 @@ class Daemon(Commands, Holds, Transfers):
         if e:
             with contextlib.suppress(OSError, subprocess.SubprocessError):
                 out = subprocess.run([e, "ps", "--format", "{{.Names}}"], capture_output=True, text=True, timeout=10).stdout
-                containers = sum(1 for n in out.split() if n.startswith("wjtest-") and not n.startswith("wjtest-browse-")
-                                 and not netwatch.is_capture_helper(n))
+                containers = grouppart.entries(n for n in out.split() if n.startswith("wjtest-") and not n.startswith("wjtest-browse-")
+                                               and not netwatch.is_capture_helper(n))
                 have = set(subprocess.run([e, "images", "--format", "{{.Repository}}:{{.Tag}}"], capture_output=True, text=True,
                                           timeout=10).stdout.split())
                 # As the Docker page's cards: the targets built, and the user's own, built or not.

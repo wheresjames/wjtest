@@ -425,6 +425,21 @@ def test_a_running_container_is_a_row_with_its_page():
     assert rows[0].extra["tag"] == "running · container" and rows[0].extra["live"]
 
 
+def test_a_group_is_one_row_however_many_nodes_it_has():
+    from wjtest.run import grouppart
+    each = [{"ref": f"image:x/{n}", "user": "", "since": 1000.0 + k, "container": f"wjtest-group-{n}"}
+            for k, n in enumerate(["mesh-node30", "mesh-node2", "mesh-gateway", "mesh.lab-pc-node31"])]
+    one = {"ref": "debian-13-xfce/term", "user": "", "since": 1.0, "container": "wjtest-debian-13-xfce-term"}
+    folded = grouppart.folded([each[0], one, *each[1:]])
+    assert [(x["ref"], x.get("nodes"), x["since"]) for x in folded] == [("mesh", 2, 1000.0), ("debian-13-xfce/term", None, 1.0), ("mesh", 1, 1003.0)]
+    assert grouppart.folded(folded) == folded
+    rows = wm.machine_items({"running": folded}, 1060.0)
+    assert [(r.text, r.right, r.extra["tag"]) for r in rows] == [
+        ("mesh", "", "group · 2 nodes"), ("debian-13-xfce/term", "", "running · container"), ("mesh", "from lab-pc", "group · 1 node")]
+    # The counts say the same: one for a group on a computer.
+    assert grouppart.entries([x["container"] for x in [*each, one]]) == 3
+
+
 def test_a_terminals_work_is_shown():
     st = status(activity=[{"id": "a-1", "label": "image push", "user": "alice", "since": 0}],
                 builds=[{"title": "building win/tools-1", "state": "running", "ref": "win/tools-1", "layer": True,

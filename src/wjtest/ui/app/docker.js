@@ -14,6 +14,7 @@ import { routeLeft, routeNow } from "./routing.js";
 import { copyItem, dialog, field } from "./workbench.js";
 import { sizeTxt } from "./disks.js";
 import { refreshSoon } from "./theme.js";
+import { apart, groupHint, groupMember, groupNodes } from "./groups.js";
 import { bpLink } from "./blueprints.js";
 
 // Docker's cards: each target (its images and containers as a tree), and the runs on other
@@ -184,13 +185,15 @@ export function dockerCards(c, inUse = false) {
   // The target its image says (labels are inherited: a tools layer's, a saved layer's), else
   // by its image's name, else by its own.
   const targetFor = (r) => (r.target && targets.includes(r.target) ? r.target : "") || imageTarget(r.image || "") || targetOf(r.name);
-  const runs = c.running.filter((r) => !r.name.startsWith("wjtest-browse-") && targetFor(r));
+  const { rest: single, groups } = apart(c.running);       // a group's containers: a card of its own
+  const runs = single.filter((r) => !r.name.startsWith("wjtest-browse-") && targetFor(r));
   // A container: made from an image, running or stopped (a run kept for a look).
   // A run's (wjtest run) shows by its run, linked; one kept for a look says until when, and
   // Discard ends it as the run's page does.
   const runRow = (t, r, last, depth, older, cur = false) => {
-    const id = r.run ? r.run : r.name.startsWith(`wjtest-${t.target}-`) ? r.name.slice(`wjtest-${t.target}-`.length) : r.name;
-    const runOf = r.run ? ` <a href="${link(`run/${encodeURIComponent(r.run)}`)}" class="muted" title="the run it's from">run</a>` : "";
+    const id = groupMember(r.name)?.part || (r.run ? r.run : r.name.startsWith(`wjtest-${t.target}-`) ? r.name.slice(`wjtest-${t.target}-`.length) : r.name);
+    const hint = groupHint(r.name);                      // a group's: what its image's labels say of a run isn't its own
+    const runOf = r.run && !hint ? ` <a href="${link(`run/${encodeURIComponent(r.run)}`)}" class="muted" title="the run it's from">run</a>` : "";
     const keptTag = r.kept ? ` <span title="${esc(r.kept.expires ? `Kept for a look until ${new Date(r.kept.expires * 1000).toLocaleString()} (wjtest shell ${r.run})` : `Kept for a look (wjtest shell ${r.run})`)}">${badge("kept", "")}</span>` : "";
     const browse = `<button data-cbrowse="${esc(t.target)}" data-container="${esc(r.name)}">Browse files</button>`;
     const gone = r.kept ? holdBtn("Discard", { act: `/runs/${encodeURIComponent(r.run)}/discard`, label: `discard ${r.run}'s container`, reload: "1",
@@ -205,7 +208,7 @@ export function dockerCards(c, inUse = false) {
         ${kindTag("container", "container")} ${containerLink(r.name, `<span class="mono" title="${esc(r.name)}">${esc(id)}</span>`)}${runOf}${keptTag}${older ? ` <span title="Made from an image that has been replaced since">${badge("older image", "warn")}</span>` : ""}</td>
       <td>${state}</td>
       <td>${r.up ? `${who || '<span class="muted">-</span>'}${progSlot(t.target, t.progress)}` : ""}</td>
-      <td class="acts"><div class="row">${paused ? btn("Resume", { dact: "unpause", name: r.name, title: "Carry on where it was paused" }) : ""}${r.up || paused ? holdBtn("Stop", { dact: "stop", name: r.name,
+      <td class="acts"><div class="row">${hint ? menu([btn("Watch", { href: link(`running/container/${encodeURIComponent(r.name)}`) }), r.up ? browse : browseBtn(t.target, r.name)]) : paused ? btn("Resume", { dact: "unpause", name: r.name, title: "Carry on where it was paused" }) : ""}${hint ? "" : r.up || paused ? holdBtn("Stop", { dact: "stop", name: r.name,
           confirm: `Stop ${r.name}? A test run's: that ends ${t.target}'s part of it (it shows as failed); the run's other targets carry on. One removed when it stops goes with what it wrote; a kept one stays, stopped.` }) +
         menu([btn("Watch", { href: link(`running/container/${encodeURIComponent(r.name)}`) }),
           r.up ? btn("Pause", { dact: "pause", name: r.name, title: "Freeze it where it is (a test run's waits meanwhile, and may time out)" }) : "",
@@ -493,7 +496,17 @@ export function dockerCards(c, inUse = false) {
   }).join("");
   // The group of no target: shown with or without any target's card. Left over is the Clean
   // up tab's.
-  const extra = savedGroup() + otherRunsGroup();
+  const extra = groupCards() + savedGroup() + otherRunsGroup();
+  // Groups (wjtest group): a card each, folded until it's opened, its containers in it.
+  function groupCards() {
+    return groups.filter((g) => !inUse || g.up).map((g) => {
+      const open = foldOpen("wjtest.containerOpen", `group:${g.id}`, null, false);
+      return `${DCARD}<tbody class="cgroup${open ? "" : " folded"}"><tr class="cdesk"><td>${foldBtn(`group:${g.id}`, open)}<strong>${esc(g.name)}</strong> ${badge("group", g.up ? "live" : "")}${dockerTag(c)}${g.from ? ` <span class="muted asmall">from ${esc(g.from)}</span>` : ""}
+          ${infoTip(`<p>A group's containers on this computer (<code>wjtest group</code>)${g.from ? `, started from ${esc(g.from)}` : `. <code>wjtest group</code> starts, stops and removes its nodes; <code>wjtest group down ${esc(g.name)}</code> removes it whole`}.</p>`)}</td>
+        <td></td><td style="white-space:nowrap">${esc(groupNodes(g))}</td><td class="acts"></td></tr>
+        ${g.all.map((r, k) => runRow({ target: "run", leases: [] }, r, k === g.all.length - 1, 1, false)).join("")}</tbody>${DCARD_END}`;
+    }).join("");
+  }
   // Saved layers not on a tools layer (on a setup, a run's image, another saved layer): no row
   // above has them.
   function savedGroup() {
@@ -517,7 +530,7 @@ export function dockerCards(c, inUse = false) {
   // containers made from them, kept ones included; no target's, so a group of their own.
   function otherRunsGroup() {
     const imgs = c.run_images || [];
-    const ctrs = c.running.filter((r) => String(r.image).startsWith("wjtest-run:") && !r.name.startsWith("wjtest-browse-"));
+    const ctrs = single.filter((r) => String(r.image).startsWith("wjtest-run:") && !r.name.startsWith("wjtest-browse-"));
     if (!imgs.length && !ctrs.length) return "";
     const pseudo = { target: "run", leases: [] };
     const lines = [];
