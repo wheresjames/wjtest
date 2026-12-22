@@ -11,6 +11,7 @@ from ...catalog import guests
 from ...host import hostos
 from ...catalog import layers
 from ... import agents, ui
+from ...run import netvm
 from .. import devicelease
 from ..leases import ACTIVE, Lease, LeaseError
 from ..server import API, Busy, Daemon, Helpers, Refused, caller, number, physical_lease, session_env
@@ -57,6 +58,8 @@ class Routes:
         from ...catalog import engines
         self.d.engine_gate(engines.of_guest(g), c.remote)
         if g.physical:
+            if body.get("network"):
+                raise Refused(netvm.refusal(g))
             return web.json_response(physical_lease(self.d, c, g, body))
         if not g.image():
             raise Refused(f"{g.name} not created yet: wjtest vm create {g.name}")
@@ -101,6 +104,9 @@ class Routes:
             info["share"] = str(path.resolve())
             if body.get("share_rw"):
                 info["share_rw"] = True
+        if body.get("network"):
+            info.update(self.d.check_part(g, str(body["network"]), c) if c.remote
+                        else self.d.check_network(g, str(body["network"]), str(body.get("as") or ""), False))
         # At least this much memory (an Android emulator in it needs more than the machine's
         # own default): the VM starts with it, and the lease waits for it as for any other.
         mem = self.d._mem(g)

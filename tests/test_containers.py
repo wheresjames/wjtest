@@ -879,7 +879,7 @@ def test_podmans_build_steps(tmp_path, capsys):
 
 
 def test_a_runs_image_on_another_image_can_be_removed(monkeypatch):
-    """Runs on other images' Remove image: wjtest container rm run:<tag>."""
+    """Runs and groups on other images' Remove image: wjtest container rm run:<tag>."""
     ran = []
     monkeypatch.setattr(container.util, "need_engine", lambda: "docker")
     monkeypatch.setattr(container, "image_id", lambda e, ref: "sha256:1" if ref == "wjtest-run:run-proj-f76429763def" else "")
@@ -890,6 +890,37 @@ def test_a_runs_image_on_another_image_can_be_removed(monkeypatch):
         container.manage("rm", ["run:nope"])
     with pytest.raises(ui.Fatal, match="only rm"):
         container.manage("build", ["run:run-proj-f76429763def"])
+
+
+def test_run_images_say_what_they_are_for_and_are_offered_once_unused(monkeypatch):
+    import datetime
+    import time
+
+    from wjtest.containers import envs
+    from wjtest.run import env
+    ago = lambda days: datetime.datetime.fromtimestamp(time.time() - days * 86400, datetime.UTC).isoformat()  # noqa: E731
+
+    def image(id_, tag, target, days, packages=""):
+        return {"Id": id_, "RepoTags": [tag], "Size": 1500, "Created": ago(days),
+                "Config": {"Labels": {"wjtest.target": target, "wjtest.packages": packages, "wjtest.base": "sha256:base"}}}
+    h = "0123456789ab"
+    have = [image("i1", f"wjtest-run:run-shop-{h}", "image:python:3.13", 40, "git jq"), image("i2", f"wjtest-run:run-old-{h}", "image:alpine", 40),
+            image("i3", f"wjtest-debian-13-xfce:run-app-{h}", "debian-13-xfce", 40), image("i4", f"wjtest-run:run-new-{h}", "image:alpine", 1)]
+    tags = [t for x in have for t in x["RepoTags"]]
+    listed = "\n".join([*tags, "wjtest-run:kept-r-1", "wjtest-debian-13-xfce:latest", f"other:run-x-{h}"])
+    monkeypatch.setattr(env.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": listed})())
+    monkeypatch.setattr(container, "engine_inspect", lambda e, refs: [x for x in [*have, {"Id": "sha256:base", "Size": 1000}]
+                                                                      if x["Id"] in refs or set(x.get("RepoTags", [])) & set(refs)])
+    monkeypatch.setattr(envs, "containers_on", lambda e, ids: ["c"] if ids == {"i3"} else [])
+    env.used(tags[0], "group db")
+    env.used("wjtest-run:run-gone-" + h, "run gone")
+    shop = env.run_images("eng")[0]
+    assert (shop["name"], shop["on"], shop["packages"], shop["size"], shop["use"]) == ("shop", "python:3.13", ["git", "jq"], 500, "group db")
+    assert [x["tag"] for x in env.run_images("eng")] == tags
+    with envs.layers_db() as d:
+        assert list(d["run_images"]) == tags[:1]                          # one that is gone isn't remembered
+    # Used lately, made lately, or with a container: kept.
+    assert [x["name"] for x in env.unused_run_images("eng")] == ["old"]
 
 
 def test_what_was_on_a_setup_thats_gone_goes_in_one(daemon, monkeypatch):  # noqa: F811

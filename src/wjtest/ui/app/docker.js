@@ -1,7 +1,7 @@
 // wjtest's web UI: Machines › Docker: its cards, aliases, and environments where they're put. (ui/app.js loads the modules.)
 import { $main, link, state } from "./core.js";
 import { api, esc, toast } from "./helpers.js";
-import { badge, btn, guardBtn, holdBtn, infoTip, longBtn, memMeter, onNode, pageHead, updateHoldBtn, whereLink } from "./screentools.js";
+import { badge, btn, copyCmd, guardBtn, holdBtn, infoTip, longBtn, memMeter, onNode, pageHead, updateHoldBtn, whereLink } from "./screentools.js";
 import { ago, changedBtn, changedTag, foldBtn, foldOpen, kindTag, menuSep, outdatedBadge, progSlot, stableOrder, usedAgo, wireFolds } from "./views.js";
 import { buildCancel, buildLog, buildStatus, menu } from "./hardware.js";
 import { bpOsIco, DOCKER_SUBS, engineSwitches, hubUnavailable, sico } from "./machines.js";
@@ -16,6 +16,7 @@ import { sizeTxt } from "./disks.js";
 import { refreshSoon } from "./theme.js";
 import { apart, groupHint, groupMember, groupNodes } from "./groups.js";
 import { bpLink } from "./blueprints.js";
+import { engineNets, engineNetsHtml, groupChip, netChip } from "./networks.js";
 
 // Docker's cards: each target (its images and containers as a tree), and the runs on other
 // images; on the Dashboard (inUse) only what's busy. Each card is a table of its own, with
@@ -131,7 +132,7 @@ async function nameEnv(target, tools) {
     ? `${n} is in Environments, and uses this install.` : `${n} is in Environments. This install can't be used as it is, so its tools are installed again when ${n} is next used.`);
   if (same) {
     if (same.on.some((p) => p.target === target)) throw new Error(`${same.name} has these tools and is on ${placeName(target)} already. This is an older install of it.`);
-    if (!await dialog(`Use ${same.name}?`, `<p>The environment <strong>${esc(same.name)}</strong> has exactly these tools. Put it on ${esc(placeName(target))}?</p>`, { submit: "Put it here" })) return;
+    if (!await dialog(`Use ${same.name}?`, `<p>The environment <strong>${esc(same.name)}</strong> has the same tools. Add it to ${esc(placeName(target))}?</p>`, { submit: "Add" })) return;
     await api(`/envs/${encodeURIComponent(same.name)}/places`, { method: "POST", body: { target } });
     told(same.name, await api("/envs").catch(() => []));
     refreshSoon(0);
@@ -139,8 +140,7 @@ async function nameEnv(target, tools) {
   }
   const taken = new Set([...Object.keys(al.aliases || {}), ...Object.keys(al.layers || {}), ...list.map((y) => y.name)]);
   const words = toolNames(tools);
-  const f = await dialog("Name this environment", `${field("Name", `<input name="n" class="text" value="${esc(words.length ? envNameFor([words.slice(0, 4).join("-")], taken, catalog) : "")}" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" required autocomplete="off">`)}
-`, { submit: "Name it" });
+  const f = await dialog("Name this environment", field("Name", `<input name="n" class="text" value="${esc(words.length ? envNameFor([words.slice(0, 4).join("-")], taken, catalog) : "")}" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" required autocomplete="off">`), { submit: "Save" });
   if (!f) return;
   const name = f.n.trim();
   if (taken.has(name)) throw new Error(`The name ${name} is already taken. Choose another name.`);
@@ -205,7 +205,7 @@ export function dockerCards(c, inUse = false) {
       : r.up ? `${badge("running", "live")} <span class="muted">up ${esc(String(r.since || r.status).replace(/ ago$/, ""))}</span>`
         : `${badge(r.state || "stopped", "")} <span class="muted">${esc(r.status || "")}</span>`;
     return `<tr class="sub run d${depth}${cur ? " cur" : ""}"><td><span class="ctree">${last ? "└" : "├"}</span>
-        ${kindTag("container", "container")} ${containerLink(r.name, `<span class="mono" title="${esc(r.name)}">${esc(id)}</span>`)}${runOf}${keptTag}${older ? ` <span title="Made from an image that has been replaced since">${badge("older image", "warn")}</span>` : ""}</td>
+        ${kindTag("container", "container")} ${containerLink(r.name, `<span class="mono" title="${esc(r.name)}">${esc(id)}</span>`)}${runOf}${hint || !r.up ? "" : netChip(state.where, r.name)}${keptTag}${older ? ` <span title="Made from an image that has been replaced since">${badge("older image", "warn")}</span>` : ""}</td>
       <td>${state}</td>
       <td>${r.up ? `${who || '<span class="muted">-</span>'}${progSlot(t.target, t.progress)}` : ""}</td>
       <td class="acts"><div class="row">${hint ? menu([btn("Watch", { href: link(`running/container/${encodeURIComponent(r.name)}`) }), r.up ? browse : browseBtn(t.target, r.name)]) : paused ? btn("Resume", { dact: "unpause", name: r.name, title: "Carry on where it was paused" }) : ""}${hint ? "" : r.up || paused ? holdBtn("Stop", { dact: "stop", name: r.name,
@@ -501,9 +501,8 @@ export function dockerCards(c, inUse = false) {
   function groupCards() {
     return groups.filter((g) => !inUse || g.up).map((g) => {
       const open = foldOpen("wjtest.containerOpen", `group:${g.id}`, null, false);
-      return `${DCARD}<tbody class="cgroup${open ? "" : " folded"}"><tr class="cdesk"><td>${foldBtn(`group:${g.id}`, open)}<strong>${esc(g.name)}</strong> ${badge("group", g.up ? "live" : "")}${dockerTag(c)}${g.from ? ` <span class="muted asmall">from ${esc(g.from)}</span>` : ""}
-          ${infoTip(`<p>A group's containers on this computer (<code>wjtest group</code>)${g.from ? `, started from ${esc(g.from)}` : `. <code>wjtest group</code> starts, stops and removes its nodes; <code>wjtest group down ${esc(g.name)}</code> removes it whole`}.</p>`)}</td>
-        <td></td><td style="white-space:nowrap">${esc(groupNodes(g))}</td><td class="acts"></td></tr>
+      return `${DCARD}<tbody class="cgroup${open ? "" : " folded"}"><tr class="cdesk"><td>${foldBtn(`group:${g.id}`, open)}<strong>${esc(g.name)}</strong> ${badge("group", g.up ? "live" : "")}${dockerTag(c)}${g.from ? ` <span class="muted asmall">from ${esc(g.from)}</span>` : ""}${groupChip(state.where, g)}</td>
+        <td></td><td style="white-space:nowrap">${esc(groupNodes(g))}</td><td class="acts">${g.from ? "" : copyCmd("Copy removal command", `wjtest group down ${g.name}`)}</td></tr>
         ${g.all.map((r, k) => runRow({ target: "run", leases: [] }, r, k === g.all.length - 1, 1, false)).join("")}</tbody>${DCARD_END}`;
     }).join("");
   }
@@ -526,7 +525,7 @@ export function dockerCards(c, inUse = false) {
     return `${DCARD}<tbody class="cgroup${open ? "" : " folded"}"><tr class="cdesk"><td>${foldBtn("saved", open)}${sico("bookmark")}<strong>Saved layers</strong>${dockerTag(c)} ${infoTip("<p>Containers saved as layers on something other than a tools layer.</p>")}</td>
       <td></td><td><span class="muted">${rowsS.length} layer${rowsS.length === 1 ? "" : "s"}</span></td><td class="acts"></td></tr>${lines.join("")}</tbody>${DCARD_END}`;
   }
-  // Runs on other images (wjtest run --on image:<ref>): their run images (wjtest-run:*) and the
+  // Runs and groups on other images (image:<ref>): their run images (wjtest-run:*) and the
   // containers made from them, kept ones included; no target's, so a group of their own.
   function otherRunsGroup() {
     const imgs = c.run_images || [];
@@ -540,13 +539,13 @@ export function dockerCards(c, inUse = false) {
       const name = String(x.tag).replace(/^run-/, "").replace(/-[0-9a-f]{12}$/, "");
       const lastI = i === imgs.length - 1 && !ctrs.some((r) => !tags.has(r.image.slice(11)));
       lines.push(`<tr class="sub d1"><td><span class="ctree">${lastI ? "└" : "├"}</span>
-          ${kindTag("layer", "run")} ${imageLink(`wjtest-run:${x.tag}`, `<span title="wjtest-run:${esc(x.tag)}">${esc(name)}</span>`)} <span class="muted mono">${esc(String(x.tag).split("-").pop())}</span></td>
-        <td>${esc(x.size || "")} <span class="muted">· ${esc(x.created || "")}</span></td>
-        <td class="muted">${kids.length ? `${kids.length} container${kids.length === 1 ? "" : "s"}` : ""}</td>
+          ${kindTag("layer", "run")} ${imageLink(`wjtest-run:${x.tag}`, `<span title="wjtest-run:${esc(x.tag)}">${esc(name)}</span>`)} <span class="muted">${x.on ? `on ${esc(x.on)}` : esc(String(x.tag).split("-").pop())}${(x.packages || []).length ? ` · ${esc(x.packages.slice(0, 4).join(", "))}${x.packages.length > 4 ? ` +${x.packages.length - 4}` : ""}` : ""}</span></td>
+        <td>${x.own != null ? `<span title="${esc(`${x.size} with the image it is on`)}">${sizeTxt(x.own)}</span>` : esc(x.size || "")} <span class="muted">· ${esc(x.created || "")}</span></td>
+        <td class="muted">${[kids.length ? `${kids.length} container${kids.length === 1 ? "" : "s"}` : "", x.use ? `${esc(x.use)}, ${ago(x.last)}` : ""].filter(Boolean).join(" · ")}</td>
         <td class="acts"><div class="row">${menu([imageDetailBtn(`wjtest-run:${x.tag}`), menuSep,
           kids.length ? `<button disabled title="${esc(`Its container${kids.length === 1 ? "" : "s"} use${kids.length === 1 ? "s" : ""} it: remove ${kids.length === 1 ? "that" : "those"} first`)}">Remove image</button>`
             : guardBtn("Remove image", { act: `DELETE /containers/run/images/${x.tag}`, label: `remove wjtest-run:${x.tag}`, reload: "1",
-              confirm: `Remove the run image ${name} (wjtest-run:${x.tag})? A run that needs it again builds it again.` })])}</div></td></tr>`);
+              confirm: `Remove the image ${name} (wjtest-run:${x.tag})? A run or a group that needs it again builds it again.` })])}</div></td></tr>`);
       kids.forEach((r, k) => lines.push(runRow(pseudo, r, k === kids.length - 1, 2, false)));
     });
     const lost = ctrs.filter((r) => !tags.has(r.image.slice("wjtest-run:".length)));
@@ -554,7 +553,7 @@ export function dockerCards(c, inUse = false) {
     const up = ctrs.filter((r) => r.up).length;
     if (inUse && !up) return "";
     const open = foldOpen("wjtest.containerOpen", "run", null, up || ctrs.some((r) => r.kept), 3);
-    return `${DCARD}<tbody class="cgroup${open ? "" : " folded"}"><tr class="cdesk"><td>${foldBtn("run", open)}<strong>Runs on other images</strong>${dockerTag(c)} ${infoTip("<p><code>wjtest run --on image:&lt;ref&gt;</code>: each run's image (its packages and setup) and its containers.</p>")}</td>
+    return `${DCARD}<tbody class="cgroup${open ? "" : " folded"}"><tr class="cdesk"><td>${foldBtn("run", open)}<strong>Runs and groups on other images</strong>${dockerTag(c)} ${infoTip("<p>What runs and groups on <code>image:&lt;ref&gt;</code> start from: that image with their packages and setup, kept for the next start. One that was removed is built again when needed.</p>")}</td>
       <td></td><td>${up ? `${up} running` : `<span class="muted">${ctrs.length ? `${ctrs.length} container${ctrs.length === 1 ? "" : "s"}` : ""}</span>`}</td>
       <td class="acts"></td></tr>${lines.join("")}</tbody>${DCARD_END}`;
   }
@@ -599,13 +598,15 @@ export function dockerCards(c, inUse = false) {
 
 export async function viewContainers(sub = "", e = null) {
   const me = routeNow();
-  const [c, regs, , mem] = await Promise.all([api("/containers"), sub === "registries" ? api("/docker/registries").catch(() => null) : null, knowAdmin(),
-    api("/info").catch(() => null)]);             // wjtest's memory here, for the head's meter
+  const [c, regs, , mem, nets] = await Promise.all([api("/containers"), sub === "registries" ? api("/docker/registries").catch(() => null) : null, knowAdmin(),
+    api("/info").catch(() => null),              // wjtest's memory here, for the head's meter
+    sub === "networks" ? engineNets() : null]);
   if (routeLeft(me)) return;            // another page was asked for meanwhile
   const { html: rows, shown, extra, leftover } = dockerCards(c);
   const addBtn = (cls = "") => (c.engine ? `<button class="${cls}" data-addcontainer="1">Add image</button>` : "");
   const usable = !e || (e.enabled && e.state === "ok");
   const body = sub === "others" ? otherContainers(c.others || [], true)
+    : sub === "networks" ? `<div id="enginenets">${engineNetsHtml(nets)}</div>`
     : sub === "registries" ? registriesPanel(regs)
       : sub === "cleanup" ? `<div class="mcards">${leftover}<div class="panel empty" id="reclaim-wait">Looking for what can be freed…</div></div>`
       : `<div class="mcards">${shown.length ? rows
@@ -619,6 +620,17 @@ export async function viewContainers(sub = "", e = null) {
       acts: (usable ? memMeter(mem) : "") + (!sub && usable && c.engine && shown.length ? addBtn() : "") })}
     ${tabs}${hubUnavailable(e)}${body}`;
   wireDocker();
+  if (sub === "networks") {
+    // Another program's network, or a container joining one, isn't an event here.
+    let shown = engineNetsHtml(nets);
+    state.timers.push(setInterval(async () => {
+      if (document.hidden || routeLeft(me)) return;
+      const html = engineNetsHtml(await engineNets()), el = document.getElementById("enginenets");
+      if (!el || routeLeft(me) || html === shown) return;
+      shown = html;
+      el.innerHTML = html;
+    }, 5000));
+  }
   // What can be freed (wjtest's unused untagged images, Docker's build cache), asked after the
   // page (it inspects every image): the Clean up tab's cards, and its count on every tab.
   // Another computer's: its own user's to look at (refused from here).

@@ -663,7 +663,8 @@ class _JobStore:
 
 def test_a_job_cancelled_while_its_process_starts_is_stopped(tmp_path, monkeypatch):
     """cancel() while the process is being made: no task cancelled under it, no orphan left."""
-    sleeper = [sys.executable, "-c", "import time\nprint('up', flush=True)\ntime.sleep(60)"]
+    sleeper = [sys.executable, "-c", "import signal, time\nsignal.signal(signal.SIGINT, signal.SIG_DFL)      # ignored in a shell's background job\n"
+               "print('up', flush=True)\ntime.sleep(60)"]
 
     async def go():
         j = jobs.Jobs(_JobStore(), tmp_path / "logs", lambda *a: None, command=lambda argv: list(sleeper))

@@ -1004,11 +1004,15 @@ class Routes:
         return web.json_response({"removed": full})
 
     async def unused_layers(self, request):
-        """Tools layers and saved layers nothing refers to (Clean up's)."""
+        """Tools layers and saved layers nothing refers to, and run images nothing has started from lately (Clean up's)."""
         self.node_only(request)
         from ...containers import envs
+        from ...run import env as runenv
+
+        def unused(e: str) -> list[dict]:
+            return envs.unreferenced(e) + [{**x, "kind": "run", "full": x["id"], "id": x["id"][7:19], "target": x["on"]} for x in runenv.unused_run_images(e)]
         e = await self.loop_run().run_in_executor(None, util.engine)
-        return web.json_response(await self.loop_run().run_in_executor(None, envs.unreferenced, e) if e else [])
+        return web.json_response(await self.loop_run().run_in_executor(None, unused, e) if e else [])
 
     async def docker_unused(self, request):
         """wjtest's untagged images nothing uses (what Clean up would remove)."""

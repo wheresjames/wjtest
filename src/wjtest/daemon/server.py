@@ -58,9 +58,10 @@ from ..host import hostos
 from ..sharing import discover, identity
 from ..catalog import layers, machines
 from ..network import netwatch
+from ..run import netvm
 from .. import ui, util
 from ..providers.container import TARGETS as CONTAINER_TARGETS
-from . import agentlog, devicelease, grouplinks, hostscreen, lan, pools, ports, rfb, terminals
+from . import agentlog, devicelease, hostscreen, lan, netlinks, pools, ports, rfb, terminals
 
 # Split out of this module (2026-12-09 review, R2); every name stays importable from here.
 from .commands import Commands, core_duration, form_extras, form_options, has_build  # noqa: F401
@@ -406,7 +407,7 @@ class Daemon(Commands, Holds, Transfers):
         self.agent_log = agentlog.AgentLog(layout.state / "agent-sessions",
                                            on_change=lambda agent, e: self._emit("agent", {"event": e["kind"], "agent": agent, "ref": e.get("ref")}))
         self.started = time.time()
-        self.groups = grouplinks.Links(self)         # groups on several computers (wjtest group)
+        self.networks = netlinks.Links(self)         # networks on several computers (wjtest network, group)
         self.update_pending: dict | None = None      # a staged update (POST /daemon/update), for when idle
         self.stopping = asyncio.Event()
         self._storage: tuple[float, dict] | None = None
@@ -741,13 +742,16 @@ class Daemon(Commands, Holds, Transfers):
         g = self._guest(lease.ref)
         argv = ["vm", "up", lease.ref] + (["--layer", lease.info["layer"]] if lease.info.get("layer") else [])
         for opt, k in (("--life", "life"), ("--owner", "owner"), ("--display", "vm_display"),
-                       ("--forwards", "forwards"), ("--lab", "lab"), ("--iso", "iso"), ("--share", "share")):
+                       ("--forwards", "forwards"), ("--lab", "lab"), ("--iso", "iso"), ("--share", "share"),
+                       ("--network", "network"), ("--as", "as_name")):
             if lease.info.get(k):
                 argv += [opt, lease.info[k]]
         if lease.info.get("share_rw"):
             argv.append("--share-rw")
         if lease.info.get("netwatch"):
             argv.append("--netwatch")
+        if lease.info.get("new_network"):
+            argv.append("--new-network")
         job = self.jobs.submit(argv, cwd=str(self.layout.root), env=self._env(env),
                                title=f"start {lease.ref}", user=lease.user, locks=[self._key(g)], refs=[lease.ref],
                                client=lease.info.get("client"), after=lambda j, lid=lease.id: self._after_start(lid, j))
@@ -1090,7 +1094,7 @@ class Daemon(Commands, Holds, Transfers):
                 for name in await asyncio.get_running_loop().run_in_executor(None, agents.expire_containers, self.layout):
                     self._emit("container", {"event": "removed", "name": name})
             with contextlib.suppress(Exception):
-                await self.groups.tick()
+                await self.networks.tick()
             with contextlib.suppress(Exception):
                 for added in await self.remote.poll_requests():
                     self._emit("node", {"event": "added", "name": added["name"], "by": "request"})
@@ -1388,6 +1392,39 @@ class Daemon(Commands, Holds, Transfers):
         if limit_gb and size >= limit_gb * 1024 ** 3:
             raise Refused(f"{c.user} keeps {size / 1024 ** 3:.1f} GiB in instances and saved layers already "
                           f"(the limit is {limit_gb:g} GiB); delete some")
+
+    def check_network(self, g: guests.Guest, network: str, name: str, remote: bool, new: bool = False) -> dict:
+        """What a lease's info has for a VM on a network (run/netvm.py), or why it can't be on it.
+        new: one that is made when the VM starts."""
+        if remote:
+            raise Refused(f"{network}: a VM kept here joins the networks of this computer; for one of another computer's, lease a VM here (wjtest lease)")
+        try:
+            if new:
+                netvm.check_new(self.layout, g, network, name)
+            else:
+                netvm.check(self.layout, g, network, name, CLIENT.get().get("agent") or "", tidy=False)
+        except agents.NotAllowed:
+            raise
+        except ui.Fatal as e:
+            raise Refused(str(e)) from None
+        return {"network": network, **({"as_name": name} if name else {}), **({"new_network": True} if new else {})}
+
+    def check_part(self, g: guests.Guest, network: str, c: Caller) -> dict:
+        """check_network(), of a lease from another computer for a network of its own: on that network's
+        part here (run/networks.py: take_copy)."""
+        from ..providers.qemu import network_of
+        from ..run import networks
+        from ..run.env import slug
+        if not c.admin or c.device:
+            raise Refused(f"a VM of {self.node_name} on a network of another computer is for computers with control of it")
+        nid = f"{network}.{slug(c.user)}"
+        if not (networks.read_record(self.layout, nid) or {}).get("hub"):
+            raise Refused(f"no part of {c.user}'s network {network} is here")
+        if why := netvm.refusal(g):
+            raise Refused(why)
+        if not network_of(g):
+            raise Refused(f"{g.name}'s network is off here, and {network} has a way out")
+        return {"network": nid}
 
     def start_on(self, g: guests.Guest, spec: str, life: str, c: Caller, *, display: str = "",
                  mem_mb: int | None = None, forwards: list | None = None, lab: str = "", iso: str = "",
@@ -1715,7 +1752,7 @@ class Daemon(Commands, Holds, Transfers):
                 "boots_iso": bool(m.get("iso") or g.image_meta().get("cdrom")),
                 # Suspended: its memory saved (vm suspend), resumed by its next start.
                 **self._suspend_info(g, running),
-                "forwards": m.get("forwards") or [], "lab": m.get("lab"),
+                "forwards": m.get("forwards") or [], "lab": m.get("lab"), "joined": netvm.place(self.layout, g.ref) if m.get("network") else None,
                 "progress": self.progress.get(g.ref),
                 "vnc": running and g.vnc.exists(), "uptime_s": uptime,
                 "netwatch": netwatch_ok(g), "ports": not g.physical,
@@ -1845,7 +1882,7 @@ class Daemon(Commands, Holds, Transfers):
                         "same_as": same.get(name, []),
                         "disk_bytes": sum(n["bytes"] for n in disks if n["kind"] != "source"),
                         "expires": g.expires(), "mem_mb": self._mem(g), "versions": versions, "instances": insts,
-                        "netwatch": netwatch_ok(g),
+                        "netwatch": netwatch_ok(g), "joins": not netvm.refusal(g),
                         # Added by Start for a pick it had to make (machines.MADE_BY).
                         "made_by": (defs.get(name) or ({},))[0].get("made_by", ""),
                         # The versions Make current can switch to (built to the end).
@@ -2032,7 +2069,7 @@ class Daemon(Commands, Holds, Transfers):
             with contextlib.suppress(OSError, subprocess.SubprocessError):
                 out = subprocess.run([e, "ps", "--format", "{{.Names}}"], capture_output=True, text=True, timeout=10).stdout
                 containers = grouppart.entries(n for n in out.split() if n.startswith("wjtest-") and not n.startswith("wjtest-browse-")
-                                               and not netwatch.is_capture_helper(n))
+                                               and not netwatch.is_capture_helper(n) and not grouppart.is_switch(n))
                 have = set(subprocess.run([e, "images", "--format", "{{.Repository}}:{{.Tag}}"], capture_output=True, text=True,
                                           timeout=10).stdout.split())
                 # As the Docker page's cards: the targets built, and the user's own, built or not.
@@ -2066,6 +2103,7 @@ class Daemon(Commands, Holds, Transfers):
                 "containers_building": container_builds if "containers" in feats else 0}
 
     def containers(self) -> dict:
+        from ..run import grouppart
         from ..util import engine
         # Listed with Docker turned off too (the page shows what's there; nothing starts on it:
         # engine_gate refuses that).
@@ -2087,7 +2125,7 @@ class Daemon(Commands, Holds, Transfers):
                         images.append({"target": x["Repository"].removeprefix("wjtest-"), "id": x.get("ID"),
                                        "size": x.get("Size"), "created": x.get("CreatedSince") or x.get("CreatedAt")})
                     elif x.get("Repository") == "wjtest-run":
-                        # Run images on other images (wjtest run --on image:<ref>): no target's.
+                        # Run images on other images (image:<ref>): no target's.
                         run_images.append({"tag": x.get("Tag"), "id": x.get("ID"), "size": x.get("Size"),
                                            "created": x.get("CreatedSince") or x.get("CreatedAt")})
                     elif x.get("Repository", "").startswith("wjtest-") and x.get("Tag") == "base":
@@ -2104,8 +2142,8 @@ class Daemon(Commands, Holds, Transfers):
                     seen.add(str(x.get("ID") or ""))
                     name = str(x.get("Names", ""))
                     up = str(x.get("State", "")).lower() == "running"
-                    if name.startswith("wjtest-") and netwatch.is_capture_helper(name):
-                        continue       # a test container's network capture: part of that one
+                    if name.startswith("wjtest-") and (netwatch.is_capture_helper(name) or grouppart.is_switch(name)):
+                        continue       # a test container's network capture, a network's switch: part of those
                     if name.startswith("wjtest-"):
                         # wjtest's containers, running or stopped (a run kept for a look); the
                         # UI shows each under the image it was made from. A run's says which
@@ -2209,7 +2247,7 @@ class Daemon(Commands, Holds, Transfers):
                                           **dict(zip(("theme", "background"), appearance_of(t), strict=True)),
                                           **per[t][2]}
                                          for t in CONTAINER_TARGETS],
-                "running": running, "others": others, "run_images": run_images,
+                "running": running, "others": others, "run_images": self.run_image_facts(e, run_images),
                 # wjtest's images of targets with no blueprint now (renamed or removed ones).
                 "leftovers": leftover_images(e, {t: per[t][0] for t in CONTAINER_TARGETS if t in have}) if e else {},
                 # Tools layers and saved layers no record explains.
@@ -2218,6 +2256,16 @@ class Daemon(Commands, Holds, Transfers):
                 "saved_layers": envs.loose_tweaks(e) if e else {},
                 # Aliases naming a layer, and the environments of this computer's [envs].
                 "layer_aliases": aliases_layer(), "envs": envs.user_envs()}
+
+    @staticmethod
+    def run_image_facts(e: str, rows: list[dict]) -> list[dict]:
+        """The run images on other images with what they are for: on, packages, own (size), last, use (run/env.py)."""
+        if not rows:
+            return rows
+        from ..run import env as runenv
+        known = {x["tag"]: x for x in runenv.run_images(e)}
+        return [{**r, **{k: x[k] for k in ("on", "packages", "last", "use")}, "own": x["size"]} if (x := known.get(f"wjtest-run:{r['tag']}")) else r
+                for r in rows]
 
     async def containers_now(self, fresh: bool = False) -> dict:
         """containers(), off the event loop: the last one while nothing has changed since (no

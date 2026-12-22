@@ -1,9 +1,10 @@
-"""The part of a group that is on one computer: its containers, its network and its image, by
-operations with plain arguments and results (JSON's), so the same ones run here (run/groups.py)
-and on another computer (POST /groups/<group>/<operation>: daemon/api/groups.py).
+"""The part of a group that is on one computer: its containers and its image, by operations with
+plain arguments and results (JSON's), so the same ones run here (run/groups.py) and on another
+computer (POST /groups/<group>/<operation>: daemon/api/groups.py). The network they are on is a part
+of its own (run/netpart.py).
 
-A part's containers and network carry the label wjtest.group=<id>, its image is wjtest-group/<id>:...;
-the label wjtest.expires says until when. An id is the group's name here, and <name>.<computer> on
+A part's containers carry the label wjtest.group=<id>, its image is wjtest-group/<id>:...; the label
+wjtest.expires says until when. An id is the group's name here, and <name>.<computer> on
 the computers it spans.
 
 A node's command is its container's main process. It waits for a file in /dev/shm, which is empty
@@ -33,7 +34,10 @@ NAME = re.compile(r"node\d{1,4}|test")
 REPO = "wjtest-group"            # the images of groups: wjtest-group/<id>:<token>
 GO = "/dev/shm/.wjtest-go"
 FMT_EXPIRES = '{{index .Config.Labels "wjtest.expires"}}'
-GATE = f'while [ ! -e {GO} ]; do sleep 0.05 2>/dev/null || sleep 1; done; exec sh -c "$0"'
+NET_LABEL = "wjtest.network"     # on every container of a network, by its part's id
+WAIT = f'while [ ! -e {GO} ]; do sleep 0.05 2>/dev/null || sleep 1; done; '
+GATE = WAIT + 'exec sh -c "$0"'
+GATE_ARGV = WAIT + 'exec "$@"'
 SETTLED_S = 3                  # a node without port or ready is taken for ready after this long
 STOP_S = 10                    # from SIGTERM to SIGKILL
 WORKERS = 12                   # engine commands at once
@@ -92,8 +96,24 @@ def folded(rows: list[dict]) -> list[dict]:
     return out
 
 
-def netname(gid: str) -> str:
-    return f"wjtest-group-{gid}"
+def netname(nid: str) -> str:
+    """The engine's name of a network's part (run/netpart.py)."""
+    return f"wjtest-net-{nid}"
+
+
+def net_id(network: str, hub: str = "") -> str:
+    """The id a network of the computer `hub` ("": this one) has here."""
+    from .env import slug
+    nid = f"{network}.{slug(hub)}" if hub else network
+    if not ID.fullmatch(nid):
+        ui.die("a network's name: small letters, digits and -")
+    return nid
+
+
+def joined(nid: str, ip: str, dns: str, domain: str) -> list[str]:
+    """What a container is started with to be on a network: its names are asked of the switch. ndots:1:
+    an image with musl looks a short name up in the network's domain only with it."""
+    return ["--network", netname(nid), "--ip", ip, "--dns", dns, "--dns-search", domain, "--dns-opt", "ndots:1", "--label", f"{NET_LABEL}={nid}"]
 
 
 def node_name(n) -> str:
@@ -149,19 +169,12 @@ def facts(e: str, gid: str) -> dict:
 
 # ---- starting ---------------------------------------------------------------------------------------
 
-def network(e: str, gid: str, subnet: str, expires: float, hub: str = "", internal: bool = False) -> dict:
-    """The part's bridge."""
-    r = run([e, "network", "create", "--driver", "bridge", "--subnet", subnet, *(["--internal"] if internal else []),
-             *_labels(gid, expires, hub), netname(gid)])
-    if r.returncode != 0:
-        ui.die(f"the group's network could not be made: {r.stderr.strip()[-500:]}")
-    return {}
-
-
 def start(e: str, gid: str, image: str, nodes: list[dict], hosts: dict[str, str], user: str, work: str, expires: float,
-          memory: str = "", hub: str = "", net: dict | None = None) -> dict:
-    """Containers for `nodes` ({n, ip, env, command, user?}), their commands not let go yet
-    (go()): {n: container id}."""
+          network: str, dns: str, domain: str, memory: str = "", hub: str = "", net: dict | None = None) -> dict:
+    """Containers for `nodes` ({n, ip, host, env, command}) on the network, their commands not let go
+    yet (go()): {n: container id}. A node with argv in place of command runs that as the image has
+    it: as its first process, and with user and work "" as the image's own user in its own folder."""
+    nid = net_id(network, hub)
     if not all(NAME.fullmatch(node_name(x["n"])) for x in nodes):
         ui.die("a group's node has a number")
     if any(not faults.plain((net or {}).get(str(x["n"]))) for x in nodes):
@@ -169,12 +182,13 @@ def start(e: str, gid: str, image: str, nodes: list[dict], hosts: dict[str, str]
 
     def one(x: dict) -> tuple[str, str]:
         name = node_name(x["n"])
-        argv = [e, "run", "-d", "--init", "--name", cname(gid, name), "--hostname", name, "--network", netname(gid),
-                "--ip", x["ip"], *[a for k, v in hosts.items() if k != name for a in ("--add-host", f"{k}:{v}")],
+        own, host = "argv" in x, x["host"]
+        argv = [e, "run", "-d", *([] if own else ["--init"]), "--name", cname(gid, name), "--hostname", host,
+                *joined(nid, x["ip"], dns, domain), *[a for k, v in hosts.items() if k != host for a in ("--add-host", f"{k}:{v}")],
                 *_labels(gid, expires, hub, **{"wjtest.node": str(x["n"])}), "--shm-size=512m",
-                *(["--memory", memory] if memory else []), "--user", x.get("user") or user, "--workdir", work,
+                *(["--memory", memory] if memory else []), *(["--user", user] if user else []), *(["--workdir", work] if work else []),
                 *[a for k, v in x["env"].items() for a in ("-e", f"{k}={v}")],
-                "--entrypoint", "sh", image, "-c", GATE, x["command"]]
+                "--entrypoint", "sh", image, "-c", *([GATE_ARGV, "sh", *x["argv"]] if own else [GATE, x["command"]])]
         r = run(argv)
         if r.returncode != 0:
             ui.die(f"{name} could not be started: {r.stderr.strip()[-500:]}")
@@ -187,18 +201,11 @@ def start(e: str, gid: str, image: str, nodes: list[dict], hosts: dict[str, str]
 def go(e: str, gid: str, nodes: list) -> dict:
     """Lets the nodes' commands start."""
     def one(n) -> None:
-        r = run([e, "exec", "-u", "0:0", cname(gid, node_name(n)), "touch", GO])
+        r = run([e, "exec", "-u", "0:0", cname(gid, node_name(n)), "sh", "-c", f": >{GO}"])
         if r.returncode != 0:
             ui.die(f"{node_name(n)}: {r.stderr.strip()[-300:]}")
     together(one, nodes)
     return {}
-
-
-def gateway(e: str, gid: str, range_: str, ip: str, expires: float, hub: str = "") -> list[str]:
-    """The command that is the part's way to the other computers' (network/faults.py), what an
-    earlier one left removed."""
-    run([e, "rm", "-f", cname(gid, "gateway")])
-    return faults.gateway(e, cname(gid, "gateway"), netname(gid), ip, range_, _labels(gid, expires, hub))
 
 
 # ---- the image ----------------------------------------------------------------------------------------
@@ -268,14 +275,14 @@ def when(text: str) -> int:
 
 
 def state(e: str, gid: str, nodes: list | None = None) -> dict:
-    """{n: {state: running | paused | exited | ..., exit, oom, ip}}, the test's container as "test"."""
+    """{n: {state: running | paused | exited | ..., exit, oom, ip, container}}, the test's container as "test"."""
     out = {}
     for x in _inspect(e, gid, nodes):
         s = x.get("State") or {}
         nets = (x.get("NetworkSettings") or {}).get("Networks") or {}
         out[(x["Config"].get("Labels") or {}).get("wjtest.node", "?")] = {
             "state": "paused" if s.get("Paused") else str(s.get("Status") or "?"), "exit": s.get("ExitCode"),
-            "oom": bool(s.get("OOMKilled")),
+            "oom": bool(s.get("OOMKilled")), "container": str(x.get("Name") or "").lstrip("/"),
             "ip": next((v.get("IPAddress", "") for v in nets.values()), "")}
     return out
 
@@ -368,18 +375,14 @@ def act(e: str, gid: str, verb: str, nodes: list, net: dict | None = None) -> di
     return {}
 
 
-def shape(e: str, gid: str, net: dict) -> dict:
-    """The networks of the running nodes in `net` ({n: network/faults.py's description}) as it says."""
-    on = {n for n, s in state(e, gid, list(net)).items() if s["state"] in ("running", "paused")}
-    faults.image(e)
-    together(lambda n: faults.apply(e, cname(gid, node_name(n)), net[n]), [n for n in net if n in on])
-    return {}
-
-
 def execute(e: str, gid: str, node, command: str, timeout: float = 600, user: str = "") -> dict:
     """A command in a node, run by its shell as the node's user: {rc, out}."""
+    return execute_in(e, cname(gid, node_name(node)), command, timeout, user)
+
+
+def execute_in(e: str, container: str, command: str, timeout: float = 600, user: str = "") -> dict:
     try:
-        r = subprocess.run([e, "exec", *(["-u", user] if user else []), cname(gid, node_name(node)), "sh", "-c", command],
+        r = subprocess.run([e, "exec", *(["-u", user] if user else []), container, "sh", "-c", command],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=max(0.1, timeout))
     except subprocess.TimeoutExpired as x:
         return {"rc": 124, "out": (x.stdout or b"").decode(errors="replace"), "timeout": True}
@@ -426,7 +429,9 @@ def fetch(e: str, gid: str, node, patterns: list[str]) -> dict:
 
     from .reports import matches
     c = cname(gid, node_name(node))
-    work = run([e, "container", "inspect", "--format", "{{.Config.WorkingDir}}", c]).stdout.strip() or "/"
+    work = run([e, "container", "inspect", "--format", "{{.Config.WorkingDir}}", c]).stdout.strip()
+    if work in ("", "/"):                            # no folder of its own: not the whole file system
+        return {"tar": ""}
     p = subprocess.Popen([e, "cp", f"{c}:{work}/.", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     out, size = io.BytesIO(), 0
     with contextlib.suppress(tarfile.TarError), tarfile.open(fileobj=p.stdout, mode="r|") as src, tarfile.open(fileobj=out, mode="w") as dst:
@@ -443,7 +448,7 @@ def fetch(e: str, gid: str, node, patterns: list[str]) -> dict:
 # ---- the end ------------------------------------------------------------------------------------------
 
 def remove(e: str, gid: str, image: bool = True) -> dict:
-    """The part's containers, network and image (kept without `image`: the next one stands on the
+    """The part's containers and image (kept without `image`: the next one stands on the
     same layers, and adopt() removes it). {containers: how many there were}."""
     mine = f"label=wjtest.group={gid}"
     ids = run([e, "ps", "-aq", "--filter", mine]).stdout.split()
@@ -454,10 +459,6 @@ def remove(e: str, gid: str, image: bool = True) -> dict:
         r = run([e, "rm", "-f", "-v", *left])
         if r.returncode != 0:
             ui.die(f"the group's containers could not be removed: {r.stderr.strip()[-300:]}")
-    for net in run([e, "network", "ls", "-q", "--filter", mine]).stdout.split():
-        r = run([e, "network", "rm", net])
-        if r.returncode != 0:
-            ui.die(f"the group's network could not be removed: {r.stderr.strip()[-300:]}")
     if image:
         remove_images(e, gid)
     return {"containers": len(ids)}
@@ -480,12 +481,17 @@ def remove_images(e: str, gid: str, keep: str = "") -> None:
             run([e, "rmi", "-f", name])
 
 
+def is_switch(name: str) -> bool:
+    """A named network's switch (netpart.switch_name()): part of the network, not a container in use."""
+    m = re.fullmatch(r"wjtest-net-(.+)-switch", name)
+    return bool(m and ID.fullmatch(m.group(1)))
+
+
 def listing(e: str) -> dict[str, dict]:
     """Every group with something here: {id: {expires, hub}}."""
     out: dict[str, dict] = {}
     fmt = '{{.Label "wjtest.group"}}|{{.Label "wjtest.expires"}}|{{.Label "wjtest.hub"}}'
     lines = run([e, "ps", "-a", "--filter", "label=wjtest.group", "--format", fmt]).stdout.splitlines()
-    lines += run([e, "network", "ls", "--filter", "label=wjtest.group", "--format", fmt]).stdout.splitlines()
     for gid, name in images(e):
         lines.append(f"{gid}|{run([e, 'image', 'inspect', '--format', FMT_EXPIRES, name]).stdout.strip()}|")
     for line in lines:
@@ -499,4 +505,4 @@ def listing(e: str) -> dict[str, dict]:
 
 
 # What another computer may ask for (daemon/api/groups.py), by name.
-OPS = {f.__name__: f for f in (facts, network, start, go, layers, loaded, state, check, act, shape, execute, execute_all, logs, fetch, remove)}
+OPS = {f.__name__: f for f in (facts, start, go, layers, loaded, state, check, act, execute, execute_all, logs, fetch, remove)}

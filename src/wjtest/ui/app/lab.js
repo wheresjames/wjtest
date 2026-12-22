@@ -7,7 +7,7 @@
 // control its desktop. (ui/app.js loads the modules.)
 import { $main, link, state } from "./core.js";
 import { api, esc, menuOpen, toast } from "./helpers.js";
-import { badge, btn, guardBtn, help, holdBtn, memBar, memInfo, pageHead, problemTip, warnTip, whereLink } from "./screentools.js";
+import { badge, btn, guardBtn, help, holdBtn, infoTip, memBar, memInfo, pageHead, problemTip, warnTip, whereLink } from "./screentools.js";
 import { browsersPart, roBadge, screenSharingHtml, wireScreenSharing } from "./errors.js";
 import { menu } from "./hardware.js";
 import { loadNodes, NODE_COLORS, nodeColor, nodeDot } from "./settings.js";
@@ -596,16 +596,15 @@ const SCAN_MS = 3000;
 export async function addNodeDialog() {
   const r = await dialog("Add a computer", `
     <div class="labdir" role="radiogroup">
-      <label><input type="radio" name="dir" value="use" checked><span><strong>Use another computer</strong><small>its machines, here: it becomes a node of this computer</small></span></label>
-      <label><input type="radio" name="dir" value="let"><span><strong>Let another computer use this one</strong><small>this computer's machines, there: it pairs with this computer</small></span></label></div>
+      <label><input type="radio" name="dir" value="use" checked><span><strong>Use another computer</strong></span></label>
+      <label><input type="radio" name="dir" value="let"><span><strong>Let another computer use this one</strong></span></label></div>
     <div data-dir="use">
       <div class="row labscanhead"><strong>Visible on this network</strong><span class="muted asmall" id="scanstate">Looking…</span></div>
       <div class="labscan" id="labscan" role="list"></div>
       <input type="hidden" name="fp" value=""><input type="hidden" name="pport" value="">
-      ${field("Or its address, or a pairing code", '<input class="text" name="what" placeholder="mac1.local, 192.168.1.20, or wjtest-pair:…" autocomplete="off">',
-        "a computer elsewhere (another network, a VPN), visible there too")}
-      ${field("Name", '<input class="text" name="name" placeholder="optional: lab1, mac1" autocomplete="off">', "what to call it here")}</div>
-    <div data-dir="let" hidden><p class="asmall">This computer is made visible for 10 minutes${L.share?.on ? "" : ", and remote access turned on"}. Requests show here, each with a 6-digit code to compare before allowing it.</p></div>`,
+      ${field("Address or pairing code", '<input class="text" name="what" placeholder="mac1.local, 192.168.1.20, or wjtest-pair:…" autocomplete="off">')}
+      ${field("Name", '<input class="text" name="name" placeholder="optional" autocomplete="off">')}</div>
+    <div data-dir="let" hidden><p class="asmall">This computer becomes visible for 10 minutes${L.share?.on ? "" : ", and remote access is turned on"}. ${infoTip("Each request shows a 6-digit code. Compare it with the one on the other computer before allowing it.")}</p></div>`,
   { submit: "Continue", wide: true, onOpen: (dlg) => {
     const show = () => {
       const v = dlg.querySelector("input[name=dir]:checked").value;
@@ -855,8 +854,8 @@ async function restartNode(name, force = false) {
 }
 
 // ---- a paired computer's own limits -----------------------------------------------------------
-const LIMITS = [["vms", "VMs at once", "VMs", "Leased VMs at the same time"],
-  ["kept", "Kept VMs", "VMs", "Kept until discarded"], ["kept_gb", "Kept storage", "GiB", "Kept VMs and saved layers together"]];
+const LIMITS = [["vms", "VMs at once", "VMs"],
+  ["kept", "Kept VMs", "VMs"], ["kept_gb", "Kept storage", "GiB"]];
 const LIMIT_WORDS = { vms: (n) => (n ? `${n} VM${n === 1 ? "" : "s"} at once` : "any number of VMs"),
   kept: (n) => (n ? `${n} kept VM${n === 1 ? "" : "s"}` : "any number of kept VMs"), kept_gb: (n) => (n ? `${n} GiB kept` : "unlimited kept storage") };
 const limitsText = (lim) => LIMITS.filter(([k]) => lim?.[k] != null).map(([k]) => LIMIT_WORDS[k](lim[k])).join(", ");
@@ -866,16 +865,16 @@ async function limitsDialog(name, w) {
   const p = await api(`${at(w)}/paired`, { local: true });
   const x = p.computers.find((r) => r.name === name);
   if (!x) return;
-  const fld = ([k, label, unit, what]) => {
+  const fld = ([k, label, unit]) => {
     const d = p.defaults[k];
     const off = k !== "vms" && x.control;            // kept limits: not for computers with control
     return `<div class="limrow"><div class="limk"><strong>${esc(label)}</strong>
-        <small>${off ? "Not applied while it has control" : esc(what)} · default ${d ? `${esc(String(d))} ${unit}` : "no limit"}</small></div>
+        <small>Default: ${d ? `${esc(String(d))} ${unit}` : "no limit"}${off ? " · not applied while it has control" : ""}</small></div>
       <span class="snum"><input type="number" name="${k}" min="0" step="${k === "kept_gb" ? "any" : "1"}" value="${x.limits?.[k] ?? ""}"
         placeholder="${d ? esc(String(d)) : "—"}" aria-label="${esc(label)}"><span class="sunit">${esc(unit)}</span></span></div>`;
   };
   const r = await dialog(`Limits for ${name}${w ? ` on ${w}` : ""}`, `<div class="limrows">${LIMITS.map(fld).join("")}</div>
-    <p class="limnote">Empty: the computer's default (Settings › System › Limits). 0: no limit.</p>`, { submit: "Save" });
+    <p class="limnote">Empty: default. 0: no limit.</p>`, { submit: "Save" });
   if (!r) return;
   const limits = Object.fromEntries(LIMITS.map(([k]) => [k, r[k].trim() === "" ? null : Number(r[k])]));
   const bad = LIMITS.find(([k]) => limits[k] != null && !(limits[k] >= 0));
@@ -935,8 +934,7 @@ export async function nodeAction(d) {
     } else if (d.plimits) {
       await limitsDialog(d.plimits, w);
     } else if (d.prename) {
-      const r = await dialog(`Rename ${d.prename}`, field("Name", `<input class="text" name="name" value="${esc(d.prename)}" autocomplete="off">`,
-        "lowercase letters, digits, _ . -"), { submit: "Rename" });
+      const r = await dialog(`Rename ${d.prename}`, field("Name", `<input class="text" name="name" value="${esc(d.prename)}" title="Lowercase letters, digits, . _ and -" autocomplete="off">`), { submit: "Rename" });
       if (!r || !r.name.trim() || r.name.trim() === d.prename) return;
       await api(`${at(w)}/paired/${encodeURIComponent(d.prename)}`, { method: "PATCH", local: true, body: { name: r.name.trim() } });
       route();

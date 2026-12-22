@@ -310,14 +310,14 @@ async function presetDialog(live, name) {
   const replacing = p.level === "builtin" || !!p.from;           // a built-in one, or one another computer sent
   const level = replacing ? "lab" : p.level;
   const num = (n, v, min, attrs = "") => `<input name="${n}" type="number" min="${min}" value="${esc(v ?? "")}" ${attrs}>`;
-  const lvl = (v, l, hint) => `<label class="radio"><input type="radio" name="level" value="${v}"${level === v ? " checked" : ""}${!replacing && name ? " disabled" : ""}> ${l} <span class="muted">${hint}</span></label>`;
+  const lvl = (v, l) => `<label class="radio"><input type="radio" name="level" value="${v}"${level === v ? " checked" : ""}${!replacing && name ? " disabled" : ""}> ${l}</label>`;
   const got = await dialog(name ? (replacing ? `Replace preset ${name}` : `Preset ${name}`) : "New device preset", `
-    ${name ? `<input type="hidden" name="id" value="${esc(name)}">` : field("Name", '<input name="id" required pattern="[a-z0-9][a-z0-9-]{0,31}" placeholder="big-tablet" autocomplete="off">', "lower-case letters, digits and -")}
-    <div class="fld"><span>For</span>${lvl("lab", "The lab", "sent with each request to another computer")}${lvl("computer", "This computer", "its hardware's; stays here")}</div>
+    ${name ? `<input type="hidden" name="id" value="${esc(name)}">` : field("Name", '<input name="id" required pattern="[a-z0-9][a-z0-9-]{0,31}" placeholder="big-tablet" title="Lowercase letters, digits and -" autocomplete="off">')}
+    <div class="fld"><span>For</span>${lvl("lab", "The lab")}${lvl("computer", "This computer")}</div>
     ${field("Label", `<input name="label" value="${esc(p.label && p.label !== name ? p.label : "")}" placeholder="Big tablet" maxlength="80">`)}
-    ${field("Hardware", `<input name="device" required value="${esc(p.device)}" pattern="[A-Za-z0-9_.\-]{1,64}">`, "the emulator's device definition: pixel_9, pixel_tablet, small_phone, …")}
+    ${field("Hardware", `<input name="device" required value="${esc(p.device)}" pattern="[A-Za-z0-9_.\-]{1,64}" placeholder="pixel_tablet">`)}
     <div class="row">${field("Memory (MB)", num("memory", p.memory, 0))}${field("CPUs", num("cpus", p.cpus, 1))}${field("Storage (GB)", num("storage", p.storage, 1))}</div>
-    <div class="row">${field("Screen width", num("width", p.width || "", 0, 'placeholder="its own"'))}${field("Height", num("height", p.height || "", 0, 'placeholder="its own"'))}${field("Density (dpi)", num("density", p.density || "", 0, 'placeholder="its own"'))}</div>`,
+    <div class="row">${field("Screen width", num("width", p.width || "", 0, 'placeholder="default"'))}${field("Height", num("height", p.height || "", 0, 'placeholder="default"'))}${field("Density (dpi)", num("density", p.density || "", 0, 'placeholder="default"'))}</div>`,
   { submit: "Save", cls: "tspresetdlg" });
   if (!got) return false;
   const id = got.id || name;
@@ -332,11 +332,10 @@ async function presetDialog(live, name) {
 
 async function tsReview(d) {
   if (!d?.digest) return;
-  const f = await dialog(`Review ${d.id}`, `<p class="tsrisk">${badge("runs here", "warn")} Its scripts run on this computer as <b>${esc(state.info.user || "its user")}</b>,
-      with that user's files and access, whenever an environment here has this toolset. Accept it only when everything below is as it should be.</p>
+  const f = await dialog(`Review ${d.id}`, `<p class="tsrisk">${badge("runs here", "warn")} Its scripts run on this computer as <b>${esc(state.info.user || "its user")}</b>, with that account's files and access.</p>
     <h4 class="tsrevh">Definition</h4><pre class="tscode" data-lang="toml">${esc(tsText(d, d.id, true))}</pre>
     ${(d.scripts || []).map((s) => `<h4 class="tsrevh mono">${esc(s.name)}</h4><pre class="tscode" data-lang="${langOf(s.name)}">${esc(s.text)}</pre>`).join("")
-      || '<p class="muted">No scripts: its tools come from packages.</p>'}`,
+      || '<p class="muted">No scripts</p>'}`,
   { submit: "Accept", wide: true, cls: "tsreviewdlg" });
   if (!f) return;
   await api(`/toolsets/${encodeURIComponent(d.id)}/review`, { method: "POST", body: { digest: d.digest }, local: true });
@@ -349,8 +348,7 @@ async function tsReview(d) {
 const addScript = {
   label: "Add a script…", title: "A script the definition names (script = \"x.sh\"): .sh, or .ps1 for Windows", group: 1,
   make: async () => {
-    const f = await dialog("Add a script", field("File name", `<input name="n" class="text mono" required pattern="[a-z0-9][a-z0-9._\\-]{0,63}\\.(sh|ps1)" autocomplete="off" spellcheck="false" placeholder="host-mytool.sh">`,
-      "as the definition names it: .sh for Linux, macOS and computers, .ps1 for Windows"), { submit: "Add" });
+    const f = await dialog("Add a script", field("File name", `<input name="n" class="text mono" required pattern="[a-z0-9][a-z0-9._\\-]{0,63}\\.(sh|ps1)" autocomplete="off" spellcheck="false" placeholder="host-mytool.sh" title="Ends in .sh, or .ps1 for Windows">`), { submit: "Add" });
     if (!f) return null;
     const name = f.n.trim();
     return { name, text: name.endsWith(".ps1") ? "# Installs it into C:\\tools\\<id>, as the administrator.\n" : "#!/bin/sh\nset -eu\n" };

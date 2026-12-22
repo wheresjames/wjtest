@@ -157,6 +157,63 @@ def test_lease_starts_and_discards_an_instance(daemon):
     asyncio.run(go())
 
 
+def test_a_network_is_removed_and_a_groups_own_goes_with_its_group(daemon, monkeypatch):
+    from test_groups import network
+
+    from wjtest.cli import groupcmds
+    from wjtest.run import networks
+    down = []
+    monkeypatch.setattr(networks.Network, "down", lambda self: down.append(self.name))
+    monkeypatch.setattr(groupcmds, "remove", lambda name, layout: down.append(f"group {name}"))
+    monkeypatch.setattr("wjtest.util.engine", lambda *a, **k: None)
+    network(daemon.layout, "lan").join({"term1": {"at": "local", "kind": "terminal", "container": "c1"}})
+    network(daemon.layout, "web", own=True)
+
+    async def go():
+        c, h = await client_for(daemon)
+        try:
+            r = await c.delete("/api/v1/networks/lan", headers=h)
+            assert r.status == 200 and await r.json() == {"disconnected": ["term1"]}
+            assert (await c.delete("/api/v1/networks/web", headers=h)).status == 200
+            assert (await c.delete("/api/v1/networks/gone", headers=h)).status == 409
+        finally:
+            await c.close()
+    asyncio.run(go())
+    assert down == ["lan", "group web"]
+
+
+def test_a_vm_is_started_on_a_network_that_is_up(daemon, monkeypatch):
+    from wjtest.run import networks, netvm
+    fake_image(daemon.layout, "ubuntu-gnome")
+    monkeypatch.setattr(netvm, "refusal", lambda g: "")
+    networks.write_record(daemon.layout, {"id": "1", "name": "shop", "own": False, "internal": False, "root": "", "agent": "", "created": 1.0,
+                                          "expires": time.time() + 99, "range": "10.5.0.0/20", "parts": [], "members": {},
+                                          "faults": {"down": [], "split": [], "net": {}}})
+
+    async def go():
+        c, h = await client_for(daemon)
+        try:
+            assert await (await c.get("/api/v1/networks", headers=h)).json() == \
+                [{"name": "shop", "hub": "", "own": False, "internal": False, "members": []}]
+            for path, body in (("/leases", {"target": "qemu:ubuntu-gnome"}), ("/instances/ubuntu-gnome", {"on": "base", "name": "look"})):
+                r = await c.post(f"/api/v1{path}", json={**body, "network": "shop", "as": "client"}, headers=h)
+                j = await wait_job(c, h, (await r.json())["info"]["start_job"])
+                assert j["argv"][-4:] == ["--network", "shop", "--as", "client"]
+                r = await c.post(f"/api/v1{path}", json={**body, "network": "shpo"}, headers=h)
+                assert r.status == 409 and "no network shpo is up" in await r.text()
+            new = {"on": "base", "name": "first", "new_network": True}
+            r = await c.post("/api/v1/instances/ubuntu-gnome", json={**new, "network": "shop"}, headers=h)
+            assert r.status == 409 and "up already" in await r.text()
+            r = await c.post("/api/v1/instances/ubuntu-gnome", json={**new, "network": "lan"}, headers=h)
+            j = await wait_job(c, h, (await r.json())["info"]["start_job"])
+            assert j["argv"][-3:] == ["--network", "lan", "--new-network"]
+        finally:
+            await c.close()
+    asyncio.run(go())
+    with pytest.raises(server.Refused, match="joins the networks of this computer"):
+        daemon.check_network(daemon._guest("ubuntu-gnome"), "shop", "", True)
+
+
 def test_a_lease_can_ask_for_more_memory_never_less(daemon):
     fake_image(daemon.layout, "ubuntu-gnome")
 

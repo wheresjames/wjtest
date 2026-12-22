@@ -105,7 +105,9 @@ Groups (several instances of an application on one network, in containers):
                                   [groups.<name>] in wjtest.toml, or from options (--packages
                                   --install --port --ready --in-order --memory --root --no-src);
                                   returns when every node is ready; a group that is up is replaced
-                                  --across local,lab1 --per-computer N: over several computers
+                                  --across local,lab1 --per-computer N: over several computers;
+                                  --network N: on a network with other groups; without a command,
+                                  an image:<ref> runs its own
   group test [name] [--steps S] [--keep-failed] [--repeat N]
                                   a fresh group, its test ([groups.<name>.test]), its logs, removed
   group ps | group logs <group>[/node] [-f] | group exec <group>/<node> [-- command]
@@ -121,6 +123,23 @@ Groups (several instances of an application on one network, in containers):
                                   several of these in turn; also ready, exec 2 <cmd>, until 10s exec 2 <cmd>
   group down <group> | group down --all
                                   remove it; groups also end by themselves after 8 hours
+
+Networks (groups, other containers and VMs that find each other by name):
+  network up [name] [--internal]  a network; --network <name> puts a group, a term, a run or a VM on it,
+                                  --as NAME names a term, run or VM there. [networks.<name>] in
+                                  wjtest.toml lists groups: started in that order, each when the one
+                                  before is ready. --internal: no way out
+  network test [name] [--steps S] [--keep-failed] [--repeat N]
+                                  fresh groups, the test across them ([networks.<name>.test]), its
+                                  logs, removed
+  network ps [name] | network logs <network>[/names] [-f]
+  network stop|kill|start|pause|resume|netdown|netup <network>/<names>
+  network split <network> db,app1 app2 | network heal <network>
+  network net <network>/<names> delay=200ms loss=5% | ok
+  network do <network> 'kill db; until 10s exec app1 <cmd>'
+                                  as for a group; names: db, app1,app2, app (all of a group), all
+  network down <network> | network down --all
+                                  remove it and its groups; terminals, runs and VMs go on without it
 
 Machines:
   machine available               the catalog: what can be added
@@ -200,7 +219,8 @@ Instances, images and containers (run by wjtestd):
   lease <guest> [--display gtk]   a fresh instance, held until released or idle (headless;
                                   watch it in the UI); prints its ref <guest>/<lease>. In a
                                   project, on the project's layer (--no-prepare: without;
-                                  --on LAYER: on that one, e.g. a saved layer)
+                                  --on LAYER: on that one, e.g. a saved layer).
+                                  --network N [--as NAME]: a Linux VM on a network or a group's
   leases [--all]                  who holds what, what waits, time left
   release <lease|ref> [--force]   stop and discard a leased instance
   extend <lease|ref>              once: 8 more hours (if nobody waits for the guest)
@@ -211,7 +231,8 @@ The workbench: VMs on any layer, and layers saved from them:
   vm up <guest>/<name> --on <layer> [--keep | --read-only]
                                   a persistent VM on any layer: a project or saved layer's
                                   key, base, setup (or base@<version>, setup@<version>);
-                                  temporary like a lease unless --keep; --read-only keeps nothing
+                                  temporary like a lease unless --keep; --read-only keeps nothing;
+                                  --network N [--as NAME]: a Linux VM on a network or a group's
   vm tools <env>@vm:<machine>     an environment's tools layer on a Linux or Windows VM, built when missing
   vm tools <machine> <toolset>... [--packages "a b"] [--env ENV]
                                   chosen tools; --env keeps them as [envs.ENV] named ENV
@@ -541,7 +562,7 @@ OWN_HELP = {(x,) for x in ("run", "test", "check", "prepare", "lease", "clean", 
                            "copy")} | {
     ("container", "save"), ("container", "tools"), ("vm", "tools"), ("env", "set"), ("image", "push"), ("image", "pull"), ("machine", "add"),
     ("machine", "remove"), ("node", "add"), ("node", "install"), ("node", "uninstall"), ("node", "update"),
-    ("group", "up"), ("group", "test"), ("group", "logs"), ("group", "exec"),
+    ("group", "up"), ("group", "test"), ("group", "logs"), ("group", "exec"), ("network", "up"), ("network", "test"), ("network", "logs"),
     ("blueprint", "copy"), ("blueprint", "export"), ("blueprint", "import"), ("blueprint", "preview"),
     ("blueprint", "save"), ("blueprint", "verify")}
 
@@ -610,6 +631,9 @@ def _main(argv: list[str]) -> int:
         if argv[:1] == ["group"]:
             from . import groupcmds
             return groupcmds.command(argv[1:], config.Layout(), LOCAL)
+        if argv[:1] == ["network"]:
+            from . import networkcmds
+            return networkcmds.command(argv[1:], config.Layout(), LOCAL)
         if argv[:1] == ["android"]:
             from . import androidcmds
             return androidcmds.command(argv[1:], config.Layout())
@@ -1016,9 +1040,11 @@ def with_layer(argv: list[str], client=None) -> list[str]:
 
 
 UP_VALUES = {"--layer": "layer", "--on": "layer", "--life": "life", "--owner": "owner", "--display": "display",
-             "--forwards": "forwards", "--lab": "lab", "--iso": "iso", "--share": "share"}
+             "--forwards": "forwards", "--lab": "lab", "--iso": "iso", "--share": "share",
+             "--network": "network", "--as": "as_name"}
 UP_FLAGS = {"--keep": ("life", "kept"), "--read-only": ("life", "readonly"), "--temporary": ("life", "temporary"),
-            "--share-rw": ("share_rw", "1"), "--netwatch": ("netwatch", "1")}
+            "--share-rw": ("share_rw", "1"), "--netwatch": ("netwatch", "1"),
+            "--new-network": ("new_network", "1")}
 
 
 def up_options(args: list[str]) -> tuple[list[str], dict[str, str]]:
@@ -1041,6 +1067,8 @@ def up_options(args: list[str]) -> tuple[list[str], dict[str, str]]:
         else:
             rest.append(a)
         i += 1
+    if out.get("as_name") and not out.get("network"):
+        ui.die("--as: its name on a network (--network)", ui.USAGE)
     if out.get("life") not in (None, "kept", "temporary", "readonly"):
         ui.die("--life: kept, temporary or readonly")
     if out.get("display") not in (None, "window", "headless"):

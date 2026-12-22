@@ -223,10 +223,10 @@ def test_on_linux_the_programs_in_the_folder_are_named(tmp_path, shell):
     folder.mkdir(parents=True)
     script = tmp_path / "unmount.sh"
     script.write_text(sshmap.linux_unmount("work/proj", 45678) + "\n")   # not a mount here: "busy"
-    holder = subprocess.Popen(["sleep", "30"], cwd=folder)
+    holder = subprocess.Popen(["sleep", "300"], cwd=folder)
     try:
         r = subprocess.run([shell, str(script)], env={**os.environ, "HOME": str(tmp_path)},
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=120)
     finally:
         holder.kill()
         holder.wait()

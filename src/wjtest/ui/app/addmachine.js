@@ -198,10 +198,8 @@ async function addClick(ev) {
   if (dd.afile) {
     const rel = dd.afile;
     const cur = rel in st.files ? st.files[rel] || "" : bp.files.includes(rel) ? await api(`/blueprints/${encodeURIComponent(st.name)}/files/${rel}`) : "#!/bin/sh\n# Runs as root in the machine being built.\nset -eu\n";
-    const f = await dialog(rel, `<p class="muted" style="margin:0">Runs as root inside the machine while its base is built. It's told the blueprint and
-      desktop in <code>/usr/local/share/wjtest-blueprint/blueprint.env</code>, and finds the blueprint's <code>files/</code> beside it.</p>
-      <textarea name="text" rows="18" class="mono" style="width:100%" data-code="${esc(cmMode(rel) || "shell")}">${esc(cur)}</textarea>
-      ${bp.files.includes(rel) || rel in st.files ? '<label class="opt"><input type="checkbox" name="remove"><span>Remove it</span></label>' : ""}`, { submit: "Keep", wide: true });
+    const f = await dialog(rel, `<textarea name="text" rows="18" class="mono" style="width:100%" data-code="${esc(cmMode(rel) || "shell")}">${esc(cur)}</textarea>
+      ${bp.files.includes(rel) || rel in st.files ? '<label class="opt"><input type="checkbox" name="remove"><span>Remove</span></label>' : ""}`, { submit: "Keep", wide: true });
     if (!f) return;
     st.files[rel] = f.remove ? null : f.text;
     if (rel.startsWith("desktops/") && !f.remove) layerSet(["desktops", st.desktop, "script"], rel);
@@ -213,7 +211,7 @@ async function addClick(ev) {
     const cur = path.reduce((o, k) => (o ? o[k] : undefined), m);
     const isList = Array.isArray(cur) || ["packages", "repos"].includes(path[path.length - 1]);
     const f = await dialog(`Change ${path[path.length - 1]}`, isList
-      ? `<p class="muted" style="margin:0">${path[1] === "repos" ? "One command per line, run as root before any package (to add a repository)." : "Package names, separated by spaces or new lines."}</p>
+      ? `<p class="muted" style="margin:0">${path[1] === "repos" ? "One command per line, run as root" : "Separated by spaces or lines"}</p>
          <textarea name="v" rows="8" class="mono" style="width:100%" data-code="${path[1] === "repos" ? "shell" : "text/plain"}"${path[1] === "repos" ? "" : ' data-lines="0"'}>${esc((cur || []).join(path[1] === "repos" ? "\n" : " "))}</textarea>`
       : `<input name="v" class="text" style="width:100%" value="${esc(cur || "")}">`, { submit: "Keep" });
     if (!f) return;
@@ -223,10 +221,8 @@ async function addClick(ev) {
     return;
   }
   if (dd.asource) {
-    const f = await dialog("Another source", `<p class="muted" style="margin:0">A cloud image (a disk with cloud-init in it): an http(s) address, or a file on this node.
-      An installer ISO goes through Custom image instead.</p>
-      ${field("Address or path", '<input name="v" class="text" style="width:100%" placeholder="https://…/image.qcow2  or  /path/on/the/node.qcow2" autocomplete="off">')}
-      <label class="opt"><input type="checkbox" name="pin" checked><span>Pin it <small class="muted">(only this exact file: its sha256, when wjtest can read it now)</small></span></label>`, { submit: "Check" });
+    const f = await dialog("Another source", `${field("Address or path of a cloud image", '<input name="v" class="text" style="width:100%" placeholder="https://…/image.qcow2  or  /path/on/the/node.qcow2" autocomplete="off">')}
+      <label class="opt"><input type="checkbox" name="pin" checked><span>Pin its SHA-256</span></label>`, { submit: "Check" });
     if (!f || !f.v.trim()) return;
     const v = f.v.trim();
     try {
@@ -663,8 +659,7 @@ async function addSave(ask = true) {
   const st = addState;
   let name = `${st.name}-custom`;
   if (ask) {
-    const f = await dialog("Save as blueprint", `${field("Name", `<input name="n" class="text" value="${esc(name)}" pattern="[a-z0-9][a-z0-9.\\-]{0,47}" autocomplete="off">`)}
-      <p class="muted" style="margin:0">A layer on ${esc(st.name)}. ${infoTip(`Only the changes; everything else follows ${esc(st.name)}. Saved in <code>~/.config/wjtest/blueprints/</code>.`)}</p>`, { submit: "Save" });
+    const f = await dialog(`Save a layer on ${st.name}`, field("Name", `<input name="n" class="text" value="${esc(name)}" pattern="[a-z0-9][a-z0-9.\\-]{0,47}" autocomplete="off">`), { submit: "Save" });
     if (!f) return null;
     name = f.n.trim();
   }

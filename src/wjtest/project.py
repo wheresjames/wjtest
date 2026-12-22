@@ -66,6 +66,7 @@ SCHEMA: dict = {
     "groups": {"*": {**{k: None for k in ("on", "count", "packages", "install", "command", "env", "port", "ready", "ready_timeout",
                                           "start", "root", "memory", "per_computer", "across", "source")},
                      "test": {"steps", "command", "host", "timeout", "reports", "allow_exit"}}},
+    "networks": {"*": {"members": None, "internal": None, "test": {"steps", "host", "timeout", "allow_exit"}}},
 }
 _said: set[str] = set()
 

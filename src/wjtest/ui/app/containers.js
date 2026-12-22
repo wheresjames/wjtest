@@ -36,15 +36,12 @@ export const startContainerBtn = (name, title, cls = "") => (!adminThere() ? noR
 export async function startContainer(ref, wjtest) {
   // GNOME runs headless in wjtest's images: its desktop starts, with no screen to look at.
   const headless = wjtest && !!(await api(`/docker/image?ref=${encodeURIComponent(ref)}`).catch(() => null))?.headless;
-  const opt = (v, label, hint, checked) => `<label class="opt"><input type="radio" name="cmd" value="${v}"${checked ? " checked" : ""}>
-    <span><strong>${label}</strong><br><small class="muted">${hint}</small></span></label>`;
+  const opt = (v, label, checked) => `<label class="opt"><input type="radio" name="cmd" value="${v}"${checked ? " checked" : ""}><span>${label}</span></label>`;
   const f = await dialog(`Start a container from ${ref}`, `
-    ${field("Name", '<input name="name" placeholder="left empty: one is made up" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,100}" autocomplete="off">')}
-    ${wjtest ? `<label class="opt"><input type="checkbox" name="desktop" checked><span><strong>With its desktop</strong><br><small class="muted">${headless ? "GNOME runs without a screen here, so there's none to look at; a terminal works either way"
-          : "its screen on the container's page, to look at and use; a terminal works either way"}</small></span></label>`
-      : `<div class="fld"><span>Runs</span><div class="opts">${opt("own", "The image's own command", "what the image is made to run (a server, say)", true)}
-        ${opt("shell", "Only a shell", "kept running doing nothing, to look around in with a terminal", false)}</div></div>`}
-    <label class="opt"><input type="checkbox" name="keep"><span>Keep it after it stops <small class="muted">(else it's removed then, with what it wrote)</small></span></label>`,
+    ${field("Name", '<input name="name" placeholder="automatic" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,100}" autocomplete="off">')}
+    ${wjtest ? `<label class="opt"><input type="checkbox" name="desktop" checked><span>Start its desktop${headless ? " (no screen)" : ""}</span></label>`
+      : `<div class="fld"><span>Runs</span><div class="opts">${opt("own", "The image's command", true)}${opt("shell", "Shell only", false)}</div></div>`}
+    <label class="opt"><input type="checkbox" name="keep"><span>Keep after it stops ${infoTip("Otherwise the container and its data are deleted when it stops.")}</span></label>`,
   { submit: "Start" });
   if (!f) return;
   try {
@@ -98,18 +95,15 @@ export async function imageDetails(ref) {
   const tag = t ? (x.tags.find((tg) => tg === `wjtest-${t}` || tg.startsWith(`wjtest-${t}:`)) || "") : "";
   const browseTag = !tag ? null : tag.includes(":") ? tag.split(":")[1].replace(/^latest$/, "") : "";
   const files = browseTag !== null
-    ? `<div class="dtools"><div class="dtool"><button type="button" data-ibrowse="1">Browse files</button><span class="muted">its files, read-only, without starting a container from it</span></div></div>`
-    : '<p class="muted">Only wjtest\'s own tagged images can be browsed here (a container made from it can: its Browse files).</p>';
+    ? `<div class="dtools"><div class="dtool"><button type="button" data-ibrowse="1">Browse files</button></div></div>`
+    : '<p class="muted">Not available: not a tagged wjtest image.</p>';
 
   const settings = t && "network" in x ? `<div class="dset">
-      <div class="fld"><span>Network</span><div class="seg">${[["on", "Allowed"], ["off", "Blocked"]].map(([v, l]) =>
-        `<label><input type="radio" name="inet" value="${v}"${(v === "on") === x.network ? " checked" : ""}>${l}</label>`).join("")}</div>
-        <small class="muted">${infoTip(`For every container of ${esc(t)}, whichever of its images it starts from. Blocked: they start with no network at all. Its images are built with the network either way.`)}</small></div>
-      ${"aliases" in x ? `<div class="fld"><span>Aliases</span><input name="ialiases" class="text" value="${esc((x.aliases || []).join(" "))}" placeholder="e.g. xfce" autocomplete="off">
-        <small class="muted">Space or comma between them.</small></div>` : ""}
-      ${"theme" in x ? `${appearanceFields(x.theme, x.background, "it", false)}
-        <small class="muted">${infoTip(`A window manager only, so the background is the screen behind the windows; dark is GTK's and libadwaita's.${t === "debian-13-kde-wayland" ? " KWin on its own draws no background here." : ""}`)}</small>` : ""}</div>
-    <div class="dfoot"><span class="muted">From the next container started; running ones keep what they have.</span><div class="spacer"></div><button type="button" class="primary" data-dsave="1">Save settings</button></div>` : "";
+      <div class="fld"><span>Network ${infoTip(`Applies to every container of ${esc(t)}. Blocked: containers start without a network. Image builds are not affected.`)}</span><div class="seg">${[["on", "Allowed"], ["off", "Blocked"]].map(([v, l]) =>
+        `<label><input type="radio" name="inet" value="${v}"${(v === "on") === x.network ? " checked" : ""}>${l}</label>`).join("")}</div></div>
+      ${"aliases" in x ? `<div class="fld"><span>Aliases, separated by spaces</span><input name="ialiases" class="text" value="${esc((x.aliases || []).join(" "))}" placeholder="xfce" autocomplete="off"></div>` : ""}
+      ${"theme" in x ? appearanceFields(x.theme, x.background, "it", false) : ""}</div>
+    <div class="dfoot"><span class="muted">Applied to containers started from now on.</span><div class="spacer"></div><button type="button" class="primary" data-dsave="1">Save settings</button></div>` : "";
 
   const pk = [x.packages.length ? `<div><strong>wjtest's packages</strong> <span class="muted">(${x.packages.length})</span><pre class="log">${esc(x.packages.join("\n"))}</pre></div>` : "",
     x.base_packages ? packagesHtml(x.base_packages).replace("<details>", "<details open>") : ""].join("");

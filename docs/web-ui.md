@@ -81,10 +81,11 @@ machines and images as they are.
     open that machine's tab in Running, or its job. A computer that doesn't answer says so.
   - **A computer's own dashboard,** with its actions, is behind its name in the sidebar: each
     computer is a group there, with its own sections.
+- **Networks:** the [networks](networks.md) made on this computer, those of groups included (see [below](#networks)).
 - **Apple Virt:** macOS VMs (Virtualization.framework), on a Mac with Apple Silicon.
 - **QEMU:** Linux and Windows VMs.
-- **Docker:** the container targets (**Images**), **Other containers** (not wjtest's), the
-  engine's **Registries**, and **Clean up** (left-over and unused images, the build cache).
+- **Docker:** the container targets (**Images**), **Other containers** (not wjtest's), the engine's
+  **Networks** and **Registries**, and **Clean up** (left-over and unused images, the build cache).
 - **Physical:** real computers (and this computer's `run --on host` runs).
 
 **An engine this computer can't use** still has its section, marked in the sidebar (*not
@@ -100,6 +101,28 @@ section says why and what to do:
   or "4 GiB of memory: room for one small VM at a time".
 
 The same checks as `wjtest doctor`, from `GET /engines`.
+
+#### Networks
+
+A block for each network that is up, its members under the computers they are on:
+
+- **A member's line** has its state, its address and the faults in force. Its name opens its page: a container's
+  output and a shell, a VM's screen.
+- **Disconnect** and **Reconnect** are `netdown` and `netup` of that member. **Clear delay and loss** ends what
+  `wjtest network net` set.
+- **Split…** puts members on two sides that don't reach each other; one on neither reaches both. It replaces the
+  split in force, whose sides are shown at the top of the block. **Heal** ends it.
+- **Start a VM** lists the machines of this computer that [can join](networks.md#vms), and opens the start dialog
+  with the network chosen.
+- **Remove**, in the block's ⋯ menu, is `wjtest network down`: the network's groups go with it, anything else on it is
+  disconnected. A group's own network has **Remove group** there.
+- **A computer's line** says whether it is connected to the network, for one that spans several.
+
+The page follows changes made on the command line within 5 seconds. A network belongs to the computer it was made
+on: other computers, and browsers paired over the network, don't see it here.
+
+On the dashboards, on Running and in the machines' trees, the network's name is beside each VM, container and group
+that is on one. That includes this computer's members of a network made on another computer.
 
 #### QEMU and Apple Virt
 
@@ -146,7 +169,13 @@ Start, What it has… (its record and package list), **Name it…** (an alias th
 Updates, or this exact image), Update, Rebuild on the current setup, Remove (only when nothing
 uses it). A running container's menu has **Save as layer…**.
 
-Below the targets, **Runs on other images** (`wjtest run --on image:<ref>`).
+Below the targets, **Runs and groups on other images**: what `wjtest run` and `wjtest group` on `image:<ref>`
+start from, each with the image it is on, its packages, its own size, and what last used it.
+
+**Networks** lists every network of the engine, wjtest's and those of other programs, with its driver,
+addresses and containers, stopped ones too. A container on several networks is under each; one that uses
+another container's network says whose. A [network of wjtest's](networks.md) also has this computer's VMs on it,
+and links to [its members and faults](#networks). The tab only shows: nothing is changed or removed from it.
 
 **Clean up**, a tab of its own, has what can go, each with what it is before anything is
 removed. Its tab shows a count while wjtest has images there.
@@ -154,7 +183,8 @@ removed. Its tab shows a count while wjtest has images there.
 - **Left over:** wjtest's images no card on Images shows (a renamed or removed target's, a
   base whose setup image is gone, another platform's; tools or saved layers no record
   explains), each saying why, with **Remove**.
-- **Reclaimable:** wjtest's untagged images that nothing uses, and tools and saved layers
+- **Reclaimable:** wjtest's untagged images that nothing uses, the images of runs and groups that nothing has
+  started from for 14 days, and tools and saved layers
   nothing refers to (no alias, no project, no run lately; a run doesn't count for a layer no
   run would use again: an older one, one on an old setup, or one no environment makes now), each with **Remove** (or
   **Remove all** for the untagged ones), and Docker's build cache with **Clear unused** (what no image holds) or
@@ -206,7 +236,7 @@ puts several together ([Combining environments](containers.md#combining-environm
 environments for each level, the bottom one first; several in a level are merged into one layer,
 and **+ Level on top** adds one on it. As levels are picked, it says how it reads ("installer-windows on
 msvc-cmake"), which levels are built on that machine already, or why it can't go there.
-**Save it as** gives it a name of its own: an environment built on it, which then goes on any
+**Save as** gives it a name of its own: an environment built on it, which then goes on any
 machine. Only the levels not built yet are built when it starts.
 
 The sidebar: **New**, **Recipes** and **Recent** (the last runs and starts, to start again or

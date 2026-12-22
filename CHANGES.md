@@ -211,3 +211,32 @@
 - `+` `examples/`: a first example project, primes, a small cluster and its test
 - `+` The web UI and the desktop widget show a group as one entry with its number of nodes, which unfolds in
   the web UI
+
+## 1.3.7
+
+- `+` **Networks** (`wjtest network`, `[networks.<name>]`): different groups, terminals and runs on one
+  network, where they find each other by name, also those that join later: `wjtest group up db --network
+  shop`, `wjtest term --on debian:13 --network shop --as client`
+- `+` `wjtest network test`: a test across the groups of a network, its steps with names in place of numbers:
+  `kill db; until 10s exec app1 ...`. `[targets] networks` has `wjtest test` run them too
+- `+` Linux VMs on a network, or on a running group's own: `wjtest lease debian-13-xfce --network shop --as
+  desktop`, also with `vm up`, `term` and `run`, and **Join a network** in the dialog that starts a VM, which
+  can also make the network, for groups started later. They have names, faults and steps as the other members do
+- `+` VMs of other computers on a network: `wjtest lease lab1/debian-13-xfce --network shop`, also with `term` and `run`
+- `+` A group on `image:<ref>` without a command runs the image's own, such as a database
+- `*` The nodes of a group are also `<group>1`, `<group>2`, ... on its network. A group's network is made of one
+  more container, whose image is built the first time. A group over several computers needs this version on
+  each of them
+- `+` `examples/shop`: an application that loses its database and recovers
+- `*` The dialogs of the web UI carry labels and current state only; costs and data loss are behind an ⓘ or ⚠
+- `!` Stop on a deploy, check or test in the web UI ends the command that runs, not only what follows it
+- `!` A group's part on another computer is no longer removed about 10 minutes after a lost connection came back
+- `!` A group's or network's test whose steps ended on an unexpected error is an error, no longer a pass
+- `!` `wjtest term`: the container of the last terminal in it no longer stays now and then when the shell ends
+- `+` Machines › Networks in the web UI: the networks that are up, their members, faults and connections; members are
+  disconnected, split and healed there, a VM is started on a network, and a network is removed. The dashboards and Running show the network
+  of each VM, container and group
+- `+` Machines › Docker › Networks: every network of the engine, also those of other programs, with their containers
+- `*` Machines › Docker: "Runs and groups on other images" says of each image what it is on, its packages, its own size
+  and what last used it. **Clean up** offers those that nothing has started from for 14 days
+- `*` A group without packages no longer leaves an image behind

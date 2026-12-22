@@ -944,7 +944,9 @@ export function wireTabs(openTerm, list = "") {
 function instHead(i) {
   const lease = i.lease;
   const facts = [lifeBadge(i), i.on ? `on ${esc(i.on)}` : "", lease ? `${esc(lease.user)}${lease.kept ? "" : ` · ${esc(left(lease))}`}` : "",
-    i.running && i.uptime_s != null ? `up ${dur(i.uptime_s)}` : ""].filter(Boolean);
+    i.running && i.uptime_s != null ? `up ${dur(i.uptime_s)}` : "",
+    i.joined?.up ? `<span title="${esc(i.joined.ip)}${i.joined.faults ? ` · ${esc(i.joined.faults)}` : ""}">${esc(i.joined.name)} on the network ${esc(i.joined.network)}</span>`
+      : i.joined ? `<span title="Its next start is without it, unless it is up again">the network ${esc(i.joined.network)} is not up</span>` : ""].filter(Boolean);
   return `<h2 style="margin:0">${state.where ? esc(state.where) + "/" : ""}${esc(i.ref)}</h2>${i.running ? badge("running", "live") : badge("stopped", "")}
       ${i.hold ? badge(`${i.hold.label} · ${i.hold.user}`, "run") : ""}<span class="muted">${facts.join(" · ")}</span>${progSlot(i.ref, i.progress)}
       ${i.chain && i.chain.length ? `<div class="chainrow" title="What this VM's disk stands on">${chainLine(i.chain)}</div>` : ""}`;

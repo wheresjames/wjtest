@@ -55,6 +55,7 @@ Environment
   --cache KEY | --no-cache   build caches (default key: the source's name)
   --root                 run as root    --shell sh|bash    --no-ci (no CI=true)
   --timeout 30m          stop the run after it    --offline   no network (containers)
+  --network N [--as NAME]  containers, Linux VMs: on a network that is up (wjtest network), under that name there
   --sudo                 containers: passwordless sudo for the run's user, as a desktop user has
   --check-formula F.rb   macOS: a Homebrew formula checked on the run's source (--formula-source ARCHIVE)
 Outputs
@@ -197,6 +198,8 @@ class Opts:
     ci: bool = True
     timeout: float | None = None
     offline: bool = False
+    network: str | None = None
+    as_name: str | None = None
     sudo: bool = False
     check_formula: str | None = None
     formula_source: str | None = None
@@ -639,6 +642,7 @@ class Ctx:
         t = eff.get("timeout")
         self.timeout = duration(t) if isinstance(t, str) else t
         self.mount, self.root, self.offline, self.sudo = o.mount, o.root, o.offline, o.sudo
+        self.network, self.as_name = o.network, o.as_name
         self.cache_key = None if o.no_cache else (o.cache or src.name)
         self.artifacts = list(dict.fromkeys([*(eff.get("artifacts") or []), *[a for st in self.steps for a in st.artifacts]]))
         self.reports = list(dict.fromkeys([*(eff.get("reports") or []), *[r for st in self.steps for r in st.reports]])) \
@@ -1069,12 +1073,16 @@ def run_set(o: Opts, layout: config.Layout) -> int:
         proj = projmod.find()
         if o.envs:
             proj = specmod.WithEnvs(proj, o.envs)          # a recipe's own [envs] (a wjtest.toml read as one)
+        if o.as_name and not o.network or o.network and o.offline:
+            ui.die("--as: its name on a network (--network)" if not o.network else "--network and --offline: one of them", code=ui.USAGE)
         reuse = (o.reuse or (proj.section("targets").get("reuse") if proj else None) or "exact") == "more"
         targets = [resolve(t, layout, reuse=reuse, project=proj) for t in dict.fromkeys(o.on)]
         for t in targets:
             if t.kind == "android":
                 ui.die(f"{t.spec}: an Android device runs an app a build made, it doesn't build one: build on a "
                        f"Linux target and try it there ([stages] try = [\"{t.spec}\"], or --try-on {t.spec})", code=ui.USAGE)
+            if o.network and (t.kind not in ("container", "vm") or t.kind == "container" and getattr(t, "node", None)):
+                ui.die(f"--network: for a container of this computer or a VM, and {t.spec} is neither", code=ui.USAGE)
             if t.kind in ("host", "container") and not getattr(t, "node", None):     # this computer's
                 projmod.refuse_local(proj, f"--on {t.spec}" if getattr(t, "spec", None) else f"a {t.kind} target")
         # The source is copied (a node's computer too: sent there).
@@ -1717,13 +1725,14 @@ def recorded(layout: config.Layout, name: str, target: dict, out: Path, *, label
     armed = threading.Event()          # the block has started: a Stop before then waits for it
 
     def watch():
+        from ..client import interrupt_main
         armed.wait()
         while not reporter.closed.is_set() and not stopped.is_set():
             if reporter.stop_asked.wait(0.5):
                 if stopped.is_set():
                     return
                 stopped.set()
-                signal.raise_signal(signal.SIGINT)   # as Ctrl+C: the block's commands end with it
+                interrupt_main()       # as Ctrl+C: the command the block waits for ends with it
                 return
     threading.Thread(target=watch, daemon=True).start()
     t0 = time.time()

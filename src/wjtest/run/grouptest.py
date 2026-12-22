@@ -1,4 +1,4 @@
-"""A group's test ([groups.<name>.test]): the group started, its steps and its command run (or a
+"""A group's test ([groups.<name>.test]), or a network's across its groups ([networks.<name>.test]): it started, its steps and its command run (or a
 script here), the nodes' logs collected, the group removed.
 
 It passes when every step held, the command and its test reports passed, and no node ended by
@@ -29,7 +29,7 @@ from pathlib import Path
 
 from .. import config, ui, util
 from ..host import hostos
-from . import groups, groupsteps
+from . import groups, groupsteps, networks
 from . import reports as reportfiles
 
 COLORS = ("36", "33", "32", "35", "34", "96", "93", "92", "95", "94")
@@ -47,8 +47,10 @@ class LinkLost(Exception):
 class Log:
     """The nodes' lines and the test's own, on the terminal as they come and kept in order."""
 
-    def __init__(self, g: groups.Group, zero: float, nodes: list):
-        self.g, self.zero, self.nodes = g, int(zero * 1e9), nodes
+    def __init__(self, g, zero: float, nodes: list):
+        self.g, self.zero, self.nodes = g, int(zero * 1e9), nodes          # g: a group, or a network of several
+        self.wide = max(7, *(len(g.label(n)) for n in nodes))
+        self.colors = {g.label(n): COLORS[i % len(COLORS)] for i, n in enumerate(g.nodes(), 1)}
         self.since: dict = {}
         self.rows: list[tuple[int, str, str]] = []
         self.said: queue.SimpleQueue = queue.SimpleQueue()
@@ -60,10 +62,9 @@ class Log:
         at = f"{(t - self.zero) / 1e9:7.1f}s"
         if who == "--":
             return f"{at}  -- {text}"
-        name = f"{who:<7}"
+        name = f"{who:<{self.wide}}"
         if color:
-            c = COLORS[int(who[4:]) % len(COLORS)] if who.startswith("node") else "1"
-            name = f"{ui._c(c, sys.stdout)}{name}{ui._c('0', sys.stdout)}"
+            name = f"{ui._c(self.colors.get(who, '1'), sys.stdout)}{name}{ui._c('0', sys.stdout)}"
         return f"{at}  {name} {text}"
 
     def pull(self) -> None:
@@ -93,7 +94,7 @@ class Log:
 class Watch:
     """What happens to the group that the test didn't ask for."""
 
-    def __init__(self, g: groups.Group, allow_exit: bool):
+    def __init__(self, g, allow_exit: bool):
         self.g, self.allow = g, allow_exit
         self.test = False                          # the test's container is there: its state too
         self.exited: dict[str, int] = {}
@@ -101,12 +102,12 @@ class Watch:
 
     def look(self) -> dict:
         """The states now. LinkLost, and self.exited, say what went wrong."""
-        before = self.g.fresh()
+        before = self.g.marks()
         try:
-            got = self.g.each("state", [*self.g.nodes(), "test"] if self.test else self.g.nodes())
+            got = self.g.states([*self.g.nodes(), "test"] if self.test else self.g.nodes())
         except groups.Away as e:
             raise LinkLost(f"a computer was lost during the test: {e}") from None
-        after = self.g.fresh()
+        after = self.g.marks()
         self.exited.update(after["exited"])
         for n in map(str, self.g.nodes()):
             s = got.get(n)
@@ -119,7 +120,7 @@ class Watch:
         return got
 
 
-def run_steps(g: groups.Group, steps: list[groupsteps.Step], log: Log, rows: list[dict], stop: threading.Event) -> None:
+def run_steps(g, steps: list[groupsteps.Step], log: Log, rows: list[dict], stop: threading.Event) -> None:
     """The steps in turn, a row of `rows` each; the first that doesn't hold ends them."""
     def tick() -> None:
         if stop.is_set():
@@ -133,19 +134,19 @@ def run_steps(g: groups.Group, steps: list[groupsteps.Step], log: Log, rows: lis
             row["result"] = "PASS"
         except Ended:
             return
-        except (groups.StepFailed, ui.Fatal) as e:
+        except Exception as e:  # noqa: BLE001 - whatever ended the step, the test hasn't passed
             if stop.is_set():
                 return
-            row.update(result="FAIL" if isinstance(e, groups.StepFailed) else "ERROR", details=[f"✗ {e}"])
+            row.update(result="FAIL" if isinstance(e, groups.StepFailed) else "ERROR", details=[f"✗ {str(e) or type(e).__name__}"])
             log.say("--", f"failed: {e}")
             return
         finally:
             row["seconds"] = round(time.time() - t0, 1)
 
 
-def run_host(d: groups.Definition, script: str, root: Path, out: Path, log: Log) -> tuple[subprocess.Popen, threading.Thread]:
+def run_host(d, script: str, root: Path, out: Path, log: Log) -> tuple[subprocess.Popen, threading.Thread]:
     """A script of this computer's, its output in the log as "host"."""
-    env = {**os.environ, "WJTEST_GROUP": d.name, "WJTEST": shlex.join([sys.executable, "-m", "wjtest"]),
+    env = {**os.environ, f"WJTEST_{d.kind.upper()}": d.name, "WJTEST": shlex.join([sys.executable, "-m", "wjtest"]),
            "WJTEST_OUT": str(out), "PYTHONUNBUFFERED": "1"}
     words = shlex.split(script)
     first = root / words[0]
@@ -170,15 +171,16 @@ def end_host(p: subprocess.Popen) -> None:
         p.wait()
 
 
-def run_test(d: groups.Definition, proj, root: Path, layout: config.Layout, out: Path, keep_failed: bool = False) -> dict:
-    """{result: passed | failed | error, why, checks, tests, seconds, kept}, and everything in `out`."""
+def run_test(d, proj, root: Path, layout: config.Layout, out: Path, keep_failed: bool = False) -> dict:
+    """The test of d, a groups.Definition or a networks.Definition: {result: passed | failed | error, why, checks, tests, seconds, kept}, and everything in `out`."""
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     if not d.test:
-        ui.die(f"group {d.name} has no test: [groups.{d.name}.test] with steps, command or host, or --steps", ui.USAGE)
-    steps = groupsteps.parse(str(d.test.get("steps") or ""), d.count)
+        ui.die(f"{d.kind} {d.name} has no test: [{d.kind}s.{d.name}.test] with steps or host, or --steps", ui.USAGE)
+    several = isinstance(d, networks.Definition)
+    steps = groupsteps.parse(str(d.test.get("steps") or ""), networks.of(d) if several else d.count)
     rows = [{"id": f"S{i}", "name": s.text, "result": "SKIP", "group": "Steps", "details": []} for i, s in enumerate(steps, 1)]
-    g = groups.up(d, proj, root, layout, out / "install.log")
+    g = (networks if several else groups).up(d, proj, root, layout, out / "install.log")
     kept = False
     r: dict = {"result": "error", "why": "stopped before its end", "tests": None}
     log = Log(g, g.rec["started"], g.nodes())
@@ -190,15 +192,15 @@ def run_test(d: groups.Definition, proj, root: Path, layout: config.Layout, out:
             log.pull()
         log.save(out)
         if kept:
-            ui.log(f"the group {d.name} is left up for a look: wjtest group ps; wjtest group down {d.name}")
+            ui.log(f"the {d.kind} {d.name} is left up for a look: wjtest {d.kind} ps; wjtest {d.kind} down {d.name}")
         else:
             g.down()
         (out / "results.json").write_text(json.dumps(
-            {"format": "wjtest-results/1", "info": {"group": d.name, "nodes": d.count, "on": d.on}, "results": rows}, indent=1) + "\n")
+            {"format": "wjtest-results/1", "info": d.info, "results": rows}, indent=1) + "\n")
     return {**r, "checks": rows, "seconds": round(time.time() - t0, 1), "kept": kept}
 
 
-def _run(d: groups.Definition, g: groups.Group, steps: list, rows: list[dict], root: Path, out: Path, log: Log) -> dict:
+def _run(d, g, steps: list, rows: list[dict], root: Path, out: Path, log: Log) -> dict:
     command, host = str(d.test.get("command") or ""), str(d.test.get("host") or "")
     limit = groupsteps.seconds(str(d.test.get("timeout", "10m")))
     end, stop = time.time() + limit, threading.Event()
@@ -252,7 +254,7 @@ def _run(d: groups.Definition, g: groups.Group, steps: list, rows: list[dict], r
         own.update(result="FAIL" if rc else "PASS", details=[f"✗ exit status {rc}"] if rc else [])
     exited = {} if watch.allow else watch.exited
     if exited:
-        nodes_row.update(result="FAIL", details=[f"✗ node{n} ended with status {x}" for n, x in sorted(exited.items(), key=lambda x: int(x[0]))])
+        nodes_row.update(result="FAIL", details=[f"✗ {g.label(n)} ended with status {exited[str(n)]}" for n in g.nodes() if str(n) in exited])
     tests = reports(d, g, out) if command else None
     why = [f"{x['id']} {x['name']}: {x['details'][0].removeprefix('✗ ')}" for x in rows
            if x["result"] in ("FAIL", "ERROR") and x is not nodes_row and x["details"]]

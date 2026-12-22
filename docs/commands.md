@@ -53,7 +53,7 @@ Several instances of an application on one network, in containers. See [Groups](
 
 | Command | Does |
 |---|---|
-| `group up [name] [options] [-- command]` | Install the project once, start the nodes, wait until they are ready. Options replace what `[groups.<name>]` says: `--count`, `--env NAME=VALUE`, `--on`, `--packages`, `--install`, `--port`, `--ready`, `--ready-timeout`, `--in-order`, `--memory`, `--root`, `--no-src`, `--name`, `--across A,B`, `--per-computer N`. |
+| `group up [name] [options] [-- command]` | Install the project once, start the nodes, wait until they are ready. Options replace what `[groups.<name>]` says: `--count`, `--env NAME=VALUE`, `--on`, `--packages`, `--install`, `--port`, `--ready`, `--ready-timeout`, `--in-order`, `--memory`, `--root`, `--no-src`, `--name`, `--network N`, `--across A,B`, `--per-computer N`. |
 | `group test [name] [--steps S] [--timeout T] [--keep-failed] [--repeat N]` | A fresh group, its test, its logs; the group removed. |
 | `group ps` | The groups that are up, their nodes and the faults in force. |
 | `group logs <group>[/nodes] [-f] [--tail N]` | What the nodes write, merged in order of time. |
@@ -64,6 +64,26 @@ Several instances of an application on one network, in containers. See [Groups](
 | `group net <group>/<nodes> delay=200ms loss=5%` / `... ok` | A bad connection (`delay`, `jitter`, `loss`, `corrupt`, `duplicate`, `rate`), and its end. |
 | `group do <group> '<steps>'` | Several of these in turn, with `sleep`, `ready`, `exec` and `until`. |
 | `group down <group>` / `group down --all` | Remove a group, or all of them. |
+
+## Networks
+
+Groups and other containers that find each other by name. See [Networks](networks.md).
+
+| Command | Does |
+|---|---|
+| `network up [name] [--internal]` | Make a network; with `[networks.<name>]`, start its groups in order. `--internal`: no way out. |
+| `group up ... --network N` | Start a group on it. |
+| `term --on <target> --network N [--as NAME]` / `run --on <target> --network N [--as NAME]` | A shell or a run on it, in a container or a Linux VM. |
+| `lease <machine> --network N [--as NAME]` | A Linux VM on it, of this computer or another (`lab1/<machine>`). |
+| `network test [name] [--steps S] [--timeout T] [--keep-failed] [--repeat N]` | Fresh groups, the test across them, its logs; everything removed. |
+| `network ps [name]` | The networks that are up, who is on them and the faults in force. |
+| `network logs <network>[/names] [-f] [--tail N]` | What its groups' nodes write, merged in order of time. |
+| `network stop\|kill\|start\|pause\|resume <network>/<names>` | Nodes of its groups: `db`, `app1,app2`, `app` (all of a group) or `all`. |
+| `network netdown\|netup <network>/<names>` | Cut members off, and end it. |
+| `network split <network> db,app1 app2` / `network heal <network>` | Separate members from each other, and end it. |
+| `network net <network>/<names> delay=200ms loss=5%` / `... ok` | A bad connection, and its end. |
+| `network do <network> '<steps>'` | Several of these in turn, with `sleep`, `ready`, `exec` and `until`. |
+| `network down <network>` / `network down --all` | Remove a network and its groups; disconnect what else is on it. |
 
 ## Machines
 
@@ -110,6 +130,7 @@ Several instances of an application on one network, in containers. See [Groups](
 | `vm rm <machine>` | Delete the machine's images and VMs. |
 | `vm up <ref>` | Start it. `--no-prepare`, `--layer KEY`. |
 | `vm up <machine>/<name> --on <layer> [--keep\|--read-only]` | A named VM on any layer. |
+| `vm up <ref> --network N [--as NAME]` | Start a Linux VM on a [network](networks.md#vms). |
 | `vm up <ref> --share DIR [--share-rw]` | Start it with a folder of this computer mapped in (virtiofs, needs `virtiofsd`; read-only unless `--share-rw`); `wjtest open <ref> --mount --dir D` mounts it there. Such a VM can't be suspended. |
 | `vm down <ref>` | Clean shutdown. |
 | `vm kill <ref>` | Stop at once. |
@@ -120,7 +141,7 @@ Several instances of an application on one network, in containers. See [Groups](
 | `vm appearance <ref>` | Apply the machine's theme and background to a running VM now (also done at every start). |
 | `vm tools-update <ref>` | Install the current wjtest tools again. |
 | `vm list` | Machines, versions, VMs, evaluation expiry. |
-| `lease <machine> [--display D] [--no-wait] [--idle MIN] [--no-prepare] [--on LAYER] [--node N] [--auto] [--emulated]` | A fresh instance, held until released or idle. |
+| `lease <machine> [--display D] [--no-wait] [--idle MIN] [--no-prepare] [--on LAYER] [--node N] [--auto] [--emulated] [--network N [--as NAME]]` | A fresh instance, held until released or idle. `--network`: a Linux VM on a [network](networks.md#vms) or a group's. |
 | `leases [--all]` | Who holds what, what waits, time left. |
 | `release <lease\|ref> [--force]` | Stop and delete a leased instance. |
 | `extend <lease\|ref>` | Once: 8 more hours. |

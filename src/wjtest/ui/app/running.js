@@ -13,6 +13,7 @@ import { viewContainer } from "./containers.js";
 import { nodeDot } from "./settings.js";
 import { labNote, labSeen } from "./labactivity.js";
 import { apart, groupFactsAgain, groupFold } from "./groups.js";
+import { netChip, netsLoad } from "./networks.js";
 import { routeLeft, routeNow } from "./routing.js";
 import { viewScreen } from "./hostscreen.js";
 import { viewDevice } from "./device.js";
@@ -201,11 +202,11 @@ async function runOverview(host) {
   const letGo = (k) => { const r = lives.get(k); if (r) { lives.delete(k); runCalm(() => r.disconnect()); } };
   const letAllGo = () => [...lives.keys()].forEach(letGo);
   state.cleanup.push(letAllGo);
-  const vmMeta = (i) => {
+  const vmMeta = (w, i) => {
     const facts = [who(i) && who(i) !== user ? esc(who(i)) : "", i.uptime_s != null ? `up ${dur(i.uptime_s)}` : "", i.lease && !i.lease.kept ? esc(left(i.lease)) : ""].filter(Boolean);
-    return `${i.ico || ""}<strong>${esc(i.ref)}</strong>${i.hold ? badge(i.hold.label, "run") : ""}${lifeBadge(i)}<span class="muted">${facts.join(" · ")}</span>${progSlot(i.ref, i.progress)}`;
+    return `${i.ico || ""}<strong>${esc(i.ref)}</strong>${i.hold ? badge(i.hold.label, "run") : ""}${lifeBadge(i)}${netChip(w, i.ref)}<span class="muted">${facts.join(" · ")}</span>${progSlot(i.ref, i.progress)}`;
   };
-  const ctrMeta = (x) => `${sico("docker")}<strong>${esc(x.name)}</strong>${x.run ? badge("run", "") : ""}<span class="muted">up ${esc(String(x.since || x.status || "").replace(/ ago$/, ""))}</span>`;
+  const ctrMeta = (w, x) => `${sico("docker")}<strong>${esc(x.name)}</strong>${x.run ? badge("run", "") : ""}${netChip(w, x.name)}<span class="muted">up ${esc(String(x.since || x.status || "").replace(/ ago$/, ""))}</span>`;
   const testLine = (t) => `<div class="rtest">${sico("check")}${badge("testing", "run")} <strong>${esc(t.label || "a test")}</strong> <span class="muted">on ${esc(t.ref || "")}${t.user ? ` · ${esc(t.user)}` : ""}${t.since ? ` · since ${actHm(t.since)}` : ""}</span>
       ${t.progress != null || t.status ? progHtml({ progress: t.progress, status: t.status }) : ""}</div>`;
   // An image build (the Running count has them): its job, or a machine set up by hand waiting
@@ -230,7 +231,7 @@ async function runOverview(host) {
   // does (one slow to answer holds up only its own section: "asking…" meanwhile).
   const lastOf = {};
   const draw = async () => {
-    const lab = await api("/status?lab=1", { local: true }).catch(() => null);
+    const [lab] = await Promise.all([api("/status?lab=1", { local: true }).catch(() => null), netsLoad()]);
     labNote(lab);
     const nodeRows = (lab?.lab || []).filter((x) => x.kind === "node");
     const phys = (lab?.lab || []).filter((x) => x.kind === "physical");
@@ -271,8 +272,8 @@ async function runOverview(host) {
     if (now === sig) {
       // The same machines: their lines only (time left, uptime, progress, load).
       for (const c of comps) {
-        c.vms.forEach((i) => { const m = host.querySelector(`[data-rmeta="${CSS.escape(runKey(c.where, i.ref))}"]`); if (m) m.innerHTML = vmMeta(i); });
-        c.ctrs.forEach((x) => { const m = host.querySelector(`[data-rmeta="${CSS.escape(runKey(c.where, x.name))}"]`); if (m) m.innerHTML = ctrMeta(x); });
+        c.vms.forEach((i) => { const m = host.querySelector(`[data-rmeta="${CSS.escape(runKey(c.where, i.ref))}"]`); if (m) m.innerHTML = vmMeta(c.where, i); });
+        c.ctrs.forEach((x) => { const m = host.querySelector(`[data-rmeta="${CSS.escape(runKey(c.where, x.name))}"]`); if (m) m.innerHTML = ctrMeta(c.where, x); });
         c.groups.forEach((g) => groupFactsAgain(host, c.where, g));
         const l = host.querySelector(`[data-rhead="${CSS.escape(c.where)}"]`);
         if (l) l.outerHTML = runHead(c);
@@ -291,11 +292,11 @@ async function runOverview(host) {
       return `<a class="rtile" href="${runHref(runKey(c.where, `vm/${i.guest}/${i.instance}`))}" title="Open its tab">
         <div class="rshot" data-key="${esc(runKey(c.where, i.ref))}"${i.vnc ? ` data-vnc="${esc(`${base}/instances/${g}/${n}/vnc`)}"` : ""}${live ? ' data-live="1"' : ` data-shot="${esc(`${API}${base}/instances/${g}/${n}/screenshot`)}"`}>
           <span class="muted">${live ? "connecting…" : i.vnc ? "no preview yet · point at it to watch" : "no preview"}</span><span class="rcover"></span></div>
-        <div class="rmeta" data-rmeta="${esc(runKey(c.where, i.ref))}">${vmMeta(i)}</div></a>`;
+        <div class="rmeta" data-rmeta="${esc(runKey(c.where, i.ref))}">${vmMeta(c.where, i)}</div></a>`;
     };
     const ctrTile = (c, x) => `<a class="rtile" href="${runHref(runKey(c.where, `container/${x.name}`))}" title="Open its tab">
         <div class="rshot"><span class="muted">container · ${esc(String(x.image || ""))}</span></div>
-        <div class="rmeta" data-rmeta="${esc(runKey(c.where, x.name))}">${ctrMeta(x)}</div></a>`;
+        <div class="rmeta" data-rmeta="${esc(runKey(c.where, x.name))}">${ctrMeta(c.where, x)}</div></a>`;
     const section = (c) => {
       if (c.waiting) return `<section class="rcomp idle"><div class="rchead"><strong>${esc(c.name)}</strong><span class="muted asmall"> asking…</span></div></section>`;
       const tiles = c.vms.map((i) => vmTile(c, i)).join("") + c.devs.map((x) => devTile(c, x)).join("") + c.ctrs.map((x) => ctrTile(c, x)).join("");

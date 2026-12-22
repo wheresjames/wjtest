@@ -1,12 +1,15 @@
 // wjtest's web UI: groups (wjtest group): a group's containers as one entry. (ui/app.js loads the modules.)
 import { esc } from "./helpers.js";
-import { badge, whereLink } from "./screentools.js";
+import { badge, copyCmd, whereLink } from "./screentools.js";
 import { sico } from "./machines.js";
+import { groupChip } from "./networks.js";
 
 // A group's container is wjtest-group-<id>-<part>: the id is the group's name, on another computer
 // than the one it was started from <name>.<that computer>; the part node1..., test or gateway
 // (run/grouppart.py's member()).
 const MEMBER = /^wjtest-group-([a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)?)-(node\d+|test|gateway)$/;
+// A named network's switch (run/netpart.py's switch_name()).
+const SWITCH = /^wjtest-net-([a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)?)-switch$/;
 export function groupMember(name) {
   const m = MEMBER.exec(name || "");
   return m && { id: m[1], part: m[2], n: m[2].startsWith("node") ? Number(m[2].slice(4)) : Infinity };
@@ -31,13 +34,19 @@ export function apart(list) {
 }
 export const groupNodes = (g) => (g.up === g.nodes.length ? `${g.up} node${g.up === 1 ? "" : "s"}` : `${g.up} of ${g.nodes.length} nodes`);
 // A group's node is started, stopped and removed by its group, which knows of it then (its faults, its
-// test, its way to the others): what says so in place of a container's buttons ("" for any other's).
+// test, its way to the others): its command to copy, in place of a container's buttons ("" for any other's).
+const hint = (of, from, label, cmd) => `<span class="muted asmall">${esc(of)}${from ? ` from ${esc(from)}` : ""}</span> ${copyCmd(label, cmd)}`;
 export function groupHint(name) {
+  const net = SWITCH.exec(name || "");
+  if (net) {
+    const [n, from] = net[1].split(".");
+    return hint(`network ${n}`, from, "Copy removal command", `wjtest network down ${n}`);
+  }
   const m = groupMember(name);
   if (!m) return "";
   const [group, from] = m.id.split(".");
-  const how = m.n === Infinity ? `wjtest group down ${group}` : `wjtest group stop ${group}/${m.n}`;
-  return `<span class="muted asmall" title="Its group starts, stops and removes it${from ? `, from ${esc(from)}` : ""}: wjtest help group"><code>${esc(how)}</code>${from ? ` on ${esc(from)}` : ""}</span>`;
+  return m.n === Infinity ? hint(`group ${group}`, from, "Copy removal command", `wjtest group down ${group}`)
+    : hint(`group ${group}`, from, "Copy stop command", `wjtest group stop ${group}/${m.n}`);
 }
 const facts = (g) => {
   const x = g.nodes.find((y) => y.up) || g.all[0];
@@ -50,7 +59,7 @@ export function groupFold(w, g) {
   const key = `${w}|${g.id}`;
   const part = (x) => `<a class="cgpart${x.up ? "" : " off"}" href="${whereLink(w, `running/container/${encodeURIComponent(x.name)}`)}" title="${esc(x.name)}: ${x.up ? "running" : "stopped"}">${esc(groupMember(x.name).part)}</a>`;
   return `<details class="cgroupline" data-group="${esc(key)}"${unfolded.has(key) ? " open" : ""}>
-    <summary>${sico("docker")}${badge("group", "live")}<strong>${esc(g.name)}</strong><span class="muted" data-groupfacts>${facts(g)}</span></summary>
+    <summary>${sico("docker")}${badge("group", "live")}<strong>${esc(g.name)}</strong>${groupChip(w, g)}<span class="muted" data-groupfacts>${facts(g)}</span></summary>
     <div class="cgparts">${g.all.map(part).join("")}</div></details>`;
 }
 export function groupFactsAgain(root, w, g) {

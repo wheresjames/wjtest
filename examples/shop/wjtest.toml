@@ -1,0 +1,41 @@
+[project]
+name = "shop"
+
+[groups.db]                            # no command: the image runs its own, as its own user
+on = "image:valkey/valkey:8-alpine"
+port = 6379
+env = { VALKEY_EXTRA_FLAGS = "--appendonly yes --appendfsync always" }    # an order outlives a crash
+
+[groups.app]
+on = "image:python:3.13-alpine"
+count = 2
+command = "exec python3 shop.py serve"
+env = { DB_HOST = "db" }               # the group's name is its name on the network
+port = 8000
+
+[networks.shop]
+members = ["db", "app"]                # started in this order, each when the one before is ready
+
+[networks.shop.test]
+timeout = "2m"
+steps = """
+exec app1 python3 shop.py order 3
+exec app2 python3 shop.py status --db ok --orders 3      # both see the same database
+
+kill db                                                  # a crash
+until 10s exec app python3 shop.py status --db down
+exec app1 python3 shop.py order 2                        # orders are still taken
+exec app1 python3 shop.py status --waiting 2
+start db
+until 10s exec app2 python3 shop.py status --orders 5    # none is lost
+
+split db,app1 app2                                       # app2 is cut off from the database
+exec app2 python3 shop.py order 1
+exec app1 python3 shop.py order 1
+exec app1 python3 shop.py status --orders 6
+heal
+until 10s exec app python3 shop.py status --orders 7 --waiting 0
+"""
+
+[targets]
+networks = ["shop"]                    # wjtest test --all runs the network's test too

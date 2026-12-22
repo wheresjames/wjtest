@@ -47,6 +47,8 @@ OPTIONS: tuple[Option, ...] = (
     Option("mount", "flag", "--mount", recipe="mount", help="the source mounted, not copied (containers)"),
     Option("root", "flag", "--root", recipe="root", help="the command as root"),
     Option("offline", "flag", "--offline", recipe="offline", help="no network for the command"),
+    Option("network", "text", "--network", help="containers, Linux VMs: on this network (wjtest network)"),
+    Option("as_name", "text", "--as", help="its name on the network"),
     Option("sudo", "flag", "--sudo", recipe="sudo", help="passwordless sudo for the run's user (containers)"),
     Option("check_formula", "text", "--check-formula", recipe="check_formula",
            help="macOS: check this Homebrew formula on the run's source (install, test, style, audit)"),

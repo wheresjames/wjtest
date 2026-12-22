@@ -121,6 +121,7 @@ The source lands in `/src/<name>` in containers, `~/src/<name>` in Linux VMs and
 | `--no-ci` | Don't set `CI=true`. |
 | `--timeout 30m` | Stop the run after this long, counted from its first step (making its environment isn't counted), across all its steps. A run stopped by it fails (exit 124 if the command exited 0 on the way out). A step's own `timeout` limits that step. |
 | `--offline` | No network for the command (containers). |
+| `--network N`, `--as NAME` | On a [network](networks.md) that is up, with the groups on it, under that name there (containers, Linux VMs). |
 | `--check-formula F.rb` | macOS targets: after the run's steps, a Homebrew formula from the source checked as a tap's users meet it: a tap of its own holding the formula, its `url` and `sha256` pointed at a source archive of the run's folder (shaped like GitHub's: one top folder), then `brew install --build-from-source`, `test`, `linkage --test`, `style`, `audit --strict` and `uninstall`. `--formula-source FILE` (a pattern too) uses an archive the run built instead. Homebrew is added to the run's tools. Other targets leave it out, with a warning. |
 | `--sudo` | Containers: passwordless `sudo` for the run's user, as a desktop user has, to test an install script as people run it (`sudo` is installed where the image lacks it). Machines' users have it already. |
 
@@ -128,7 +129,8 @@ The source lands in `/src/<name>` in containers, `~/src/<name>` in Linux VMs and
 `wjtest-<target>:run-<name>-<hash>` for a container target (or `wjtest-run:...` on another
 image), and a layer `run-<name>-<hash>` on a machine, built like a project layer. Later runs
 with the same packages, setup and base start on it in seconds. Run layers show on the VMs
-and Docker sections of the Machines page and are removed like project layers.
+and Docker sections of the Machines page and are removed like project layers; an image that nothing has
+started from for 14 days is offered in Docker's **Clean up**.
 
 **Build caches** keep incremental builds incremental across runs:
 
@@ -308,7 +310,7 @@ wjtest runs discard <run>   # end what it kept
 
 A kept VM can also be saved as a layer from the UI, like any [workbench](workbench.md) VM.
 A kept container shows in the Machines page's **Docker** section under the image it was made from, marked
-*kept*. Runs on `image:<ref>` show in a **Runs on other images** group. **Browse files** shows its
+*kept*. Runs on `image:<ref>` show under **Runs and groups on other images**. **Browse files** shows its
 files as the run left them, read from a copy so the container isn't started, and
 **Discard** ends it.
 

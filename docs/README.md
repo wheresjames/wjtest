@@ -49,6 +49,8 @@ Then pick a path:
   progress and results.
 - [Containers](containers.md): fast automated checks in desktop containers, and environments
   of build tools.
+- [Networks](networks.md): different groups, other containers and VMs that find each other by name, such as
+  an application and its database, and tests across them
 - [Groups](groups.md): several instances of an application on one network, for testing
   distributed applications: nodes stopped, cut off and separated, on one computer or several.
 - [Runs](runs.md): `wjtest run`, any command on any target, recorded, with or without a

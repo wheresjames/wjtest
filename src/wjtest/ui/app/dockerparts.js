@@ -19,6 +19,8 @@ export const cnameWrap = (html) => html.replace(/(<tr class="sub[^"]*"[^>]*>\s*)
 // The Docker page's Reclaimable card: wjtest's untagged images nothing uses (older bases,
 // setups and project images rebuilds and removals left behind), each with Remove, and
 // Docker's build cache with Clear. Everything a Clean up would touch, in sight first.
+// A run image by its whole name: wjtest-run:<tag>, wjtest-<target>:<tag>.
+const runImageRemoval = (name) => { const [repo, tag] = name.split(":"); return `DELETE /containers/${repo.slice("wjtest-".length)}/images/${tag}`; };
 export function reclaimCard(unused, cache) {
   if (!unused.length && !cache?.size) return "";
   const lines = [];
@@ -26,17 +28,17 @@ export function reclaimCard(unused, cache) {
   const lastU = !cache?.size;
   lines.push(`<tr class="sub d1"><td><span class="ctree">${lastU ? "└" : "├"}</span> <strong>Unused images</strong></td>
     <td>${unused.length ? sizeTxt(total) : ""}</td>
-    <td class="muted">${unused.length ? `${unused.length} untagged image${unused.length === 1 ? "" : "s"} of wjtest's: no image is built on them, no container uses them` : "none: nothing a rebuild left behind"}</td>
+    <td class="muted">${unused.length ? `${unused.length} image${unused.length === 1 ? "" : "s"} of wjtest's that nothing uses` : "none: nothing a rebuild left behind"}</td>
     <td class="acts"><div class="row">${unused.filter((x) => !x.layer).length > 1 ? guardBtn("Remove all", { act: "/docker/unused/clean", label: "remove the unused images", reload: "1",
       title: "The untagged images; tools and saved layers nothing uses are removed one by one",
       confirm: `Remove all ${unused.filter((x) => !x.layer).length} unused untagged images (they share layers, so up to ${sizeTxt(unused.filter((x) => !x.layer).reduce((a, x) => a + x.size, 0))} is freed)?` }) : ""}</div></td></tr>`);
   unused.forEach((x, i) => lines.push(`<tr class="sub d2"><td><span class="ctree">${i === unused.length - 1 ? "└" : "├"}</span>
-      ${kindTag(x.what === "project" ? "layer" : x.what, x.what)} ${imageLink(x.full, `<span class="mono">${esc(x.id)}</span>`)} <span class="muted">${esc(x.target || "")}${x.project ? ` · ${esc(x.project)}` : ""}</span></td>
+      ${kindTag(x.what === "project" || x.what === "run" ? "layer" : x.what, x.what)} ${imageLink(x.full, `<span class="mono">${esc(x.what === "run" ? x.name : x.id)}</span>`)} <span class="muted">${esc(x.target || "")}${x.project ? ` · ${esc(x.project)}` : ""}</span></td>
     <td>${sizeTxt(x.size)} <span class="muted">· ${x.created ? ago(typeof x.created === "number" ? x.created : Date.parse(x.created) / 1000) : ""}</span></td>
-    <td class="muted">${x.layer ? (x.what === "tools" ? `a tools layer nothing uses${x.toolsets?.length ? ` (${esc(x.toolsets.join(", "))})` : ""}` : "a saved layer nothing uses")
+    <td class="muted">${x.layer ? (x.what === "tools" ? `a tools layer nothing uses${x.toolsets?.length ? ` (${esc(x.toolsets.join(", "))})` : ""}` : x.what === "run" ? (x.last ? `last used ${ago(x.last)} (${esc(x.use)})` : "no use recorded") : "a saved layer nothing uses")
       : x.what === "base" ? "an older base" : x.what === "project" ? "an older project image" : "an older setup"}</td>
-    <td class="acts"><div class="row">${menu([imageDetailBtn(x.full), menuSep, (x.layer && x.what !== "tools" ? holdBtn : guardBtn)("Remove", { act: x.layer ? `DELETE /docker/layers/${x.id}` : `DELETE /docker/unused/${x.id}`, label: `remove ${x.id}`, reload: "1",
-      confirm: `Remove the unused ${x.layer ? (x.what === "tools" ? "tools layer" : "saved layer") : "image"} ${x.id} (${x.target} ${x.what})?` })])}</div></td></tr>`));
+    <td class="acts"><div class="row">${menu([imageDetailBtn(x.full), menuSep, (x.what === "tweak" ? holdBtn : guardBtn)("Remove", { act: x.what === "run" ? runImageRemoval(x.tag) : x.layer ? `DELETE /docker/layers/${x.id}` : `DELETE /docker/unused/${x.id}`, label: `remove ${x.id}`, reload: "1",
+      confirm: `Remove the unused ${x.layer ? (x.what === "tools" ? "tools layer" : x.what === "run" ? "run image" : "saved layer") : "image"} ${x.what === "run" ? `${x.name} (${x.tag})` : `${x.id} (${x.target} ${x.what})`}?` })])}</div></td></tr>`));
   if (cache?.size) {
     lines.push(`<tr class="sub d1"><td><span class="ctree">└</span> <strong>Build cache</strong> <span class="muted">Docker's</span></td>
       <td>${sizeTxt(cache.size)}</td>
@@ -47,7 +49,7 @@ export function reclaimCard(unused, cache) {
         confirm: `Clear Docker's whole build cache (${sizeTxt(cache.size)}), every project's? The next build of each image starts from scratch.` })])}</div></td></tr>`);
   }
   const open = foldOpen("wjtest.containerOpen", "reclaim", null, true, 3);
-  return cnameWrap(`${DCARD}<tbody class="cgroup${open ? "" : " folded"}" id="reclaim"><tr class="cdesk"><td>${foldBtn("reclaim", open)}<strong>Reclaimable</strong> ${infoTip("<p>Space Docker keeps that no image on the Images tab needs: wjtest's untagged images that nothing uses, and Docker's build cache. Nothing here is removed until requested.</p>")}</td>
+  return cnameWrap(`${DCARD}<tbody class="cgroup${open ? "" : " folded"}" id="reclaim"><tr class="cdesk"><td>${foldBtn("reclaim", open)}<strong>Reclaimable</strong> ${infoTip("<p>Space Docker keeps that no image on the Images tab needs: wjtest's images that nothing uses (a run's after 14 days), and Docker's build cache. Nothing here is removed until requested.</p>")}</td>
     <td>${sizeTxt(total + (cache?.reclaimable || 0))}</td><td class="muted">can be freed</td><td class="acts"></td></tr>${lines.join("")}</tbody>${DCARD_END}`);
 }
 
@@ -125,12 +127,9 @@ export function wireDocker() {
 // A container target's network access: allowed, or its containers start with --network none
 // (its images are still built with the network: packages come from it).
 async function containerNetwork(target, on) {
-  const opt = (v, label, hint) => `<label class="opt"><input type="radio" name="network" value="${v}"${(v === "on") === on ? " checked" : ""}>
-    <span><strong>${label}</strong><br><small class="muted">${hint}</small></span></label>`;
-  const f = await dialog(`Network access of ${target}`, `<div class="opts">
-    ${opt("on", "Allowed", "its containers reach the internet and the local network, as usual")}
-    ${opt("off", "Blocked", "its containers start with no network at all")}</div>
-    <p class="muted">From the next container started. ${infoTip("Running ones keep what they have. Its images are built with the network either way.")}</p>`,
+  const opt = (v, label) => `<label class="opt"><input type="radio" name="network" value="${v}"${(v === "on") === on ? " checked" : ""}><span>${label}</span></label>`;
+  const f = await dialog(`Network access of ${target}`, `<div class="opts">${opt("on", "Allowed")}${opt("off", "Blocked")}</div>
+    <p class="muted">Applied to containers started from now on. ${infoTip("Image builds are not affected.")}</p>`,
   { submit: "Save" });
   if (!f) return;
   try {

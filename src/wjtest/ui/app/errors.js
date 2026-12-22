@@ -1,7 +1,7 @@
 // wjtest's web UI: Errors: what went wrong in wjtest itself. (ui/app.js loads the modules.)
 import { $main, API, link, state } from "./core.js";
 import { api, esc, toast } from "./helpers.js";
-import { badge, btn, gb, guardBtn, help, holdBtn, memBar, onNode, pageHead, whereLink } from "./screentools.js";
+import { badge, btn, gb, guardBtn, help, holdBtn, infoTip, memBar, onNode, pageHead, whereLink } from "./screentools.js";
 import { ago } from "./views.js";
 import { hubComputers } from "./machines.js";
 import { compName } from "./startwhere.js";
@@ -587,14 +587,13 @@ async function pairDialog() {
   let timer = 0;
   const f = dialog("Pair a browser", `
     <div class="pairbox"><div class="pairqr"><div id="pairqr"></div>
-        <label class="opt pairplain"><input type="checkbox" id="pairplainbox"><span class="asmall">Plain code <small class="muted">(if the camera won't read this one)</small></span></label></div>
-      <div class="pairtext"><p style="margin-top:0">Scan this with the phone's camera (or the other computer's), and open the link.</p>
-        ${p.urls.length > 1 ? `${field("Address", `<select id="pairurl">${p.urls.map((u) => `<option value="${esc(u)}">${esc(u.split("#")[0])}</option>`).join("")}</select>`,
-          "if the phone can't reach the first one, another of this computer's")}` : ""}
-        <p class="muted asmall">Its browser then warns that the certificate isn't trusted: it's this computer's own, made by wjtest
-          (${esc((p.fingerprint || "").slice(0, 23))}…). Continue, and the browser is paired.</p>
-        <p class="asmall" id="pairstate"><span class="pspin"></span> waiting for the browser · <span id="pairleft">${Math.round(p.expires_in / 60)} min</span> left, works once</p>
-        <details><summary class="muted asmall">The address, to type instead</summary><code class="pairlink" id="pairlink">${esc(p.urls[0])}</code></details></div></div>`,
+        <label class="opt pairplain"><input type="checkbox" id="pairplainbox"><span class="asmall">Plain code</span></label></div>
+      <div class="pairtext"><p style="margin-top:0">Scan the code and open the link.</p>
+        ${p.urls.length > 1 ? `${field("Address", `<select id="pairurl">${p.urls.map((u) => `<option value="${esc(u)}">${esc(u.split("#")[0])}</option>`).join("")}</select>`)}` : ""}
+        <p class="muted asmall">Certificate <code>${esc((p.fingerprint || "").slice(0, 23))}…</code>
+          ${infoTip("The browser warns that this certificate is not trusted, because this computer issued it. Compare the fingerprint before continuing.")}</p>
+        <p class="asmall" id="pairstate"><span class="pspin"></span> waiting for the browser · <span id="pairleft">${Math.round(p.expires_in / 60)} min</span> left</p>
+        <details><summary class="muted asmall">Address as text</summary><code class="pairlink" id="pairlink">${esc(p.urls[0])}</code></details></div></div>`,
   { submit: "", wide: true, onOpen: (dlg) => {
     const t0 = Date.now();
     const box = dlg.querySelector("#pairqr"), current = () => dlg.querySelector("#pairurl")?.value || p.urls[0];

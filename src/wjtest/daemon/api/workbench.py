@@ -250,7 +250,8 @@ class Routes:
 
     async def new_instance(self, request):
         """A VM of one's own on any layer (the workbench):
-        {on, name, life: readonly|temporary|kept, display: window|headless, memory_mb, iso: <version>}."""
+        {on, name, life: readonly|temporary|kept, display: window|headless, memory_mb, iso: <version>,
+        network, as: its name there, new_network: made with it}."""
         c = caller(request)
         body = await request.json()
         name = self.d.instance_name(str(body.get("name") or ""), c)
@@ -263,6 +264,9 @@ class Routes:
             if not netwatch_ok(g):
                 raise Refused(f"{g.name}'s network can't be watched here")
             extra["netwatch"] = True
+        if body.get("network"):
+            extra.update(self.d.check_network(g, str(body["network"]), str(body.get("as") or ""), c.remote,
+                                              new=bool(body.get("new_network"))))
         try:
             lease = self.d.start_on(g, str(body.get("on") or ""), str(body.get("life") or "temporary"), c,
                                display=str(body.get("display") or ""), mem_mb=mem,

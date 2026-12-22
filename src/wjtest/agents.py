@@ -778,13 +778,13 @@ def needs(argv: list[str]) -> list[Need]:
         perm = "others" if sub in ("rm", "rm-image") or "--rm" in rest else "change"
         # Only the whole of a target it built; never one of its versions.
         return [*out, (perm, f"image:{t}" if sub in ("rm", "setup", "update") and t else "", f"container {sub} {t}".strip() + ", which it didn't make")]
-    if cmd == "group":
+    if cmd in ("group", "network"):
         name = words[1].partition("/")[0] if len(words) > 1 else ""
         if sub in ("", "ps", "logs", "up", "test"):
-            return out                  # up and test: over a group it didn't start, groupcmds asks
+            return out                  # up and test: over one it didn't start, or onto another's network, run/ asks
         if sub == "down" and "--all" in rest:
-            return [*out, ("others", "", "removing every group")]
-        return [*out, ("others", f"group:{name}", f"group {sub} of {name}, which it didn't start")]
+            return [*out, ("others", "", f"removing every {cmd}")]
+        return [*out, ("others", f"{cmd}:{name}", f"{cmd} {sub} of {name}, which it didn't start")]
     if cmd == "layer":
         key = f"layer:{_machine(words[1])}/{words[2]}" if len(words) > 2 else ""
         if sub == "list" or not sub:
@@ -903,7 +903,7 @@ FREE = [                                # (methods, path) an agent may always se
     ("POST", r"/instances/[^/]+/[^/]+/(progress|track|net/.*)"), ("POST", r"/uploads(/forward)?"), ("POST", r"/start"),
     ("POST", r"/disks/[^/]+/(diff|export)"), ("POST", r"/errors"), ("POST", r"/downloads/[^/]+/sha256"),
     ("POST", r"/recipes/[^/]+/preview"), ("POST", r"/runs/sequence"), ("POST", r"/start/staged"),
-    ("POST", r"/ui/(code|ticket)"), ("POST", r"/groups/[^/]+/[^/]+"),
+    ("POST", r"/ui/(code|ticket)"), ("POST", r"/(?:groups|networks)/[^/]+/[^/]+"),
 ]
 OWN = [                                 # ... and these, on what it made itself
     ("DELETE", r"/leases/([^/]+)", "lease"), ("POST", r"/leases/([^/]+)/pair", "lease"), ("DELETE", r"/jobs/([^/]+)", "job"),
@@ -918,7 +918,8 @@ OWN = [                                 # ... and these, on what it made itself
     ("DELETE", r"/docker/containers/([^/]+)", "container"),
     ("PUT", r"/envs/([^/]+)", "env"), ("DELETE", r"/envs/([^/]+)", "env"), ("POST", r"/envs/([^/]+)/(?:places|rename)", "env"),
     ("DELETE", r"/envs/([^/]+)/places", "env"), ("PUT", r"/aliases/([^/]+)", "alias"), ("DELETE", r"/aliases/([^/]+)", "alias"),
-    ("DELETE", r"/recipes/([^/]+)", "recipe"), ("DELETE", r"/groups/links/([^/]+)", "group"),
+    ("DELETE", r"/recipes/([^/]+)", "recipe"), ("DELETE", r"/networks/links/([^/]+)", "network"),
+    ("PATCH", r"/networks/([^/]+)", "network"), ("DELETE", r"/networks/([^/]+)", "network"),
 ]
 # Here or on a node (/nodes/<node>/host/terminal: a shell on that computer).
 SCREEN_READS = re.compile(r"(?:/nodes/[^/]+)?/host/.*(vnc|shell|terminal|ws).*")

@@ -26,12 +26,12 @@ function wirePw(dlg) {
 
 // "Custom" for this computer's machines: the password, or null (cancelled).
 export async function ownPasswordDialog(current = "") {
-  const r = await dialog("Custom password", `<p class="muted" style="margin-top:0">tester's password on this computer's VMs, from each one's next setup. Any OS takes it: up to 64 characters, no line breaks; Windows Server wants upper- and lower-case letters and a digit or symbol.</p>
+  const r = await dialog("Custom password", `<p class="muted" style="margin-top:0">Applied at each machine's next setup. ${infoTip("Windows Server requires upper- and lower-case letters and a digit or symbol.")}</p>
     ${passwordField("password", current)}`, { submit: "Use it", onOpen: wirePw });
   return r ? r.password : null;
 }
 
-const SOURCE = { computer: "this computer's setting", machine: "its own choice", default: "wjtest's default" };
+const SOURCE = { computer: "This computer's setting", machine: "The machine's setting", default: "The default" };
 const COMPUTER = { default: "tester", own: "custom", random: "random, per machine" };
 
 // A machine's Sign-in…: the account and password it has now, Copy, and its own choice.
@@ -42,20 +42,20 @@ export async function signinDialog(name) {
   const pw = info.password;
   const masked = (p) => `<span class="pwval mono" data-pwval="${esc(p)}">${"•".repeat(Math.min(p.length, 12))}</span>`;
   const now = pw == null
-    ? `<p class="muted">Not built yet: it gets ${info.next === "tester" ? "<b>tester</b>" : "the password chosen below"} when it is.</p>`
+    ? `<p class="muted">Not built yet.</p>`
     : `<div class="pwcard"><div><span class="muted">User</span><span class="mono">${esc(info.user)}</span></div>
         <div><span class="muted">Password</span>${masked(pw)}
           <span class="pwacts"><button type="button" data-pwreveal>Show</button><button type="button" data-pwcopy="${esc(pw)}">Copy</button></span></div></div>
-      ${info.pending ? `<p class="pwpend">${esc(SOURCE[info.source] || "")} gives it another password: <b>Update setup</b> applies it (minutes; its base stays).</p>` : ""}`;
+      ${info.pending ? `<p class="pwpend">${esc(SOURCE[info.source] || "")} has another password: <b>Update setup</b> applies it.</p>` : ""}`;
   const opt = (v, label, hint) => `<label class="pwopt"><input type="radio" name="mode" value="${v}"${info.mode === v ? " checked" : ""}><span><b>${label}</b>${hint ? `<small class="muted">${hint}</small>` : ""}</span></label>`;
   const body = `${now}
-    <div class="pwopts"><div class="pwhead">Its password</div>
-      ${opt("computer", "As this computer says", esc(COMPUTER[info.computer] || info.computer))}
-      ${opt("default", "tester", "wjtest's default")}
-      ${opt("random", "Random", "made for this machine, kept")}
-      ${opt("own", "Its own", "")}
+    <div class="pwopts"><div class="pwhead">Password</div>
+      ${opt("computer", "This computer's setting", esc(COMPUTER[info.computer] || info.computer))}
+      ${opt("default", "tester")}
+      ${opt("random", "Random")}
+      ${opt("own", "Custom")}
       <div class="pwown"${info.mode === "own" ? "" : " hidden"}>${passwordField("password", info.mode === "own" ? info.next : "")}</div></div>
-    <p class="muted asmall">From its next setup (Update setup). ${infoTip("It keeps people at its screen or on its network out; anyone who can run wjtest here can still log in, with wjtest's SSH key.")}</p>`;
+    <p class="muted asmall">Applied by Update setup. ${infoTip("It protects the machine's screen and network access. Anyone who can run wjtest on this computer can still log in with its SSH key.")}</p>`;
   const r = await dialog(`${name}: sign-in`, body, {
     submit: "Save", cls: "pwdlg",
     onOpen: (dlg) => {

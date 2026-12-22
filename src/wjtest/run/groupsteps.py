@@ -1,7 +1,8 @@
 """The steps of a group test, and of `wjtest group do`: "sleep 3s; netdown 2; sleep 3s; netup 2".
 
 Steps are separated by `;` or new lines, outside quotes; `#` starts a comment. Nodes are 2, 2,3,
-1-3 or all. Each step is a `wjtest group` command without the group's name:
+1-3 or all; on a network of several groups (`wjtest network do`), db, app1,app2, app1-3, app (all of
+that group's) or all. Each step is a `wjtest group` command without the group's name:
 
     stop|kill|start|pause|resume|netdown|netup|ready <nodes>
     split <nodes> <nodes>...   heal
@@ -17,7 +18,8 @@ from dataclasses import dataclass, field
 
 ACTS = ("stop", "kill", "start", "pause", "resume")
 NETS = ("netdown", "netup")
-VERBS = (*ACTS, *NETS, "split", "heal", "net", "sleep", "ready", "exec", "until")
+FAULTS = (*NETS, "split", "heal", "net")
+VERBS = (*ACTS, *FAULTS, "sleep", "ready", "exec", "until")
 # net's settings, in tc netem's order.
 NET_KEYS = {"delay": "time", "jitter": "time", "loss": "percent", "corrupt": "percent", "duplicate": "percent", "rate": "rate"}
 
@@ -30,8 +32,8 @@ class StepError(ValueError):
 class Step:
     verb: str
     text: str                                          # as written
-    nodes: list[int] = field(default_factory=list)
-    sides: list[list[int]] = field(default_factory=list)      # split's
+    nodes: list = field(default_factory=list)
+    sides: list[list] = field(default_factory=list)      # split's
     net: dict[str, str] = field(default_factory=dict)         # net's ({}: ok)
     seconds: float = 0                                 # sleep's, until's
     command: str = ""                                  # exec's, until's
@@ -45,8 +47,12 @@ def seconds(text: str) -> float:
     return float(m.group(1)) * {"ms": 0.001, "s": 1, None: 1, "m": 60, "h": 3600}[m.group(2)]
 
 
-def nodes(text: str, count: int) -> list[int]:
-    """The nodes 2 | 2,3 | 1-3 | all names, in a group of `count`."""
+def nodes(text: str, among: int | dict[str, list[str]]) -> list:
+    """The nodes 2 | 2,3 | 1-3 | all names, in a group of `among`; or db | app1,app2 | app1-3 | app, by
+    what a network's members may be called: {word: [their names]} (run/networks.py's words())."""
+    if isinstance(among, dict):
+        return _named(text, among)
+    count = among
     if text == "all":
         return list(range(1, count + 1))
     out: list[int] = []
@@ -58,6 +64,19 @@ def nodes(text: str, count: int) -> list[int]:
         if not 1 <= a <= b <= count:
             raise StepError(f"{part}: the group's nodes are 1 to {count}")
         out += [n for n in range(a, b + 1) if n not in out]
+    return out
+
+
+def _named(text: str, among: dict[str, list[str]]) -> list[str]:
+    out: list[str] = []
+    for part in text.split(","):
+        got = among.get(part)
+        if got is None and (m := re.fullmatch(r"(.*?)(\d+)-(?:\1)?(\d+)", part)):
+            words = [f"{m[1]}{i}" for i in range(int(m[2]), min(int(m[3]), int(m[2]) + 9999) + 1)]
+            got = [n for w in words for n in among[w]] if words and all(w in among for w in words) else None
+        if got is None:
+            raise StepError(f"{part}: no such name on the network (it has {', '.join(k for k in among if k != 'all')})")
+        out += [n for n in got if n not in out]
     return out
 
 
@@ -113,7 +132,7 @@ def net_settings(words: list[str]) -> dict[str, str]:
     return out
 
 
-def one(text: str, count: int) -> Step:
+def one(text: str, count: int | dict) -> Step:
     words = text.split()
     verb, rest = words[0], words[1:]
     s = Step(verb, text)
@@ -154,6 +173,7 @@ def one(text: str, count: int) -> Step:
     return s
 
 
-def parse(text: str, count: int) -> list[Step]:
-    """The steps of a text, for a group of `count` nodes. StepError says what's wrong."""
+def parse(text: str, count: int | dict) -> list[Step]:
+    """The steps of a text, for a group of `count` nodes, or a network's (nodes()). StepError says what's
+    wrong."""
     return [one(t, count) for t in split(text)]

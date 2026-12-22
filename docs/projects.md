@@ -175,7 +175,8 @@ says so and `wjtest targets --build` adds and builds a machine for it (20 to 60 
 ```
 
 **Groups:** `groups = ["cluster"]` names groups of [`[groups]`](#groupsname) whose tests
-`wjtest test` runs after the other targets.
+`wjtest test` runs after the other targets, and `networks = ["shop"]` networks of
+[`[networks]`](#networksname).
 
 **A name** means that machine: `vms = ["windows-11"]` is the machine called `windows-11` here,
 and a blueprint when no machine has that name.
@@ -750,6 +751,21 @@ steps = "exec 1 ./myapp status; kill 2; until 10s exec 1 ./myapp has-leader"
 
 `wjtest group test cluster` runs it. Every key, the steps and groups over several computers are in
 [Groups](groups.md).
+
+## [networks.\<name\>]
+
+Groups that share a network, and a test across them.
+
+```toml
+[networks.shop]
+members = ["db", "app"]                # started in this order, each when the one before is ready
+
+[networks.shop.test]
+steps = "kill db; until 10s exec app1 myapp status --db down; start db"
+```
+
+`wjtest network test shop` runs it. See [Networks](networks.md). `[targets] networks = ["shop"]` has
+`wjtest test` run it with the project's other targets.
 
 ## Environment overrides
 

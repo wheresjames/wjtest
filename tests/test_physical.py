@@ -360,7 +360,7 @@ def test_the_leases_end_stops_what_it_started_and_nothing_else(cfg):
     other = subprocess.Popen(["sleep", "302"])
     try:
         def ours():
-            out = subprocess.run(["pgrep", "-f", "^sleep 30[01]$"], capture_output=True, text=True).stdout.split()
+            out = subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", "^sleep 30[01]$"], capture_output=True, text=True).stdout.split()
             return [p for p in out if f"{physical.LEASE_VAR}=here" in Path(f"/proc/{p}/environ").read_bytes().decode(errors="replace")]
         for _ in range(50):
             if len(ours()) == 2:
@@ -371,7 +371,7 @@ def test_the_leases_end_stops_what_it_started_and_nothing_else(cfg):
         assert ours() == [] and other.poll() is None and not g.up_file.exists()
     finally:
         other.kill()
-        subprocess.run(["pkill", "-f", "^sleep 30[01]$"])
+        subprocess.run(["pkill", "-u", str(os.getuid()), "-f", "^sleep 30[01]$"])
 
 
 def test_a_lease_is_exclusive_needs_no_memory_and_cleans_up(daemon):

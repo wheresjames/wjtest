@@ -34,7 +34,7 @@ export async function acceptLicence(id) {
   if (!info.can_accept) { toast(info.why_not, true); return false; }
   const ok = await dialog(x.label, `<p>${esc(x.summary)}</p>
     <p><a href="${esc(x.url)}" target="_blank" rel="noopener">Read the licence ↗</a></p>
-    <p class="muted">Accepting it lets wjtest install what needs it on this computer's machines. It stays accepted until it's withdrawn in Settings › Licences.</p>`,
+    <p class="muted">Applies to all machines on this computer until withdrawn in Settings › Licences.</p>`,
   { submit: "Accept the licence" });
   if (!ok) return false;
   try {

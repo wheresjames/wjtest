@@ -92,6 +92,10 @@ def plan(argv: list[str], layout: config.Layout) -> list[dict] | None:
         recs = groups.records(layout)
         return [_row("group", r["name"], note=f"{r['count']} nodes on " + ", ".join(p["at"] for p in r["parts"]))
                 for r in recs if "--all" in argv or r["name"] in argv[2:]]
+    if argv[:2] == ["network", "down"]:
+        from ..run import networks
+        return [_row("network", r["name"], note=", ".join(r["members"]) or "nothing on it")
+                for r in networks.records(layout) if not r["own"] and ("--all" in argv or r["name"] in argv[2:])]
     from ..catalog import aliases
     from ..containers import envs
     from ..catalog import guests

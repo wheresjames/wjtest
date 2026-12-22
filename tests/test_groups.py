@@ -1,12 +1,9 @@
 """Groups (wjtest group): the step syntax, what a [groups.<name>] table may say, where nodes go,
-what each node is told, its network under the faults in force, what a test counts as a failure,
-agents' limits; and between computers, whose part is whose and which packet goes where. The
-engine is a stand-in: examples/primes is the check on a real one."""
+what each node is told, what a test counts as a failure, agents' limits; and on other computers,
+whose part is whose. Their networks: test_networks.py. The engine is a stand-in: examples/primes
+is the check on a real one."""
 
-import asyncio
 import json
-import struct
-import sys
 import time
 
 import pytest
@@ -15,9 +12,8 @@ from test_remote import API, run as with_net
 from wjtest import agents, config, project, ui
 from wjtest.cli import dispatch as cli
 from wjtest.cli import groupcmds, testcmd
-from wjtest.daemon import grouplinks
 from wjtest.network import faults
-from wjtest.run import grouppart, groups, groupsteps, grouptest
+from wjtest.run import grouppart, groups, groupsteps, grouptest, networks
 
 TABLE = {"on": "image:alpine", "count": 3, "command": "serve"}
 
@@ -58,7 +54,7 @@ def test_a_step_that_cant_be_read_says_why(text, why):
 # ---- the definition, and where nodes go ---------------------------------------------------------------
 
 @pytest.mark.parametrize("bad,why", [
-    ({"on": ""}, "on is missing"), ({"command": " "}, "command is missing"), ({"count": 0}, "count"), ({"count": "3"}, "count"),
+    ({"on": ""}, "on is missing"), ({"on": "debian-13-xfce", "command": " "}, "command is missing"), ({"count": 0}, "count"), ({"count": "3"}, "count"),
     ({"env": ["A=1"]}, "env: a table"), ({"env": {"A-B": "1"}}, "not a variable's name"), ({"memory": "lots"}, "written 512M"),
     ({"start": "random"}, "in-order"), ({"across": ["local", "local"]}, "twice"), ({"ready_timeout": "soon"}, "ready_timeout"),
     ({"per_computer": 2}, "do not fit on 1 computer"), ({"count": 9, "per_computer": 3, "across": ["local", "lab1"]}, "do not fit on 2"),
@@ -81,20 +77,9 @@ def test_a_test_is_checked_only_when_it_is_to_run():
 
 def test_nodes_go_in_blocks():
     d = define(count=7, per_computer=3, across=["local", "lab1", "lab2"])
-    assert [(p["at"], p["k"], p["nodes"]) for p in groups.place(d)] == [("local", 1, [1, 2, 3]), ("lab1", 2, [4, 5, 6]), ("lab2", 3, [7])]
+    assert [(p["at"], p["nodes"]) for p in groups.place(d)] == [("local", [1, 2, 3]), ("lab1", [4, 5, 6]), ("lab2", [7])]
     assert [p["nodes"] for p in groups.place(define(count=5, across=["a", "b"]))] == [[1, 2, 3], [4, 5]]
     assert groups.place(define())[0]["at"] == groups.LOCAL
-
-
-def test_a_groups_range_avoids_every_one_in_use():
-    for _ in range(20):
-        r = groups.free_range(["10.0.0.0/9", "10.200.0.0/14", "172.16.0.0/12"])
-        assert r.startswith("10.") and int(r.split(".")[1]) >= 128 and int(r.split(".")[1]) not in range(200, 204) and r.endswith("/20")
-    assert groups.free_range(["10.0.0.0/8", "172.16.0.0/12"]).startswith("192.168.")
-    with pytest.raises(ui.Fatal, match="no private address range"):
-        groups.free_range(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"])
-    p = {"at": "lab1", "k": 2, "nodes": [4, 5]}
-    assert groups.address("10.5.16.0/20", p, 5) == "10.5.18.11"
 
 
 def test_what_a_node_is_told():
@@ -105,6 +90,46 @@ def test_what_a_node_is_told():
     assert (v["WJTEST_NODE"], v["WJTEST_NODES"], v["WJTEST_NODE_NAME"], v["WJTEST_NODE_IP"]) == ("2", "3", "node2", "10.0.1.11")
     assert groups.variables(define(port=7000), ips, 2)["WJTEST_PEERS"] == "node1:7000,node3:7000"
     assert groups.variables(define(), ips, 1)["WJTEST_PEERS"] == "node2,node3"
+
+
+def test_on_a_shared_network_a_node_goes_by_its_name_there():
+    ips = {"1": "10.0.1.10", "2": "10.0.1.11", "3": "10.0.1.12"}
+    own, shared = define(port=7000), define(port=7000, network="shop")
+    v = groups.variables(shared, ips, 2)
+    assert (v["WJTEST_NODE_NAME"], v["WJTEST_PEERS"], v["WJTEST_NETWORK"]) == ("cluster2", "cluster1:7000,cluster3:7000", "shop")
+    assert groups.names(own) == groups.names(shared) == {1: "cluster1", 2: "cluster2", 3: "cluster3"}
+    assert groups.names(define(count=1)) == {1: "cluster"}
+    # Its own group's nodes are node1, node2, ... to it on any network.
+    assert groups.hosts(own, ips) == {"node1": ips["1"], "node2": ips["2"], "node3": ips["3"]}
+    assert groups.hosts(shared, ips)["node3"] == groups.hosts(shared, ips)["cluster3"] == ips["3"]
+
+
+def test_without_a_command_an_image_runs_its_own_as_it_is():
+    d = groups.definition("db", {"on": "image:postgres:17", "env": {"A": "1"}})
+    assert d.stock and not d.source
+    v = groups.variables(d, {"1": "10.0.1.10"}, 1)
+    assert "HOME" not in v and "PYTHONUNBUFFERED" not in v and v["A"] == "1"
+    for more, why in (({"on": "debian-13-xfce"}, "command is missing"), ({"packages": ["x"]}, "packages without command"),
+                      ({"install": "make"}, "install without command"), ({"source": True}, "source without command")):
+        with pytest.raises(ui.Fatal, match=why):
+            groups.definition("db", {"on": "image:postgres:17", **more})
+
+
+def test_a_node_with_the_images_own_command_is_started_as_the_image_says(monkeypatch):
+    class Ran:
+        returncode, stdout, stderr = 0, "id\n", ""
+    ran = []
+    monkeypatch.setattr(grouppart, "run", lambda argv, **kw: ran.append(argv) or Ran())
+    at = {"network": "shop", "dns": "10.5.1.2", "domain": "shop.test"}
+    grouppart.start("eng", "db", "img", [{"n": 1, "ip": "10.5.1.10", "host": "db", "env": {}, "argv": ["entry.sh", "serve it"]}], {"node1": "10.5.1.10"},
+                    "", "", 1, **at)
+    grouppart.start("eng", "app", "img", [{"n": 1, "ip": "10.5.1.11", "host": "app", "env": {}, "command": "x"}], {}, "1000:1000", "/src/p", 1, **at)
+    own, given = ran
+    assert not {"--init", "--user", "--workdir"} & set(own) and own[-3:] == ["sh", "entry.sh", "serve it"] and 'exec "$@"' in own[-4]
+    assert {"--init", "--user", "--workdir"} <= set(given)
+    for argv in ran:                              # both held back until the network is as it should be
+        assert grouppart.GO in " ".join(argv)
+        assert argv[argv.index("--network") + 1] == "wjtest-net-shop" and argv[argv.index("--dns") + 1] == "10.5.1.2"
 
 
 # ---- a group that is up ----------------------------------------------------------------------------------
@@ -123,6 +148,8 @@ class Part:
             return {str(n): {"ready": True, "ended": False, "why": ""} for n in kw["nodes"]}
         if op == "execute":
             return {"rc": 0 if kw["command"] == "true" else 3, "out": "said\n"}
+        if op == "remove":
+            return {"containers": 0}
         if op == "logs":
             return {str(n): [[int((100 + n) * 1e9), f"line of {n}"]] for n in kw["nodes"]}
         return {}
@@ -138,17 +165,38 @@ def layout():
     return lay
 
 
-def group(layout, count=3, parts=None, name="cluster", **more):
-    parts = parts or [{"at": "local", "k": 1, "nodes": list(range(1, count + 1))}]
-    rec = {"id": f"id-{name}", "name": name, "root": "/p", "on": "image:x", "count": count, "parts": parts, "range": "10.5.0.0/20",
-           "ips": {str(n): groups.address("10.5.0.0/20", p, n) for p in parts for n in p["nodes"]}, "offsets": {}, "port": 0, "ready": "",
+def network(layout, name, ats=("local",), own=False, **more):
+    """A network that is up (one that is, as it is), its parts stand-ins."""
+    if not (rec := networks.read_record(layout, name)):
+        rec = {"id": f"id-{name}", "name": name, "own": own, "internal": False, "root": "/p", "agent": "", "created": 1.0,
+               "expires": time.time() + 100, "range": "10.5.0.0/20", "members": {}, "faults": {"down": [], "split": [], "net": {}},
+               "parts": [{"at": at, "k": k} for k, at in enumerate(ats, 1)], **more}
+        networks.write_record(layout, rec)
+    net = networks.Network(layout, rec)
+    net._parts = {p["at"]: Part() for p in rec["parts"]}
+    return net
+
+
+def group(layout, count=3, parts=None, name="cluster", network_name="", **more):
+    parts = parts or [{"at": "local", "nodes": list(range(1, count + 1))}]
+    names = {1: name} if count == 1 else {n: f"{name}{n}" for n in range(1, count + 1)}
+    net = network(layout, network_name or name, [p["at"] for p in parts], own=not network_name)
+    rows = net.join({names[n]: {"at": p["at"], "kind": "group", "group": name, "n": n} for p in parts for n in p["nodes"]})
+    rec = {"id": f"id-{name}", "name": name, "root": "/p", "on": "image:x", "count": count, "parts": parts,
+           "network": net.name, "names": {str(n): x for n, x in names.items()}, "ips": {str(m["n"]): m["ip"] for m in rows.values()}, "offsets": {}, "port": 0, "ready": "",
            "ready_timeout": 1, "created": 1.0, "started": 100.0, "expires": time.time() + 100, "agent": "",
-           "faults": {"down": [], "split": [], "net": {}}, "off": {}, "exited": {}, "touched": {}, **more}
+           "off": {}, "exited": {}, "touched": {}, **more}
     groups.write_record(layout, rec)
     g = groups.Group(layout, rec)
+    g._network = net
     for p in parts:
         g._parts[p["at"]] = Part()
     return g
+
+
+def shaped(g, n):
+    """A node's network as it should be."""
+    return g.nets([n])[str(n)]
 
 
 def do(g, text):
@@ -160,16 +208,17 @@ def test_a_nodes_network_follows_the_faults_in_force(layout):
     g = group(layout)
     do(g, "split 1 2,3; netdown 2; net 3 delay=200ms loss=5%")
     ips = g.rec["ips"]
-    assert g.net(1)["block"] == [ips["2"], ips["3"]] and g.net(2)["block"] == g.net(3)["block"] == [ips["1"]]
-    assert g.net(2)["down"] and g.net(3)["qdisc"] == {"delay": "200ms", "loss": "5%"} and g.net(1)["route"] is None
+    assert shaped(g, 1)["block"] == [ips["2"], ips["3"]] and shaped(g, 2)["block"] == shaped(g, 3)["block"] == [ips["1"]]
+    assert shaped(g, 2)["down"] and shaped(g, 3)["qdisc"] == {"delay": "200ms", "loss": "5%"} and shaped(g, 1)["route"] is None
     assert g.faults_in_force() == {1: "split", 2: "netdown, split", 3: "split, delay=200ms, loss=5%"}
-    # A node started again gets its own back, in the same words.
+    # A node started again gets its own back, in the same words, and the switch is there before it.
     do(g, "kill 2; start 2")
-    assert g._parts["local"].last("act")["verb"] == "start" and g._parts["local"].last("act")["net"]["2"] == g.net(2)
+    assert g._parts["local"].last("act")["verb"] == "start" and g._parts["local"].last("act")["net"]["2"] == shaped(g, 2)
+    assert "wake" in [op for op, _ in g.network._parts["local"].calls]
     do(g, "heal; netup 2; net 3 ok")
-    assert g.faults_in_force() == {} and all(faults.plain(g.net(n)) for n in (1, 2, 3))
+    assert g.faults_in_force() == {} and all(faults.plain(shaped(g, n)) for n in (1, 2, 3))
     # Healing reaches every node the split had.
-    assert {n for op, kw in g._parts["local"].calls if op == "shape" for n in kw["net"]} == {"1", "2", "3"}
+    assert {x["n"] for op, kw in g.network._parts["local"].calls if op == "shape" for x in kw["members"]} == {1, 2, 3}
 
 
 def test_a_nodes_network_is_set_by_rules_that_can_be_set_twice():
@@ -182,10 +231,10 @@ def test_a_nodes_network_is_set_by_rules_that_can_be_set_twice():
 
 
 def test_nodes_are_asked_where_they_are_and_answers_come_as_one(layout):
-    g = group(layout, 4, [{"at": "local", "k": 1, "nodes": [1, 2]}, {"at": "lab1", "k": 2, "nodes": [3, 4]}], offsets={"lab1": 50.0})
+    g = group(layout, 4, [{"at": "local", "nodes": [1, 2]}, {"at": "lab1", "nodes": [3, 4]}], offsets={"lab1": 50.0})
     assert list(g.each("state", [1, 3, 4])) == ["1", "3", "4"]
     assert g._parts["local"].last("state") == {"nodes": [1]} and g._parts["lab1"].last("state") == {"nodes": [3, 4]}
-    assert g.net(3)["route"] == ["10.5.0.0/20", "10.5.2.2"]
+    assert shaped(g, 3)["route"] == ["10.5.0.0/20", "10.5.2.2"]
     # Lines in order of this computer's clock: lab1's is 50 s ahead.
     assert [(who, t // 10**9) for t, who, _ in g.logs([1, 2, 3, 4])] == [("node3", 53), ("node4", 54), ("node1", 101), ("node2", 102)]
 
@@ -262,6 +311,12 @@ def test_a_fault_needs_its_nodes_named(layout):
         groupcmds.command(["kill", "nope/1"], layout)
 
 
+def test_a_group_named_only_on_the_command_line(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _, d, *_ = groupcmds.asked("up", ["db", "--network", "shop", "--on", "image:postgres:17"])
+    assert (d.name, d.network, d.stock) == ("db", "shop", True)
+
+
 def test_groups_among_a_projects_targets(tmp_path, layout):
     (tmp_path / "wjtest.toml").write_text('[targets]\ngroups = ["cluster"]\n[groups.cluster]\non = "image:alpine"\ncommand = "x"\n'
                                           '[groups.cluster.test]\nsteps = "sleep 1"\n')
@@ -297,9 +352,6 @@ def test_an_agent_leaves_others_groups_alone(layout, monkeypatch, capsys):
     agents.check(["group", "logs", "cluster"], layout, "robot")
     agents.made(layout, "robot", "group:cluster")
     agents.check(["group", "kill", "cluster/1"], layout, "robot")
-    agents.check_request("DELETE", "/groups/links/cluster", layout, "robot", lambda k: k == "group:cluster")
-    with pytest.raises(agents.NotAllowed):
-        agents.check_request("DELETE", "/groups/links/cluster", layout, "robot", lambda k: False)
 
 
 def test_a_whole_group_counts_before_any_of_it_starts(layout, monkeypatch):
@@ -312,157 +364,17 @@ def test_a_whole_group_counts_before_any_of_it_starts(layout, monkeypatch):
     with pytest.raises(ui.Busy, match="has 2 containers already"):
         agents.check_group(layout, "robot", "docker", "other", 2)
     have.clear()
-    group(layout, 2, [{"at": "lab1", "k": 1, "nodes": [1, 2]}], name="far", agent="robot")
+    group(layout, 2, [{"at": "lab1", "nodes": [1, 2]}], name="far", agent="robot")
     with pytest.raises(ui.Busy, match="has 2 containers already"):           # those on other computers do
         agents.check_group(layout, "robot", "docker", "other", 2)
 
 
 # ---- several computers --------------------------------------------------------------------------------------------
 
-def test_packets_come_out_whole_however_the_stream_is_cut():
-    sent = [b"", b"a" * 1400, b"b", b"c" * 300]
-    stream = b"".join(struct.pack("!H", len(p)) + p for p in sent)
-    for size in (1, 2, 3, 700, len(stream)):
-        p, got = grouplinks.Packets(), []
-        for i in range(0, len(stream), size):
-            got += p.feed(stream[i:i + size])
-        assert got == sent and not p.buf
-
-
-def test_a_part_here_is_for_computers_with_control_and_their_own(tmp_path, monkeypatch):
-    seen = []
-
-    def network(e, gid, subnet, expires, hub="", internal=False):
-        seen.append((e, gid, subnet, hub))
-        return {}
-    monkeypatch.setitem(grouppart.OPS, "network", network)
-    monkeypatch.setattr(grouppart, "network", network)
-    monkeypatch.setattr("wjtest.util.need_engine", lambda: "eng")
-
-    async def refused(net):
-        await net.enrol_alice()
-        r = await net.alice.post(f"{API}/nodes/lab1/groups/cluster/network", json={"subnet": "10.5.2.0/24", "expires": 1})
-        assert r.status == 403 and "control" in await r.text()
-        r = await net.n.post(f"{API}/groups/cluster/network", json={})
-        assert r.status == 403
-
-    async def body(net):
-        await net.enrol_alice(admin=True)
-        at = f"{API}/nodes/lab1/groups"
-        r = await net.alice.post(f"{at}/cluster/network", json={"subnet": "10.5.2.0/24", "expires": 1, "hub": "bob"})
-        assert r.status == 200, await r.text()
-        assert seen == [("eng", "cluster.alice", "10.5.2.0/24", "alice")]                 # hers, whatever she says
-        assert (await net.alice.post(f"{at}/cluster/network", json={"gid": "cluster.bob", "subnet": "x", "expires": 1})).status == 400
-        assert (await net.alice.post(f"{at}/cluster/network", json={"colour": 1})).status == 400
-        assert (await net.alice.post(f"{at}/cluster/listing", json={})).status == 404
-        assert (await net.alice.post(f"{at}/Not%20one/network", json={"subnet": "x", "expires": 1})).status == 400
-        assert (await net.alice.post(f"{at}/cluster/image?name=debian:13", data=b"x")).status == 400
-        assert len(seen) == 1
-        assert (await net.alice.get(f"{at}/links/cluster")).status == 403                   # its own groups' links
-    (tmp_path / "a").mkdir()
-    (tmp_path / "b").mkdir()
-    with_net(tmp_path / "a", refused)
-    with_net(tmp_path / "b", body)
-
-
-FAKE_GATEWAY = """
-import struct, sys
-me, to, log = sys.argv[1:4]
-def packet(src, dst, text):
-    ip = lambda a: bytes(map(int, a.split(".")))
-    return bytes([0x45]) + bytes(11) + ip(src) + ip(dst) + text
-out = sys.stdout.buffer
-send = lambda p: (out.write(struct.pack("!H", len(p)) + p), out.flush())
-send(b"")
-src = sys.stdin.buffer
-sent = 0
-import threading, time
-def talk():
-    while True:
-        send(packet(me, to, b"from " + me.encode())); time.sleep(0.05)
-threading.Thread(target=talk, daemon=True).start()
-while len(h := src.read(2)) == 2:
-    p = src.read(struct.unpack("!H", h)[0])
-    with open(log, "ab") as f:
-        f.write(p[20:] + b" to " + ".".join(map(str, p[16:20])).encode() + b"\\n")
-"""
-
-
-def test_packets_go_between_the_parts_and_a_lost_link_comes_back(tmp_path, monkeypatch):
-    script = tmp_path / "gw.py"
-    script.write_text(FAKE_GATEWAY)
-    logs = {"10.5.1.10": tmp_path / "here.log", "10.5.2.10": tmp_path / "there.log"}
-
-    def gateway(e, gid, range_, ip, expires, hub=""):
-        assert (gid, hub) == (("cluster", "") if ip == "10.5.1.2" else ("cluster.alice", "alice")) and range_ == "10.5.0.0/20"
-        me, to = ("10.5.1.10", "10.5.2.10") if ip == "10.5.1.2" else ("10.5.2.10", "10.5.1.10")
-        return [sys.executable, "-u", str(script), me, to, str(logs[me])]
-    monkeypatch.setattr(grouppart, "gateway", gateway)
-    monkeypatch.setattr("wjtest.util.need_engine", lambda: "eng")
-    monkeypatch.setattr(grouplinks, "RETRY_S", 0.05)
-
-    async def until(what):
-        for _ in range(200):
-            if what():
-                return
-            await asyncio.sleep(0.05)
-        raise AssertionError("not in time")
-
-    async def body(net):
-        await net.enrol_alice(admin=True)
-        lay = net.alice_d.layout
-        group(lay, 2, [{"at": "local", "k": 1, "nodes": [1]}, {"at": "lab1", "k": 2, "nodes": [2]}])
-        assert (await net.alice.get(f"{API}/groups/links/cluster")).status == 409
-        await net.alice_d.groups.tick()                          # as after a start of wjtestd: made from the record
-        links = lambda: net.alice_d.groups.state("cluster")["parts"]  # noqa: E731
-        await until(lambda: all(x["up"] for x in links().values()) and all(f.exists() for f in logs.values()))
-        assert logs["10.5.1.10"].read_text().splitlines()[0] == "from 10.5.2.10 to 10.5.1.10"
-        assert logs["10.5.2.10"].read_text().splitlines()[0] == "from 10.5.1.10 to 10.5.2.10"
-        assert (await (await net.alice.get(f"{API}/groups/links/cluster")).json())["parts"]["lab1"]["up"]
-        assert net.node.groups.parts == {"cluster.alice": 0}
-        # The connection to lab1 goes: said, and made again.
-        await net.alice_d.remote.session(groups_node(lay)).close()
-        await until(lambda: links()["lab1"]["lost"] == 1)
-        await until(lambda: links()["lab1"]["up"])
-        # Taken down: the links end, and the part there knows its hub is away.
-        groups.forget(lay, "cluster")
-        await net.alice_d.groups.tick()
-        assert net.alice_d.groups.hubs == {}
-        await until(lambda: net.node.groups.parts["cluster.alice"] > 0)
-    with_net(tmp_path, body)
-
-
-def groups_node(layout):
-    from wjtest.sharing import nodes
-    return nodes.get("lab1", layout)
-
-
-def test_a_part_whose_hub_is_gone_and_a_group_past_its_time_are_removed(layout, monkeypatch):
-    now, gone = time.time(), []
-    there = {"mine": {"expires": now + 99, "hub": ""}, "old": {"expires": now - 1, "hub": ""}, "a.alice": {"expires": now + 99, "hub": "alice"},
-             "b.alice": {"expires": now + 99, "hub": "alice"}}
-    monkeypatch.setattr("wjtest.util.engine", lambda: "eng")
-    monkeypatch.setattr(grouppart, "listing", lambda e: {k: v for k, v in there.items() if k not in gone})
-    monkeypatch.setattr(grouppart, "remove", lambda e, gid, image=True: gone.append(gid))
-    group(layout, name="old", expires=now - 1)
-
-    class D:
-        pass
-    d = D()
-    d.layout = layout
-    links = grouplinks.Links(d)
-    links.parts = {"a.alice": now - grouplinks.HUB_GONE_S - 1, "b.alice": 0}
-    assert sorted(set(links.sweep())) == ["a.alice", "old"]
-    assert groups.read_record(layout, "old") is None and links.sweep() == []
-    # After a restart of wjtestd the time counts from there.
-    links.parts.clear()
-    assert links.sweep() == [] and links.parts["b.alice"] >= now
-
-
 def test_a_large_groups_nodes_reach_another_computer_whole(tmp_path, monkeypatch):
     seen = []
 
-    def start(e, gid, image, nodes, hosts, user, work, expires, memory="", hub="", net=None):
+    def start(e, gid, image, nodes, hosts, user, work, expires, network, dns, domain, memory="", hub="", net=None):
         seen.append(len(nodes))
         return {}
     monkeypatch.setitem(grouppart.OPS, "start", start)
@@ -471,7 +383,8 @@ def test_a_large_groups_nodes_reach_another_computer_whole(tmp_path, monkeypatch
     async def body(net):
         await net.enrol_alice(admin=True)
         nodes = [{"n": n, "ip": "10.5.2.10", "env": {"PEERS": "x" * 2000}, "command": "c"} for n in range(1, 151)]
-        data = json.dumps({"image": "i", "nodes": nodes, "hosts": {}, "user": "1", "work": "/", "expires": 1}).encode()
+        data = json.dumps({"image": "i", "nodes": nodes, "hosts": {}, "user": "1", "work": "/", "expires": 1,
+                           "network": "cluster", "dns": "10.5.2.2", "domain": "cluster.test"}).encode()
         r = await net.alice.post(f"{API}/nodes/lab1/groups/cluster/start", data=data, headers={"Content-Type": "application/octet-stream"})
         assert r.status == 200, await r.text()
         assert len(data) > 200_000 and seen == [150]
@@ -492,26 +405,3 @@ def test_without_port_or_ready_a_node_settles_from_when_its_command_began(monkey
     for age, ready in (("0", False), ("3", False), ("4", True), ("", False)):
         monkeypatch.setattr(grouppart, "run", lambda argv, age=age, **kw: Ran(age))
         assert grouppart.check("eng", "cluster", [1])["1"]["ready"] is ready
-
-
-def test_the_links_of_a_group_being_removed_are_not_made_again(layout, monkeypatch):
-    g = group(layout, 2, [{"at": "local", "k": 1, "nodes": [1]}, {"at": "lab1", "k": 2, "nodes": [2]}])
-    asked = []
-
-    class C:
-        def request(self, method, path):
-            asked.append((method, path, groups.read_record(layout, "cluster")["ending"]))       # said before they end
-    monkeypatch.setattr(groups.Group, "client", C())
-    g.unlink()
-    assert asked == [("DELETE", "/groups/links/cluster", True)]
-    monkeypatch.setattr(grouplinks, "Hub", lambda links, rec: pytest.fail("made again"))
-
-    class D:
-        pass
-    d = D()
-    d.layout = layout
-    links = grouplinks.Links(d)
-    links.swept = time.time()
-    asyncio.run(links.tick())
-    with pytest.raises(ui.Fatal):
-        asyncio.run(links.open("cluster"))

@@ -10,12 +10,15 @@ cached layer, and build caches.
 
 from __future__ import annotations
 
+import contextlib
+import datetime
 import hashlib
 import json
 import re
 import shlex
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from .. import ui, util
@@ -146,9 +149,10 @@ def image_tag(e: str, base: str, base_tag: str, name: str, spec, setup: str | No
 
 
 def ensure_image(e: str, base: str, base_tag: str, name: str, spec, setup: str | None, uid: int, gid: int,
-                 log: Path, target_label: str, files: dict[str, bytes] | None = None, sudo: bool = False) -> str:
+                 log: Path, target_label: str, files: dict[str, bytes] | None = None, sudo: bool = False,
+                 use: str = "") -> str:
     """The run image on base, built when missing (older ones of the same name on the same
-    base are removed, as project images are)."""
+    base are removed, as project images are). use: what for ("run primes", "group db"), which is recorded."""
     from ..providers.container import image_id
     if not image_id(e, base):
         ui.log(f"pulling {base}")
@@ -158,6 +162,7 @@ def ensure_image(e: str, base: str, base_tag: str, name: str, spec, setup: str |
     from .spec import files_hash
     tag = image_tag(e, base, base_tag, name, spec, setup, uid, gid, files_hash(files) if files else "", sudo)
     if image_id(e, tag):
+        used(tag, use)
         return tag
     pk = sorted({p for f in FAMILIES for p in packages_for(spec, f)}) if spec else []
     ui.log(f"building {tag}" + (f" ({len(packages_for(spec, 'apt'))} packages)" if pk else ""))
@@ -189,7 +194,63 @@ def ensure_image(e: str, base: str, base_tag: str, name: str, spec, setup: str |
     for old in out:
         if old != tag and old.rsplit("-", 1)[0] == prefix:
             subprocess.run([e, "rmi", old], capture_output=True)   # in use: refused, tried next time
+    used(tag, use)
     return tag
+
+
+# Clean up offers a run image that nothing has started from for this long.
+RUN_IMAGE_DAYS = 14
+RUN_TAG = re.compile(r":run-(.+)-[0-9a-f]{12}$")
+
+
+def used(tag: str, use: str) -> None:
+    """Records when a run image was last started from, and what for."""
+    from ..containers.envs import layers_db
+    if use:
+        with contextlib.suppress(OSError):
+            with layers_db(write=True) as d:
+                d.setdefault("run_images", {})[tag] = {"last": time.time(), "use": use}
+
+
+def run_images(e: str) -> list[dict]:
+    """The run images (<repository>:run-<name>-<hash>): [{tag: its whole name, name, id, on: what it was made on, packages,
+    size: its own part, when what it was made on is still there, created, last, use}]."""
+    from ..containers.envs import layers_db
+    from ..providers.container import engine_inspect
+    names = subprocess.run([e, "images", "--format", "{{.Repository}}:{{.Tag}}"], capture_output=True, text=True)
+    tags = [t for x in names.stdout.split() if (t := x.removeprefix("localhost/")).startswith("wjtest-") and RUN_TAG.search(t)]
+    if names.returncode:
+        return []
+    with layers_db() as d:
+        known = d.get("run_images", {})
+    if gone := set(known) - set(tags):
+        with layers_db(write=True) as d:
+            for t in gone:
+                d.get("run_images", {}).pop(t, None)
+    out, images = [], {t: x for x in engine_inspect(e, tags) for t in x.get("RepoTags") or []}
+    labels = {t: (x.get("Config") or {}).get("Labels") or {} for t, x in images.items()}
+    under = sorted({x["wjtest.base"] for x in labels.values() if x.get("wjtest.base")})
+    bases = {x["Id"]: x.get("Size", 0) for x in engine_inspect(e, under)}
+    for t in tags:
+        x = images.get(t) or images.get(f"localhost/{t}")
+        if not x:
+            continue
+        lab, rec, size = (x.get("Config") or {}).get("Labels") or {}, known.get(t, {}), x.get("Size", 0)
+        try:
+            made = datetime.datetime.fromisoformat(x.get("Created", "")).timestamp()
+        except ValueError:
+            made = 0.0
+        out.append({"tag": t, "name": RUN_TAG.search(t)[1], "id": x["Id"], "on": lab.get("wjtest.target", "").removeprefix("image:"),
+                    "packages": lab.get("wjtest.packages", "").split(), "size": max(0, size - bases.get(lab.get("wjtest.base", ""), 0)),
+                    "created": made, "last": rec.get("last", 0), "use": rec.get("use", "")})
+    return out
+
+
+def unused_run_images(e: str) -> list[dict]:
+    """Those nothing has started from for RUN_IMAGE_DAYS and no container was made from: Clean up's to offer."""
+    from ..containers.envs import containers_on
+    old = time.time() - RUN_IMAGE_DAYS * 86400
+    return [x for x in run_images(e) if max(x["last"], x["created"]) < old and not containers_on(e, {x["id"]})]
 
 
 # ---- machines -----------------------------------------------------------------------------------

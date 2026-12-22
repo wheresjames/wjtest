@@ -12,6 +12,7 @@ import { actHm } from "./activity.js";
 import { knowAdmin } from "./containers.js";
 import { labNote, labSeen } from "./labactivity.js";
 import { apart, groupFold } from "./groups.js";
+import { netChip, netsLoad } from "./networks.js";
 import { routeLeft, routeNow } from "./routing.js";
 import { refreshSoon } from "./theme.js";
 import { hostScreenUseful } from "./hostscreen.js";
@@ -128,7 +129,7 @@ export const labLinks = (w, page) => [w || hostScreenUseful() ? `<a href="${wher
 export async function viewLabDashboard() {
   const me = routeNow();
   const draw = async () => {
-    st = await api("/status?lab=1", { local: true }).catch(() => null);
+    [st] = await Promise.all([api("/status?lab=1", { local: true }).catch(() => null), netsLoad()]);
     labNote(st);
     rows = { "": { ok: true, ...(st?.resources || {}), tests: st?.tests || [], devices: st?.devices || [], items: { builds: st?.builds || [] } } };
     for (const r of st?.lab || []) if (r.kind === "node") rows[r.name] = r;
@@ -171,7 +172,7 @@ export async function viewLabDashboard() {
     };
     const phys = (st?.lab || []).filter((r) => r.kind === "physical");
     dashOutdated = got.filter((x) => !x.down && x.t).flatMap(({ w, t, c, e }) => outdatedOf(t, c, e).map((x) => ({ w, ...x })));
-    const line = (badgeHtml, what, href, facts, ico = "") => `<div class="ldrow">${ico}${badgeHtml}${href ? `<a href="${href}"><strong>${what}</strong></a>` : `<strong>${what}</strong>`}<span class="muted">${facts}</span></div>`;
+    const line = (badgeHtml, what, href, facts, ico = "", net = "") => `<div class="ldrow">${ico}${badgeHtml}${href ? `<a href="${href}"><strong>${what}</strong></a>` : `<strong>${what}</strong>`}${net}<span class="muted">${facts}</span></div>`;
     const section = ({ w, t, c, e, down, waiting }) => {
       const row = rows[w] || {};
       const name = w || `${state.info?.name || "this computer"} (this computer)`;
@@ -184,7 +185,7 @@ export async function viewLabDashboard() {
           const who = i.lease?.user || i.owner || "";
           out.push(line(i.hold ? badge(i.hold.label, "run") : badge("running", "live"), esc(`${g.guest}/${i.instance}`),
             whereLink(w, `running/vm/${encodeURIComponent(g.guest)}/${encodeURIComponent(i.instance)}`),
-            [who ? esc(who) : "", i.uptime_s != null ? `up ${dur(i.uptime_s)}` : "", i.lease && !i.lease.kept ? esc(left(i.lease)) : "", i.hold && i.progress ? progHtml(i.progress) : ""].filter(Boolean).join(" · "), machIco(g)));
+            [who ? esc(who) : "", i.uptime_s != null ? `up ${dur(i.uptime_s)}` : "", i.lease && !i.lease.kept ? esc(left(i.lease)) : "", i.hold && i.progress ? progHtml(i.progress) : ""].filter(Boolean).join(" · "), machIco(g), netChip(w, i.ref)));
         }
         for (const b of g.building || []) {
           out.push(line(b.state === "queued" ? badge("waiting", "warn") : badge("building", "run"), esc(`${g.guest}`), whereLink(w, `job/${encodeURIComponent(b.id)}`),
@@ -204,7 +205,7 @@ export async function viewLabDashboard() {
         out.push(line(tx ? badge("testing", "run") : badge("container", "live"), esc(x.name), whereLink(w, `running/container/${encodeURIComponent(x.name)}`),
           [tx?.label ? (tx.run ? `<a href="${esc(whereLink(w, `run/${encodeURIComponent(tx.run)}`))}" title="The test's run: its log, live, and its report">${esc(tx.label)}</a>` : esc(tx.label)) : "",
             tx?.user ? esc(tx.user) : "", esc(String(x.image || "")), `up ${esc(String(x.since || "").replace(/ ago$/, ""))}`,
-            tx && (tx.progress != null || tx.status) ? progHtml({ progress: tx.progress, status: tx.status }) : ""].filter(Boolean).join(" · "), sico("docker")));
+            tx && (tx.progress != null || tx.status) ? progHtml({ progress: tx.progress, status: tx.status }) : ""].filter(Boolean).join(" · "), sico("docker"), netChip(w, x.name)));
       }
       const ctrTargets = new Set(ctrs.map((x) => x.target).filter(Boolean));
       for (const x of (c?.targets || []).filter((y) => y.building)) {

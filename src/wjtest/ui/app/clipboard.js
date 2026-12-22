@@ -24,7 +24,7 @@ async function clipText(title, submit) {
     if (!got) toast("The clipboard has no text", true);
     return nl(got);
   }
-  return nl((await dialog(title, `<p class="muted">This browser doesn't let the page read the clipboard: paste the text here.</p>${area("")}`, { submit }))?.text);
+  return nl((await dialog(title, `<p class="muted">The browser blocks clipboard access: paste the text below.</p>${area("")}`, { submit }))?.text);
 }
 // Onto it. After a wait the browser may want a click of its own: the text is shown, to copy there.
 async function toClipboard(text, what) {
@@ -97,7 +97,7 @@ async function typeClipboard(getRfb) {
   const blocked = text === null;
   text = nl(text);
   if (blocked || text.includes("\n") || badChars(text)) {
-    const f = await dialog("Type into the screen", `${blocked ? '<p class="muted">This browser doesn\'t let the page read the clipboard: paste the text here.</p>' : ""}
+    const f = await dialog("Type into the screen", `${blocked ? '<p class="muted">The browser blocks clipboard access: paste the text below.</p>' : ""}
       ${area(text)}<p class="asmall" data-about role="status"></p>`, { submit: "Type", onOpen: (d) => {
       const t = d.querySelector("textarea"), about = d.querySelector("[data-about]"), ok = d.querySelector('button[value="ok"]');
       const look = () => {

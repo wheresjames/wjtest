@@ -62,6 +62,16 @@ PKG_ENV = ("GUEST_PKG_INSTALL", "GUEST_PKG_REFRESH", "GUEST_PKG_CLEAN", "GUEST_P
            "GUEST_DESKTOP_TOOLS")
 
 
+def network_card(nic: str, card: tuple[str, str] | None) -> list[str]:
+    """A VM's card on a wjtest network (run/netvm.py): (its address, the socket it connects to, again and
+    again while nobody is there)."""
+    if not card:
+        return []
+    again = "reconnect-ms=1000" if tuple(int(x) for x in re.findall(r"\d+", qemu_version() or "99")[:2]) >= (9, 2) else "reconnect=1"
+    path = card[1].replace(",", ",,")
+    return ["-netdev", f"stream,id=wjnet,server=off,{again},addr.type=unix,addr.path={path}", "-device", f"{nic},netdev=wjnet,mac={card[0]}"]
+
+
 def fetch_text(url: str, limit: int = 4 * 1024 * 1024) -> str:
     import urllib.request
     with urllib.request.urlopen(url, timeout=60) as r:
@@ -300,19 +310,21 @@ def build_command(guest: Guest, mode: str, files: Files, *, port: int, ovmf_code
                   cpus: str | None = None, memory: str | None = None, vnc: Path | None = None,
                   snapshot: bool = False, forwards: list | tuple = (), lab_mac: str | None = None,
                   progress_cmd: str | None = None, accel: str | None = None, isolated: bool = False,
-                  netcap: Path | None = None, cpu_model: str | None = None) -> list[str]:
+                  netcap: Path | None = None, cpu_model: str | None = None,
+                  network: tuple[str, str] | None = None) -> list[str]:
     """QEMU's command line for a guest. accel: kvm, hvf or tcg (default: what this machine can
     do for the guest's arch, hostos.accel). isolated: the guest reaches neither the host nor
     the network (user networking's restrict=on); the port forwards (SSH) and the progress
     guestfwd still work, being explicit rules. netcap: its packets' headers from boot to this
-    pcap file (netwatch.py: the VM page's Network tab)."""
+    pcap file (netwatch.py: the VM page's Network tab). network: a second card, on a wjtest
+    network (network_card)."""
     accel = accel or hostos.accel(guest.arch)
     if guest.arch == "aarch64":
         return build_command_aarch64(guest, mode, files, port=port, firmware_code=ovmf_code, name=name,
                                      display=display, audio=audio, provision_display=provision_display, cpus=cpus,
                                      memory=memory, vnc=vnc, snapshot=snapshot, forwards=forwards, lab_mac=lab_mac,
                                      progress_cmd=progress_cmd, accel=accel, isolated=isolated, netcap=netcap,
-                                     cpu_model=cpu_model)
+                                     cpu_model=cpu_model, network=network)
     win = guest.windows
     hw = hardware_parts(guest)
     default_video = hw["video"] == preset_parts("modern", win)["video"]
@@ -422,6 +434,7 @@ def build_command(guest: Guest, mode: str, files: Files, *, port: int, ovmf_code
         *(netwatch.boot_args("net0", netcap) if netcap else []),
         *(["-netdev", f"socket,id=lab,mcast={LAB_MCAST},localaddr=127.0.0.1",
            "-device", f"{nic},netdev=lab,mac={lab_mac}"] if lab_mac else []),
+        *network_card(nic, network),
         *(["-device", "virtio-rng-pci"] if hw["preset"] == "modern" else []), "-usb", "-device", "usb-tablet",
         *ctl[0],
         "-pidfile", str(files.pid),
@@ -437,7 +450,8 @@ def build_command_aarch64(guest: Guest, mode: str, files: Files, *, port: int, f
                           display: str, audio: str, provision_display: str | None, cpus: str | None,
                           memory: str | None, vnc: Path | None, snapshot: bool, forwards, lab_mac: str | None,
                           progress_cmd: str | None, accel: str, isolated: bool = False,
-                          netcap: Path | None = None, cpu_model: str | None = None) -> list[str]:
+                          netcap: Path | None = None, cpu_model: str | None = None,
+                          network: tuple[str, str] | None = None) -> list[str]:
     """An arm64 guest: QEMU's virt machine, UEFI (AAVMF), virtio throughout.
     No IDE, VGA or PS/2 there: CDs on virtio-scsi, the cloud-init seed a virtio disk, a virtio
     GPU, USB keyboard and tablet."""
@@ -522,6 +536,7 @@ def build_command_aarch64(guest: Guest, mode: str, files: Files, *, port: int, f
         *(netwatch.boot_args("net0", netcap) if netcap else []),
         *(["-netdev", f"socket,id=lab,mcast={LAB_MCAST},localaddr=127.0.0.1",
            "-device", f"{nic},netdev=lab,mac={lab_mac}"] if lab_mac else []),
+        *network_card(nic, network),
         "-device", "virtio-rng-pci", "-device", "usb-kbd", "-device", "usb-tablet",
         *ctl[0],
         "-pidfile", str(files.pid),
@@ -1773,7 +1788,7 @@ power_state:
     def ensure_instance(self, layer: str | None = None, *, life: str | None = None, owner: str | None = None,
                         display: str | None = None, forwards: list | None = None, lab: str | None = None,
                         iso: str | None = None, share: str | None = None,
-                        share_rw: str | None = None) -> None:
+                        share_rw: str | None = None, network: str | None = None, as_name: str | None = None) -> None:
         """The instance's overlay, on `layer` (a project or saved layer's key, or
         base/setup[@<version>]: layers.resolve) or else the image's top layer. An existing
         instance keeps the layer it was made from until reset; a named instance that was reset
@@ -1807,7 +1822,8 @@ power_state:
             for k, v in (("owner", owner or meta.get("owner")), ("display", shown),
                          ("forwards", forwards or meta.get("forwards")), ("lab", lab or meta.get("lab")),
                          ("iso", iso or meta.get("iso")), ("share", share or meta.get("share")),
-                         ("share_rw", share_rw or meta.get("share_rw"))):
+                         ("share_rw", share_rw or meta.get("share_rw")), ("network", network or meta.get("network")),
+                         ("as", as_name if network else meta.get("as"))):
                 if v:
                     info[k] = v
             (g.instance / "instance.json").write_text(json.dumps(info, indent=2) + "\n")
@@ -1824,6 +1840,10 @@ power_state:
                 meta["forwards"] = [list(f) for f in forwards]
                 (g.instance / "instance.json").write_text(json.dumps(meta, indent=2) + "\n")
                 ui.log(f"{g.ref}: port forwards now " + ", ".join(f"127.0.0.1:{h} -> {gp}" for h, gp in forwards))
+            if network and (network, as_name or "") != (meta.get("network"), meta.get("as", "")):
+                # From this start on.
+                meta.update({"network": network, "as": as_name or ""})
+                (g.instance / "instance.json").write_text(json.dumps(meta, indent=2) + "\n")
             have = meta.get("layer")
             if layer and layer not in (have, meta.get("on")):
                 ui.warn(f"{g.ref} was made from the {have or 'image'} layer, not {layer}; "
@@ -1839,9 +1859,11 @@ power_state:
     def up(self, layer: str | None = None, *, life: str | None = None, owner: str | None = None,
            display: str | None = None, forwards: list | None = None, lab: str | None = None,
            iso: str | None = None, share: str | None = None, share_rw: str | None = None,
-           netwatch: str | None = None) -> None:
+           netwatch: str | None = None, network: str | None = None, as_name: str | None = None,
+           new_network: str | None = None) -> None:
         g = self.g
         from ..catalog import engines
+        from ..run import netvm
         engines.refuse_off(engines.of_guest(self.g))
         if iso and not Path(iso).is_file():
             ui.die(f"--iso {iso}: no such file")
@@ -1850,11 +1872,21 @@ power_state:
         if not g.image() and not (layer or g.disk.exists() or g.instance_meta().get("on")):
             ui.die(f"{g.name} not created yet: wjtest vm create {g.name}")
         if self.running():
+            if network and not netvm.joined(self.layout, g.ref, network):
+                ui.die(f"{g.ref} is running: a VM joins a network when it starts (wjtest vm down {g.ref} first)")
             ui.log(f"{g.ref} already running (ssh port {g.port()})")
             return
         self.settle()
+        make = False
+        if network:
+            from ..run import networks
+            make = bool(new_network) and not networks.read_record(self.layout, network)
+            (netvm.check_new if make else netvm.check)(self.layout, g, network, as_name or "")
+            if self.saved_state():
+                ui.die(f"{g.ref} is suspended, and goes on with the cards it had: wjtest vm forget-state {g.ref} boots it anew")
         self.ensure_instance(layer, life=life, owner=owner, display=display, forwards=forwards, lab=lab, iso=iso,
-                             share=str(Path(share).expanduser().resolve()) if share else None, share_rw=share_rw)
+                             share=str(Path(share).expanduser().resolve()) if share else None, share_rw=share_rw,
+                             network=network, as_name=as_name)
         meta = g.instance_meta()
         files = self.run_files()
         cd = g.image_meta().get("cdrom")
@@ -1897,6 +1929,25 @@ power_state:
                                 "GUEST_QEMU_ARGS": run["qemu_args"]}, g.layout, g.instance_name, g.instance_dir)
         else:
             hw = g
+        # On a network while that is up. A suspended VM has the card it was saved with, or none.
+        seat, card = None, None
+        if meta.get("network") and (saved.get("network") if saved else True):
+            made = networks.make_here(self.layout, network) if make else None
+            if made:
+                ui.log(f"network {network} is up")
+            try:
+                seat = netvm.join(self.layout, g, meta["network"], meta.get("as", ""))
+            except BaseException:
+                if made:
+                    made.down()
+                raise
+            if seat or saved:
+                card = netvm.card(g, meta["network"])
+            if seat:
+                ui.log(f"{g.ref}: on the network {meta['network']} as {seat[1]}")
+            else:
+                ui.warn(f"{g.ref} starts without its network: {meta['network']} isn't up")
+        run["network"] = meta["network"] if card else ""
         run["gl"] = run["video"] == "virtio-gl" and run["display"] != "none"
         vnc = g.vnc if run["display"] in ("egl-headless", "none") else None
         g.vnc.unlink(missing_ok=True)
@@ -1906,7 +1957,7 @@ power_state:
                             forwards=[tuple(f) for f in meta.get("forwards") or []],
                             lab_mac=lab_mac(g.ref) if meta.get("lab") else None,
                             progress_cmd=progress_command(g, self.layout), isolated=not network_of(g),
-                            netcap=boot_capture(g, bool(netwatch)))
+                            netcap=boot_capture(g, bool(netwatch)), network=card)
         if meta.get("share"):
             # A folder of this computer mapped in: virtiofsd serves it, the
             # guest mounts tag "wjtest" (wjtest open --mount). Guest memory must be shareable.
@@ -1930,6 +1981,10 @@ power_state:
             ui.log(f"{g.ref} is up: no wjtest tools in it, its screen only")
             return
         if self.wait_ssh(180):
+            if seat:
+                netvm.arrived(*seat, self)
+            elif meta.get("network"):
+                netvm.untell(self.layout, g.ref)
             nxt = f"wjtest shot {g.ref}" if g.windows else f"wjtest deploy {g.ref}"
             ui.log(f"{g.ref} is up: wjtest ssh {g.ref}, {nxt} (ssh port {port})")
             # The machine's theme and background (appearance.py): in its desktop session.
@@ -2255,8 +2310,12 @@ power_state:
         g = self.g
         if self.running():
             ui.die(f"{g.ref} is running; wjtest vm down {g.ref} first")
+        network = g.instance_meta().get("network")
         if g.instance.exists():
             shutil.rmtree(g.instance)
+        if network:
+            from ..run import netvm
+            netvm.gone(self.layout, network)
         parent = g.instance.parent
         if parent.is_dir() and not any(parent.iterdir()):
             parent.rmdir()

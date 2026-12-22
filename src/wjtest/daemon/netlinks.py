@@ -1,12 +1,12 @@
-"""The network of a group on several computers, between its parts (run/groups.py).
+"""The links of a network on several computers, between its parts (run/networks.py).
 
-On each computer a gateway container of the group's network passes the packets for the other
-parts through its standard input and output (network/faults.py). The computer the group was
-started from is the hub: its wjtestd runs its own part's gateway, reaches the others' over its
-connections to those computers (GET /groups/<group>/link, a WebSocket), and hands each packet to the part
-its address is in. A packet for a part that can't be reached is dropped, as a network does.
+On each computer the network's switch passes the packets for the other parts through the standard
+input and output of a gateway (network/switch.py). The computer the network was made on is the
+hub: its wjtestd runs its own part's gateway, reaches the others' over its connections to those
+computers (GET /networks/<network>/link, a WebSocket), and hands each packet to the part its address is
+in. A packet for a part that can't be reached is dropped, as a network does.
 
-A link that ends is made again, as long as the group is there; wjtestd started again makes them
+A link that ends is made again, as long as the network is there; wjtestd started again makes them
 all again (tick())."""
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 import aiohttp
 
 from .. import ui, util
-from ..run import grouppart, groups
+from ..run import groups, netpart, networks, parts
 from ..sharing import nodes
 
 QUEUE_MAX = 4 << 20            # bytes waiting for one part: more is dropped, as a full router does
@@ -91,13 +91,26 @@ class Way:
 
 
 class Hub:
-    """The ways between the parts of one group."""
+    """The ways between the parts of one network."""
 
     def __init__(self, links: Links, rec: dict):
         self.links, self.rec = links, rec
-        self.ways = {p["k"]: Way(p["at"], p["k"]) for p in rec["parts"]}
+        self.ways: dict[int, Way] = {}
         self.base = int(ipaddress.ip_network(rec["range"]).network_address)
-        self.tasks = [asyncio.ensure_future(self.keep(w)) for w in self.ways.values()]
+        self.tasks: dict[int, asyncio.Future] = {}
+        self.follow(rec)
+
+    def follow(self, rec: dict) -> None:
+        """The ways as the network's record has its parts now: one it has gained is reached too, and one
+        that could not be made leaves its number to another computer's."""
+        self.rec = rec
+        for k in [k for k, w in self.ways.items() if {"at": w.at, "k": k} not in rec["parts"]]:
+            self.tasks.pop(k).cancel()
+            del self.ways[k]
+        for p in rec["parts"]:
+            if p["k"] not in self.ways:
+                way = self.ways[p["k"]] = Way(p["at"], p["k"])
+                self.tasks[way.k] = asyncio.ensure_future(self.keep(way))
 
     def route(self, packet: bytes, came: Way) -> None:
         if not packet:                          # the gateway's first: it is there
@@ -111,7 +124,7 @@ class Hub:
         while True:
             why = ""
             try:
-                await (self.here(way) if way.at == groups.LOCAL else self.there(way))
+                await (self.here(way) if way.at == parts.LOCAL else self.there(way))
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001 - said, and tried again
@@ -125,7 +138,7 @@ class Hub:
     async def here(self, way: Way) -> None:
         def argv() -> list[str]:
             e = util.need_engine()
-            return grouppart.gateway(e, self.rec["name"], self.rec["range"], self.ip(way), self.rec["expires"])
+            return netpart.gateway(e, self.rec["name"], self.rec["range"])
         proc = await start_gateway(await asyncio.get_running_loop().run_in_executor(None, argv))
         packets = Packets()
 
@@ -140,8 +153,8 @@ class Hub:
         if n is None:
             raise ui.Fatal(f"{way.at} is no longer one of this computer's nodes")
         ws = await d.remote.session(n).ws_connect(
-            d.remote.url(n, f"groups/{self.rec['name']}/link"), max_msg_size=0, heartbeat=HEARTBEAT_S,
-            params={"range": self.rec["range"], "ip": self.ip(way), "expires": str(int(self.rec["expires"]))})
+            d.remote.url(n, f"networks/{self.rec['name']}/link"), max_msg_size=0, heartbeat=HEARTBEAT_S,
+            params={"range": self.rec["range"]})
         packets = Packets()
 
         async def send() -> None:
@@ -159,13 +172,10 @@ class Hub:
             sending.cancel()
             await ws.close()
 
-    def ip(self, way: Way) -> str:
-        return str(groups.part_net(self.rec["range"], way.k)[2])
-
     async def close(self) -> None:
-        for t in self.tasks:
+        for t in self.tasks.values():
             t.cancel()
-        await asyncio.gather(*self.tasks, return_exceptions=True)
+        await asyncio.gather(*self.tasks.values(), return_exceptions=True)
 
 
 async def start_gateway(argv: list[str]) -> asyncio.subprocess.Process:
@@ -188,7 +198,7 @@ async def carry(proc: asyncio.subprocess.Process, take, give) -> None:
                 await r
         err = (await proc.stderr.read()).decode(errors="replace").strip()
         if await proc.wait():
-            raise ui.Fatal(f"the gateway of the group's network ended: {err[-300:]}")
+            raise ui.Fatal(f"the gateway of the network ended: {err[-300:]}")
     finally:
         feeding.cancel()
         await asyncio.gather(feeding, return_exceptions=True)
@@ -209,20 +219,22 @@ async def end(proc: asyncio.subprocess.Process) -> None:
 
 
 class Links:
-    """Every group on several computers this one is the hub of; and the parts of other hubs' here."""
+    """Every network on several computers this one is the hub of; and the parts of other hubs' here."""
 
     def __init__(self, d) -> None:
         self.d = d
         self.hubs: dict[str, Hub] = {}
         self.parts: dict[str, float] = {}        # a part here: when its hub was last there (0: it is)
+        self.linked: dict[str, int] = {}         # how many links a part here has: a new one comes before the old one ends
         self.swept = 0.0
 
     async def open(self, name: str) -> None:
-        rec = groups.read_record(self.d.layout, name)
-        if rec is None or len(rec["parts"]) < 2 or rec.get("ending"):
-            raise ui.Fatal(f"no group {name} on several computers is up")
+        rec = networks.read_record(self.d.layout, name)
+        if rec is None or not networks.spans(rec) or rec.get("ending"):
+            raise ui.Fatal(f"no network {name} on several computers is up")
         old = self.hubs.get(name)
         if old and old.rec["id"] == rec["id"]:
+            old.follow(rec)
             return
         await self.shut(name)
         self.hubs[name] = Hub(self, rec)
@@ -234,7 +246,7 @@ class Links:
     def state(self, name: str) -> dict:
         hub = self.hubs.get(name)
         if hub is None:
-            raise ui.Fatal(f"group {name} has no links between its computers")
+            raise ui.Fatal(f"network {name} has no links between its computers")
         return {"parts": {w.at: {"up": w.up, "lost": w.lost, "why": "" if w.up else w.why, "dropped": w.dropped}
                           for w in hub.ways.values()}}
 
@@ -242,31 +254,54 @@ class Links:
         for name in list(self.hubs):
             await self.shut(name)
 
+    @contextlib.contextmanager
+    def link(self, nid: str):
+        """While a part here has a link to its hub."""
+        self.linked[nid] = self.linked.get(nid, 0) + 1
+        self.parts[nid] = 0
+        try:
+            yield
+        finally:
+            self.linked[nid] -= 1
+            if not self.linked[nid]:
+                del self.linked[nid]
+                self.parts[nid] = time.time()
+
+    def left(self, node: str, lease: str) -> None:
+        """A lease on another computer has ended: its VM leaves the network it was on."""
+        asyncio.get_running_loop().run_in_executor(None, networks.left, self.d.layout, node, lease)
+
     async def tick(self) -> None:
-        """The hubs as the groups that are up need them, and, now and then, what has run out."""
+        """The hubs as the networks that are up need them, and, now and then, what has run out."""
         loop = asyncio.get_running_loop()
-        recs = {r["name"]: r for r in await loop.run_in_executor(None, groups.records, self.d.layout)
-                if len(r["parts"]) > 1 and r.get("started") and not r.get("ending")}
+        recs = {r["name"]: r for r in await loop.run_in_executor(None, networks.records, self.d.layout)
+                if networks.spans(r) and not r.get("ending")}
         for name in recs:
             with contextlib.suppress(ui.Fatal):          # taken down meanwhile
                 await self.open(name)
-        for name in [n for n in self.hubs if groups.read_record(self.d.layout, n) is None]:
+        for name in [n for n in self.hubs if networks.read_record(self.d.layout, n) is None]:
             await self.shut(name)
         if time.time() - self.swept > SWEEP_S:
             self.swept = time.time()
-            for gid in await loop.run_in_executor(None, self.sweep):
-                print(f"wjtestd: removed the group {gid}: its time was up, or the computer it was started from is gone", flush=True)
+            for what in await loop.run_in_executor(None, self.sweep):
+                print(f"wjtestd: removed {what}: its time was up, or the computer it was started from is gone", flush=True)
 
     def sweep(self) -> list[str]:
         e = util.engine()
         if not e:
             return []
-        out, now = groups.expire(self.d.layout, e), time.time()
-        for gid, x in grouppart.listing(e).items():
+        out = [f"the group {x}" for x in groups.expire(self.d.layout, e)]
+        out += [f"the network {x}" for x in networks.expire(self.d.layout, e)]
+        now, known = time.time(), [nid for nid, last in self.parts.items() if last]
+        have = netpart.listing(e)
+        for nid in known:
+            if nid not in have and self.parts.get(nid):
+                self.parts.pop(nid, None)            # one of that name made later is another
+        for nid, x in have.items():
             if x["hub"]:
-                last = self.parts.setdefault(gid, now)
+                last = self.parts.setdefault(nid, now)
                 if last and now - last > HUB_GONE_S:
-                    grouppart.remove(e, gid)
-                    self.parts.pop(gid, None)
-                    out.append(gid)
+                    netpart.down(e, nid)                 # with the groups on it
+                    self.parts.pop(nid, None)
+                    out.append(f"the network {nid}")
         return out

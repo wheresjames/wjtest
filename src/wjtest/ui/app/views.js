@@ -250,14 +250,13 @@ export function rebuildBaseBtn(g, label = g.base_outdated ? "Rebuild base (outda
 // Rebuilding setup on an outdated base: the setup alone, on the base there is (minutes), or
 // the base and then the setup (a fresh install). Never the base without saying so.
 export async function rebuildChoice(kind, name) {
-  const opt = (v, label, hint, checked) => `<label class="opt"><input type="radio" name="what" value="${v}"${checked ? " checked" : ""}>
-    <span><strong>${label}</strong><br><small class="muted">${hint}</small></span></label>`;
+  const opt = (v, label, tip, checked) => `<label class="opt"><input type="radio" name="what" value="${v}"${checked ? " checked" : ""}>
+    <span>${label} ${tip ? infoTip(tip) : ""}</span></label>`;
   const vm = kind === "vm";
-  const f = await dialog(`Rebuild ${name}'s setup`, `<p>${esc(name)}'s base is outdated too: it was built from an older
-      recipe than wjtest's.</p><div class="opts">
-    ${opt("setup", "The setup only, on the base it has", vm ? "A few minutes, no download; the base stays as it is." : "The setup image again; the base image stays as it is.", true)}
-    ${opt("both", "The base and the setup", vm ? "A fresh install (20-60 min, downloads), then the setup on it." : "A fresh distribution image and desktop, then the setup on it.", false)}</div>
-    <p class="muted">${vm ? "Either way it's a new version: the VMs on the current one stay there until reset." : "Running containers keep their images; project images rebuild on their next run."}</p>`,
+  const f = await dialog(`Rebuild ${name}'s setup`, `<p>The base is outdated as well.</p><div class="opts">
+    ${opt("setup", "Setup only", "", true)}
+    ${opt("both", "Base and setup", vm ? "A fresh install with downloads: 20–60 minutes." : "Downloads a fresh distribution image and its desktop.", false)}</div>
+    <p class="muted">${vm ? "Existing VMs stay on the current version until reset." : "Running containers keep their images."}</p>`,
   { submit: "Rebuild" });
   if (!f) return;
   const action = f.what === "both" ? "update" : "setup";

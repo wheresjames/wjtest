@@ -47,6 +47,7 @@ import "./app/limits.js";
 import "./app/licences.js";
 import "./app/hostenvdetail.js";
 import { start as groupsStart } from "./app/groups.js";
+import { start as networksStart } from "./app/networks.js";
 
 screentoolsStart();
 viewsStart();
@@ -60,4 +61,5 @@ disksStart();
 themeStart();
 highlightStart();
 groupsStart();
+networksStart();
 init();

@@ -9,7 +9,7 @@ import subprocess as sp
 import pytest
 
 from test_remote import API, run
-from wjtest import util
+from wjtest import config, util
 from wjtest.daemon import server
 
 IMAGE = "wjtest-debian-13-xfce"
@@ -35,6 +35,8 @@ def docker(monkeypatch):
         if cmd[1:3] == ["container", "inspect"]:
             found = [CONTAINERS[r] for r in cmd[3:] if r in CONTAINERS]
             return sp.CompletedProcess(cmd, 0 if found else 1, json.dumps(found), "")
+        if cmd[1] == "network":
+            return sp.CompletedProcess(cmd, 0, "n1\n" if cmd[2] == "ls" else '[{"Name": "blog", "Driver": "bridge"}]', "")
         return sp.CompletedProcess(cmd, 0, "", "")
     monkeypatch.setattr(util, "engine", lambda any_mode=False: "docker")
     monkeypatch.setattr(server.subprocess, "run", fake)
@@ -72,5 +74,10 @@ def test_a_nodes_docker_from_another_computer(tmp_path, docker):
         assert (await net.alice.get(f"{at}/containers/other/ls?container=redis-7-x")).status == 403
         # The node's own settings stay its own.
         assert (await net.alice.get(f"{at}/docker/unused")).status == 403
+        # The engine's networks: listed as its containers are, unless Docker is kept to the node's own user.
+        assert [x["name"] for x in await (await net.alice.get(f"{at}/docker/networks")).json()] == ["blog"]
+        config.set_setting("engines", "docker", "local")
+        r = await net.alice.get(f"{at}/docker/networks")
+        assert r.status == 403 or await r.json() == []
         assert (await net.alice.get(f"{at}/docker/registries")).status == 403
     run(tmp_path, body)

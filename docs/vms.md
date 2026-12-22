@@ -61,6 +61,7 @@ gtk`. It's deleted when it's released.
 | `--on LAYER` | Start on another layer: `base`, `setup`, a saved layer's name. |
 | `--node NAME`, `--auto` | Where it runs: see [Where tests run](sharing.md#where-tests-run). |
 | `--emulated` | Allow a machine of another CPU, run emulated. |
+| `--network NAME`, `--as NAME` | A Linux VM on a [network](networks.md#vms) with other VMs and containers, under that name there. |
 
 ### How long a lease lasts
 

@@ -153,8 +153,8 @@ class Status:
                         target = labels.get("wjtest.target", "")
                         if not name.startswith("wjtest-") or name.startswith("wjtest-browse-"):
                             continue
-                        if netwatch.is_capture_helper(name):
-                            continue                # a test container's network capture: part of that one
+                        if netwatch.is_capture_helper(name) or grouppart.is_switch(name):
+                            continue                # a test container's network capture, a network's switch: part of those
                         since = None
                         with contextlib.suppress(ValueError):
                             since = datetime.datetime.strptime(str(x.get("CreatedAt", ""))[:25], "%Y-%m-%d %H:%M:%S %z").timestamp()

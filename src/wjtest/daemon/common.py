@@ -3,6 +3,7 @@ and small helpers (server.py re-exports them)."""
 
 from __future__ import annotations
 
+import re
 import tomllib
 import types
 from dataclasses import dataclass
@@ -61,10 +62,13 @@ def parse_forwards(spec: str) -> list[list[int]] | None:
     return fw if ok else None
 
 
+NETWORK_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+
+
 def up_options(extra: list[str]) -> dict | None:
     """`vm up`'s options a client may send: --layer/--on SPEC, --keep, --read-only,
     --temporary, --forwards HOST:GUEST,..., --share FOLDER [--share-rw] (a folder of this
-    computer mapped in: wjtest term on a VM of one's own). None if anything else is there."""
+    computer mapped in: wjtest term on a VM of one's own), --network NAME [--as NAME]. None if anything else is there."""
     out: dict[str, str] = {}
     i = 0
     while i < len(extra):
@@ -79,6 +83,10 @@ def up_options(extra: list[str]) -> dict | None:
             continue
         if a in ("--layer", "--on") and i + 1 < len(extra) and layers.is_spec(extra[i + 1]):
             out["layer"] = extra[i + 1]
+            i += 2
+            continue
+        if a in ("--network", "--as") and i + 1 < len(extra) and NETWORK_NAME.fullmatch(extra[i + 1]):
+            out["network" if a == "--network" else "as_name"] = extra[i + 1]
             i += 2
             continue
         if a == "--forwards" and i + 1 < len(extra) and parse_forwards(extra[i + 1]):

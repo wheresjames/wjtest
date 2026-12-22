@@ -1,5 +1,4 @@
-"""Groups: N instances of an application on a network of their own, started, broken, tested and
-stopped together (`wjtest group`; docs/groups.md).
+"""Groups: N instances of an application on a network, started, broken, tested and stopped together (`wjtest group`; docs/groups.md).
 
     [groups.cluster] in wjtest.toml, or options   Definition
     where each node goes                          place()
@@ -7,21 +6,18 @@ stopped together (`wjtest group`; docs/groups.md).
     a running group                               Group: act, faults, exec, logs, down
 
 A group is on this computer, or across it and the computers it has control of: a part on each
-(run/grouppart.py), the same operations asked of here or there. wjtestd here carries the packets
-between the parts (daemon/grouplinks.py).
+(run/grouppart.py), the same operations asked of here or there. The network, with the nodes' names,
+addresses and faults, is run/networks.py's: one of the group's own, or a named one it joins.
 
 What the engine can't say is kept in state/groups/<name>.json: where the parts are, how a node is
-known to be ready, the network faults in force (a node that is started again gets them back) and
-which nodes were stopped on purpose."""
+known to be ready and which nodes were stopped on purpose."""
 
 from __future__ import annotations
 
 import contextlib
 import gzip
-import ipaddress
 import json
 import os
-import random
 import re
 import subprocess
 import tarfile
@@ -34,25 +30,15 @@ from types import SimpleNamespace
 from urllib.parse import quote
 
 from .. import agents, config, ui, util
-from . import groupsteps, grouppart
+from . import grouppart, groupsteps, networks, parts
 from . import source as sources
+from .networks import EXPIRES_S, PARTS_MAX
+from .parts import LOCAL
 from .spec import expand
+from .stepping import StepFailed, Stepper, check_test
 
-EXPIRES_S = 8 * 3600
-PARTS_MAX = 15                 # /24 parts of a group's /20, the first left out
 PER_PART_MAX = 200
-FIRST_HOST = 10                # a part's nodes from .10; .1 the engine's, .2 the gateway, .5 the test
-LOCAL = "local"
-LINK_WAIT_S = 30
 VERBS = (*groupsteps.ACTS, *groupsteps.NETS, "split", "heal", "net")
-
-
-class StepFailed(Exception):
-    """An assertion (exec, until, ready) that didn't hold."""
-
-
-class Away(ui.Fatal):
-    """A computer with a part of the group doesn't answer."""
 
 
 @dataclass
@@ -73,13 +59,25 @@ class Definition:
     per_computer: int = 0
     across: list[str] = field(default_factory=list)
     source: bool = True
+    network: str = ""                      # "": one of its own
     test: dict = field(default_factory=dict)
+    kind = "group"
+
+    @property
+    def stock(self) -> bool:
+        """The image as it is, with its own command."""
+        return not self.command
+
+    @property
+    def info(self) -> dict:
+        return {"group": self.name, "nodes": self.count, "on": self.on}
 
 
 # ---- what a group is ------------------------------------------------------------------------------
 
 def defined(proj) -> dict[str, dict]:
-    return {k: v for k, v in (proj.section("groups") if proj else {}).items() if isinstance(v, dict)}
+    """[groups]. The network a group joins is said where it is started (--network, [networks])."""
+    return {k: {x: y for x, y in v.items() if x != "network"} for k, v in (proj.section("groups") if proj else {}).items() if isinstance(v, dict)}
 
 
 def check_name(name: str) -> str:
@@ -103,19 +101,23 @@ def definition(name: str, table: dict, where: str = "", testing: bool = False) -
         if not isinstance(v, int) or isinstance(v, bool) or not least <= v <= most:
             bad(f"{key}: a whole number from {least} to {most}, not {v!r}")
         return v
-    for key in ("on", "command"):
-        if not isinstance(table.get(key), str) or not table[key].strip():
-            bad(f"{key} is missing: " + ("what the nodes run on (a container target or image:<ref>)" if key == "on"
-                                         else "what every node runs"))
+    for key in ("on", "command", "install", "ready", "memory"):
+        if not isinstance(table.get(key, ""), str):
+            bad(f"{key}: a string")
+    on, command = table.get("on", "").strip(), table.get("command", "").strip()
+    if not on:
+        bad("on is missing: what the nodes run on (a container target or image:<ref>)")
+    if not command:
+        if not on.startswith("image:"):
+            bad("command is missing: what every node runs (only on = \"image:<ref>\" can do without: it runs the image's own)")
+        if odd := [k for k in ("packages", "install", "source") if table.get(k)]:
+            bad(f"{' and '.join(odd)} without command: an image that runs its own command is used as it is")
     env = table.get("env") or {}
     if not isinstance(env, dict):
         bad('env: a table (env = { NODE_NAME = "Node{n}" })')
     for k in env:
         if not re.fullmatch(r"[A-Za-z_]\w*", str(k)):
             bad(f"env: {k} is not a variable's name")
-    for key in ("install", "ready", "memory"):
-        if not isinstance(table.get(key, ""), str):
-            bad(f"{key}: a string")
     memory = table.get("memory", "")
     if memory and not re.fullmatch(r"\d+[mMgG]", memory):
         bad(f"memory: written 512M or 2G, not {memory}")
@@ -132,39 +134,25 @@ def definition(name: str, table: dict, where: str = "", testing: bool = False) -
         ready_s = groupsteps.seconds(str(table.get("ready_timeout", 60)))
     except groupsteps.StepError as e:
         bad(f"ready_timeout: {e}")
-    d = Definition(name=check_name(name), on=table["on"].strip(), command=table["command"].strip(),
+    d = Definition(name=check_name(name), on=on, command=command,
                    count=whole("count", 1, PARTS_MAX * PER_PART_MAX, 1), packages=table.get("packages"),
                    install=table.get("install", "").strip(), env={str(k): str(v) for k, v in env.items()},
                    port=whole("port", 0, 65535, 0), ready=table.get("ready", "").strip(), ready_timeout=ready_s,
                    in_order=how == "in-order", root=table.get("root") is True, memory=memory,
                    per_computer=whole("per_computer", 0, PER_PART_MAX, 0), across=across,
-                   source=table.get("source") is not False, test=table.get("test") or {})
+                   source=bool(command) and table.get("source") is not False, network=str(table.get("network") or ""), test=table.get("test") or {})
     if not isinstance(d.test, dict):
         bad("test: a table ([groups.<name>.test])")
     if testing and d.test:
-        check_test(d, at)
+        check_test(d.test, at, d.count)
     place(d)
     return d
-
-
-def check_test(d: Definition, at: str) -> None:
-    t = d.test
-    if not any(t.get(k) for k in ("steps", "command", "host")):
-        ui.die(f"{at}its test needs steps, command or host", ui.USAGE)
-    if t.get("host") and (t.get("steps") or t.get("command")):
-        ui.die(f"{at}its test has host and {'steps' if t.get('steps') else 'command'}: a host script runs alone "
-               "(it can run the steps: wjtest group do)", ui.USAGE)
-    try:
-        groupsteps.parse(str(t.get("steps") or ""), d.count)
-        groupsteps.seconds(str(t.get("timeout", "10m")))
-    except groupsteps.StepError as e:
-        ui.die(f"{at}its test: {e}", ui.USAGE)
 
 
 # ---- where the nodes go ------------------------------------------------------------------------------
 
 def place(d: Definition) -> list[dict]:
-    """The parts, [{at: a computer ("local": this one), k, nodes: [n, ...]}]: nodes in blocks, 1 to 3
+    """The parts, [{at: a computer ("local": this one), nodes: [n, ...]}]: nodes in blocks, 1 to 3
     on the first computer, 4 to 6 on the second. Refused when they don't fit."""
     where = d.across or [LOCAL]
     each = d.per_computer or -(-d.count // len(where))
@@ -177,29 +165,19 @@ def place(d: Definition) -> list[dict]:
     for i, at in enumerate(where):
         ns = list(range(i * each + 1, min((i + 1) * each, d.count) + 1))
         if ns:
-            out.append({"at": at, "k": i + 1, "nodes": ns})
+            out.append({"at": at, "nodes": ns})
     return out
 
 
-def free_range(taken: Iterable[str]) -> str:
-    """A /20 that overlaps none of the ranges in use on any of the group's computers."""
-    nets = [ipaddress.ip_network(t) for t in set(taken)]
-    private = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
-    for big in private:
-        cands = list(ipaddress.ip_network(big).subnets(new_prefix=20))
-        random.shuffle(cands)                                   # two groups starting at once: apart
-        for c in cands:
-            if not any(c.overlaps(n) for n in nets):
-                return str(c)
-    ui.die("no private address range is free here for the group's network")
+def names(d: Definition) -> dict[int, str]:
+    """{n: its name on the network}: a group of one by the group's name, else app1, app2, ..."""
+    return {1: d.name} if d.count == 1 else {n: f"{d.name}{n}" for n in range(1, d.count + 1)}
 
 
-def part_net(range_: str, k: int) -> ipaddress.IPv4Network:
-    return ipaddress.ip_network((int(ipaddress.ip_network(range_).network_address) + k * 256, 24))
-
-
-def address(range_: str, part: dict, n: int) -> str:
-    return str(part_net(range_, part["k"])[FIRST_HOST + part["nodes"].index(n)])
+def called(d: Definition) -> dict[int, str]:
+    """{n: what the node itself, and its peers, go by}: node1, node2, ... in a group with a network of its
+    own; its name on a network it shares, where another group has a node1 too."""
+    return names(d) if d.network else {n: f"node{n}" for n in range(1, d.count + 1)}
 
 
 # ---- its record ----------------------------------------------------------------------------------------
@@ -215,7 +193,7 @@ def record_file(layout: config.Layout, name: str) -> Path:
 def read_record(layout: config.Layout, name: str) -> dict | None:
     with contextlib.suppress(OSError, ValueError):
         d = json.loads(record_file(layout, name).read_text())
-        if isinstance(d, dict) and d.get("parts"):
+        if isinstance(d, dict) and d.get("parts") and d.get("network"):
             return d
     return None
 
@@ -235,45 +213,7 @@ def write_record(layout: config.Layout, rec: dict) -> None:
 
 # ---- one computer's part ----------------------------------------------------------------------------------
 
-class Here:
-    """A part on this computer."""
-
-    def __init__(self, gid: str):
-        self.at, self.gid = LOCAL, gid
-        self.e = util.need_engine()
-
-    def call(self, op: str, **kw) -> dict:
-        return grouppart.OPS[op](self.e, self.gid, **kw)
-
-
-class There:
-    """A part on a computer this one has control of, through wjtestd here."""
-
-    def __init__(self, at: str, name: str, client):
-        self.at, self.name, self.c = at, name, client
-
-    def path(self, op: str) -> str:
-        return f"/nodes/{quote(self.at, safe='')}/groups/{self.name}/{op}"
-
-    def call(self, op: str, **kw) -> dict:
-        from ..client import DaemonError
-        try:
-            # As bytes: a large group's nodes are more than wjtestd takes as JSON.
-            return self.c.request("POST", self.path(op), json.dumps(kw).encode(), timeout=900)
-        except DaemonError as e:
-            raise self.error(e) from None
-
-    def error(self, e) -> ui.Fatal:
-        text = str(e.args[0])
-        if e.status == 404 and "group" not in text:
-            text = "its wjtest has no groups: update it (wjtest node update)"
-        if e.status == 403 and not e.code:
-            text = f"{text} (a group's part on another computer needs control of it)"
-        text = text.removeprefix(f"{self.at}: ")
-        if e.status in (502, 504):
-            return Away(f"{self.at}: {text}")
-        return ui.Fatal(f"{self.at}: {text}", ui.REFUSED if e.code == "refused" else None)
-
+class There(parts.There):
     def send_image(self, e: str, image: str, say: Callable[[str], None]) -> str:
         """The image there, unless it is (two parts can share an engine): without the layers that
         computer has; whole when its engine doesn't take it so. The name it has there."""
@@ -338,13 +278,14 @@ def pack(whole: Path, to: Path, skip: int) -> None:
 
 # ---- a group that is up ---------------------------------------------------------------------------------------
 
-class Group:
+class Group(Stepper):
     """A running group, by its record (read afresh for each change: a test's host script and a
     terminal may change the same group)."""
 
     def __init__(self, layout: config.Layout, rec: dict, client=None):
         self.layout, self.rec, self._client = layout, rec, client
-        self._parts: dict[str, Here | There] = {}
+        self._parts: dict = {}
+        self._network: networks.Network | None = None
 
     @property
     def name(self) -> str:
@@ -355,8 +296,19 @@ class Group:
         return self.rec["count"]
 
     @property
+    def network(self) -> networks.Network:
+        """The network it is on."""
+        if self._network is None:
+            rec = networks.read_record(self.layout, self.rec["network"])
+            if rec is None:
+                ui.die(f"the network of the group {self.name} ({self.rec['network']}) is gone: wjtest group down {self.name}")
+            self._network = networks.Network(self.layout, rec, self._client)
+        return self._network
+
+    @property
     def spans(self) -> bool:
-        return len(self.rec["parts"]) > 1
+        """Whether any of it is on another computer."""
+        return any(p["at"] != LOCAL for p in self.rec["parts"])
 
     @property
     def client(self):
@@ -365,9 +317,9 @@ class Group:
             self._client = Client(self.layout).ensure()
         return self._client
 
-    def part(self, at: str) -> Here | There:
+    def part(self, at: str):
         if at not in self._parts:
-            self._parts[at] = Here(self.name) if at == LOCAL else There(at, self.name, self.client)
+            self._parts[at] = parts.Here(self.name, grouppart.OPS) if at == LOCAL else There(at, self.name, self.client)
         return self._parts[at]
 
     def where(self, n) -> str:
@@ -393,6 +345,12 @@ class Group:
     def nodes(self) -> list[int]:
         return list(range(1, self.count + 1))
 
+    def label(self, n) -> str:
+        return grouppart.node_name(n)
+
+    def placeholders(self, n) -> dict[str, int]:
+        return placeholders(n)
+
     @contextlib.contextmanager
     def changing(self):
         """Its record, held while it is read, changed and written back."""
@@ -417,49 +375,23 @@ class Group:
         return rec
 
     # -- its network ----------------------------------------------------------------------------------
-    def net(self, n: int) -> dict:
-        """A node's network as it should be (network/faults.py), from the faults in force."""
-        f, ips = self.rec["faults"], self.rec["ips"]
-        side = next((s for s in f["split"] if n in s), None)
-        part = next(p for p in self.rec["parts"] if n in p["nodes"])
-        return {"route": [self.rec["range"], str(part_net(self.rec["range"], part["k"])[2])] if self.spans else None,
-                "down": n in f["down"],
-                "block": [ips[str(x)] for s in f["split"] if s is not side for x in s] if side else [],
-                "qdisc": f["net"].get(str(n)) or {}}
+    def member(self, n) -> str:
+        """A node's name on the network (the test's container: <group>-test)."""
+        return f"{self.name}-test" if str(n) == "test" else self.rec["names"][str(n)]
 
     def nets(self, ns: list) -> dict[str, dict]:
-        return {str(n): self.net(int(n)) for n in ns}
+        """The nodes' networks as they should be (network/faults.py)."""
+        self.network.fresh()
+        return {str(n): self.network.net(self.member(n)) for n in ns}
 
     def faults_in_force(self) -> dict[int, str]:
         """{n: "netdown, split, delay=200ms"} for the nodes with any."""
-        f, out = self.rec["faults"], {}
-        for n in self.nodes():
-            what = [*(["netdown"] if n in f["down"] else []),
-                    *(["split"] if any(n in s for s in f["split"]) else []),
-                    *[f"{k}={v}" for k, v in (f["net"].get(str(n)) or {}).items()]]
-            if what:
-                out[n] = ", ".join(what)
-        return out
+        self.network.fresh()
+        return {n: what for n in self.nodes() if (what := self.network.in_force(self.member(n)))}
 
     def fault(self, verb: str, nodes: list[int] = (), sides: list[list[int]] = (), net: dict | None = None) -> None:
         """netdown, netup, split, heal, net."""
-        with self.changing() as rec:
-            f = rec["faults"]
-            if verb == "netdown":
-                f["down"] = sorted({*f["down"], *nodes})
-            elif verb == "netup":
-                f["down"] = [n for n in f["down"] if n not in nodes]
-            elif verb in ("split", "heal"):
-                nodes = sorted({n for s in [*f["split"], *sides] for n in s})
-                f["split"] = [list(s) for s in sides]
-            elif verb == "net":
-                for n in nodes:
-                    f["net"].pop(str(n), None)
-                    if net:
-                        f["net"][str(n)] = dict(net)
-            if nodes:
-                write_record(self.layout, rec)         # a node started meanwhile gets them too
-                grouppart.together(lambda x: self.part(x[0]).call("shape", net=self.nets(x[1])), self.by_part(nodes).items())
+        self.network.fault(verb, [self.member(n) for n in nodes], [[self.member(n) for n in s] for s in sides], net)
 
     # -- its nodes -----------------------------------------------------------------------------------------
     def act(self, verb: str, nodes: list[int]) -> None:
@@ -474,11 +406,24 @@ class Group:
                         rec["exited"][n] = st[n]["exit"]
                     if verb != "start":
                         rec["off"][n] = verb
-        self.each("act", nodes, verb=verb, **({"net": self.nets} if verb == "start" else {}))
+        if verb == "start":
+            nets = self.nets(nodes)
+            for at in self.by_part(nodes):
+                self.network.part(at).call("wake")
+        self.each("act", nodes, verb=verb, **({"net": lambda ns: {str(n): nets[str(n)] for n in ns}} if verb == "start" else {}))
         if verb == "start":
             with self.changing() as rec:
                 for n in map(str, nodes):
                     rec["off"].pop(n, None)
+
+    def states(self, nodes: Iterable) -> dict[str, dict]:
+        return self.each("state", nodes)
+
+    def marks(self) -> dict:
+        """What the commands have done to its nodes: off (stopped on purpose), touched (how often),
+        exited (with what status one had ended before a command came to it)."""
+        rec = self.fresh()
+        return {k: rec[k] for k in ("off", "touched", "exited")}
 
     def check(self, nodes: Iterable[int]) -> dict:
         ready = self.rec.get("ready")
@@ -493,10 +438,10 @@ class Group:
             got = self.check(left)
             for n in left:
                 if got[str(n)]["ended"]:
-                    raise StepFailed(f"node{n} is not ready: {got[str(n)]['why']}")
+                    raise StepFailed(f"node{n} is not ready: {got[str(n)]['why']}", n)
             left = [n for n in left if not got[str(n)]["ready"]]
             if left and time.time() > end:
-                raise StepFailed("; ".join(f"node{n} is not ready: {got[str(n)]['why']}" for n in left))
+                raise StepFailed("; ".join(f"node{n} is not ready: {got[str(n)]['why']}" for n in left), left[0])
             if tick:
                 tick()
             if left:
@@ -518,85 +463,36 @@ class Group:
                 since[str(n)] = lines[-1][0]
         return sorted(rows, key=lambda x: x[0])
 
-    def step(self, s: groupsteps.Step, show: Callable[[str, str], None] = lambda who, text: None,
-             tick: Callable[[], None] | None = None) -> None:
-        """One step (run/groupsteps.py). StepFailed: an assertion that didn't hold. show(node, line):
-        what an exec wrote. tick: called while it waits (a test looks at its timeout there)."""
-        def pause(secs: float) -> None:
-            end = time.time() + secs
-            while (left := end - time.time()) > 0:
-                time.sleep(min(0.2, left) if tick else left)
-                if tick:
-                    tick()
-        if s.verb == "sleep":
-            pause(s.seconds)
-        elif s.verb == "ready":
-            self.wait_ready(s.nodes, tick=tick)
-        elif s.verb in groupsteps.ACTS:
-            self.act(s.verb, s.nodes)
-            if s.verb == "start":
-                self.wait_ready(s.nodes, tick=tick)
-        elif s.verb in ("exec", "until"):
-            end = time.time() + s.seconds
-            for n in s.nodes:
-                while True:
-                    left = end - time.time()
-                    r = self.execute(n, expand(s.command, placeholders(n)), max(1.0, left) if s.verb == "until" else 600)
-                    late = s.verb == "exec" or time.time() >= end
-                    if r["rc"] == 0 or late:
-                        break
-                    pause(min(0.3, max(0.0, end - time.time())))
-                for line in r["out"].splitlines():
-                    show(f"node{n}", line)
-                if r["rc"]:
-                    raise StepFailed(f"on node{n}: " + ("no end" if r.get("timeout") else f"exit status {r['rc']}")
-                                     + (f" after {s.seconds:g} s of tries" if s.verb == "until" else ""))
-        else:
-            self.fault(s.verb, s.nodes, s.sides, s.net)
-
-    # -- between computers -------------------------------------------------------------------------------------
     def links(self) -> dict:
-        """{computer: {up, lost, why}}: the ways to its parts, as wjtestd here has them."""
-        return self.client.request("GET", f"/groups/links/{self.name}")["parts"] if self.spans else {}
-
-    def link_up(self) -> None:
-        self.client.request("POST", f"/groups/links/{self.name}", {})
-        end = time.time() + LINK_WAIT_S
-        while True:
-            down = {k: v for k, v in self.links().items() if not v["up"]}
-            if not down:
-                return
-            if time.time() > end:
-                ui.die("; ".join(f"{k}: the group's network could not be joined ({v['why'] or 'no answer'})" for k, v in down.items()))
-            time.sleep(0.1)
+        """The ways between its network's computers (Network.links)."""
+        return self.network.links()
 
     # -- the end ------------------------------------------------------------------------------------------------------
-    def unlink(self) -> None:
-        """The links between its computers ended for good: the record says so first, or wjtestd
-        makes them again (daemon/grouplinks.py) while the networks are being removed."""
-        if not self.spans:
-            return
-        rec = read_record(self.layout, self.name)
-        if rec and rec["id"] == self.rec["id"]:
-            self.rec["ending"] = True
-            write_record(self.layout, {**rec, "ending": True})
-        with contextlib.suppress(Exception):
-            self.client.request("DELETE", f"/groups/links/{self.name}")
-
-    def down(self) -> None:
-        """Everything of it removed, on every computer. A computer that doesn't answer is said: its
-        part goes by itself (daemon/api/groups.py)."""
-        self.unlink()
+    def down(self, leave: bool = True, image: Callable[[str], bool] = lambda at: True) -> None:
+        """Everything of it removed, on every computer: its own network too, or its place on a named
+        one (without leave: that one is ending too). A computer that doesn't answer is said: its part
+        goes by itself (daemon/netlinks.py). image: whether a computer's image goes."""
+        net = networks.read_record(self.layout, self.rec["network"])
+        net = networks.Network(self.layout, net, self._client) if net else None
 
         def one(p) -> None:
             try:
-                self.part(p["at"]).call("remove")
+                self.part(p["at"]).call("remove", image=image(p["at"]))
             except (ui.Fatal, OSError) as e:
                 if p["at"] == LOCAL:
                     raise
                 ui.warn(f"{e}. The group's part there is removed when that computer finds it alone")
+        if net and net.rec["own"]:
+            net.unlink()                               # first: a gateway in a container that goes is an error to its link
         grouppart.together(one, self.rec["parts"])
-        if self.rec["parts"][0]["at"] != LOCAL and (e := util.engine()):
+        if net and net.rec["own"]:
+            net.down()
+        elif net and leave:
+            try:
+                net.leave(net.of_group(self.name))
+            except ui.Fatal as e:
+                ui.warn(str(e))
+        if self.rec["parts"][0]["at"] != LOCAL and image(LOCAL) and (e := util.engine()):
             grouppart.remove_images(e, self.name)
         forget(self.layout, self.name, self.rec["id"])
 
@@ -626,15 +522,46 @@ def find(layout: config.Layout, name: str) -> Group:
 
 def variables(d: Definition, ips: dict[str, str], n: int) -> dict[str, str]:
     """A node's environment: wjtest's, then the group's own."""
-    peers = [f"node{x}" + (f":{d.port}" if d.port else "") for x in range(1, d.count + 1) if x != n]
-    return {"HOME": "/root" if d.root else "/home/runner", "WJTEST_GROUP": d.name, "WJTEST_NODE": str(n),
-            "WJTEST_NODES": str(d.count), "WJTEST_NODE_NAME": f"node{n}", "WJTEST_NODE_IP": ips[str(n)],
-            "WJTEST_PEERS": ",".join(peers), "PYTHONUNBUFFERED": "1", **expand(d.env, placeholders(n))}
+    who = called(d)
+    peers = [name + (f":{d.port}" if d.port else "") for x, name in who.items() if x != n]
+    home = {} if d.stock else {"HOME": "/root" if d.root else "/home/runner", "PYTHONUNBUFFERED": "1"}
+    return {**home, "WJTEST_GROUP": d.name, "WJTEST_NETWORK": d.network or d.name, "WJTEST_NODE": str(n),
+            "WJTEST_NODES": str(d.count), "WJTEST_NODE_NAME": who.get(n, ""), "WJTEST_NODE_IP": ips[str(n)],
+            "WJTEST_PEERS": ",".join(peers), **expand(d.env, placeholders(n))}
+
+
+def stock(d: Definition) -> tuple[str, list[str]]:
+    """(image, its own command) of a group without one: the image as it is, under the group's name."""
+    e, ref = util.need_engine(), d.on.removeprefix("image:")
+    if grouppart.run([e, "image", "inspect", ref]).returncode != 0:
+        ui.log(f"getting the image {ref}")
+        r = grouppart.run([e, "pull", ref])
+        if r.returncode != 0:
+            ui.die(f"the image {ref} could not be had: {r.stderr.strip()[-300:]}")
+    conf = json.loads(grouppart.run([e, "image", "inspect", ref]).stdout)[0]["Config"]
+    argv = [*(conf.get("Entrypoint") or []), *(conf.get("Cmd") or [])]
+    if not argv:
+        ui.die(f"the image {ref} has no command of its own: give one (command, or -- <command>)")
+    if grouppart.run([e, "run", "--rm", "--network", "none", "--entrypoint", "sh", ref, "-c", "true"]).returncode != 0:
+        ui.die(f"the image {ref} has no shell (sh), which holds its command back until the network is ready")
+    name = f"{grouppart.REPO}/{d.name}:{util.run_id()[-6:]}"
+    made = grouppart.run([e, "create", ref])
+    cid = made.stdout.strip()
+    try:
+        # A layer of its own, empty: its label says until when the image is kept.
+        r = made if made.returncode else grouppart.run([e, "commit", "--change", f"LABEL wjtest.expires={int(time.time() + EXPIRES_S)}", cid, name])
+        if r.returncode != 0:
+            ui.die(f"the image {ref} could not be used: {r.stderr.strip()[-300:]}")
+    finally:
+        if cid:
+            grouppart.run([e, "rm", "-f", "-v", cid])
+    return name, argv
 
 
 def install(d: Definition, proj, root: Path, layout: config.Layout, log: Path) -> tuple[str, str]:
     """(image, working directory): the target's image with the packages, the source copied in and
-    `install` run, as a temporary image every node starts from."""
+    `install` run, as a temporary image every node starts from. The one with the packages stays, for the next
+    time; without packages it holds nothing worth that, and has a name of its own, as groups are made side by side."""
     from .targets import Container
     rid = "r-" + util.run_id()[-6:]
     src = sources.from_dir(root, proj.exclude if proj else []) if d.source else sources.none()
@@ -642,8 +569,9 @@ def install(d: Definition, proj, root: Path, layout: config.Layout, log: Path) -
         src.check_size(yes=False)
     t = Container(d.on, proj)
     log.parent.mkdir(parents=True, exist_ok=True)
-    ctx = SimpleNamespace(out=log.parent, rid=rid, sink=SimpleNamespace(note=lambda m: None), name=proj.name if proj else root.name, packages=d.packages,
-                          setup=None, setup_files=None, sudo=False, source=src, offline=False, mount=False, cache_key="")
+    ctx = SimpleNamespace(out=log.parent, rid=rid, sink=SimpleNamespace(note=lambda m: None), name=(proj.name if proj else root.name) + ("" if d.packages else f"-{rid}"),
+                          use=f"group {d.name}" if d.packages else "", packages=d.packages,
+                          setup=None, setup_files=None, sudo=False, source=src, offline=False, mount=False, cache_key="", network="", as_name="")
     try:
         t.start(ctx)
         if d.install:
@@ -665,6 +593,8 @@ def install(d: Definition, proj, root: Path, layout: config.Layout, log: Path) -
     finally:
         if t.cname:
             grouppart.run([t.e, "rm", "-f", t.cname])
+        if t.image and not d.packages:
+            grouppart.run([t.e, "rmi", t.image])
 
 
 def _megabytes(text: str) -> int:
@@ -709,53 +639,64 @@ def up(d: Definition, proj, root: Path, layout: config.Layout, log: Path | None 
     from ..containers import envs
     from ..providers.container import TARGETS, network_allowed
     project.refuse_local(proj, f"the group {d.name}")
-    parts = place(d)
+    where = place(d)
     old = read_record(layout, d.name)
     if old and old["root"] != str(root):
         ui.die(f"a group {d.name} is up from {old['root']}: --name for another one, or wjtest group down {d.name}")
     who = agents.current()
     if old and who and not agents.owns(layout, who, f"group:{d.name}") and not agents.allowed(layout, "others"):
         raise agents.refuse(who, "others", f"replacing the group {d.name}, which it didn't start", layout)
-    # An agent's containers have less time (agents.limits): its group ends whole, with them.
-    lasts = min(EXPIRES_S, agents.limits()[1] * 3600) if who and not agents.allowed(layout, "keep") else EXPIRES_S
+    shared = networks.to_join(layout, d.network) if d.network else None
+    if shared:
+        shared.tidy()
+        shared.taken(names(d).values(), but_group=d.name)
+    elif (there := networks.read_record(layout, d.name)) and not there["own"]:
+        ui.die(f"a network {d.name} is up, and the group's own would have that name: --network {d.name} to join it, or --name")
+    # An agent's containers have less time (agents.limits): its group ends whole, with them; and none
+    # outlasts the network it is on.
+    until = min(time.time() + networks.lasts(), shared.rec["expires"] if shared else float("inf"))
     rec = {"id": util.run_id(), "name": d.name, "root": str(root), "project": proj.name if proj else root.name, "count": d.count,
-           "on": d.on, "parts": parts, "range": "", "ips": {}, "offsets": {}, "port": d.port, "ready": d.ready,
-           "ready_timeout": d.ready_timeout, "created": time.time(), "expires": time.time() + lasts,
-           "agent": who, "faults": {"down": [], "split": [], "net": {}}, "off": {}, "exited": {}, "touched": {}}
+           "on": d.on, "parts": where, "network": d.network or d.name, "names": {str(n): x for n, x in names(d).items()}, "ips": {},
+           "offsets": {}, "port": d.port, "ready": d.ready, "ready_timeout": d.ready_timeout, "created": time.time(), "expires": until,
+           "agent": who, "off": {}, "exited": {}, "touched": {}}
     g = Group(layout, rec)
     e = util.need_engine()
-    if rec["agent"]:
-        agents.check_group(layout, rec["agent"], e, d.name, d.count)
+    if who:
+        agents.check_group(layout, who, e, d.name, d.count)
     target = "" if d.on.startswith("image:") else envs.resolve(d.on.removeprefix("docker:"), proj).target
-    internal = bool(target) and target in TARGETS and not network_allowed(target)
-    if internal and g.spans:
+    closed = bool(target) and target in TARGETS and not network_allowed(target)
+    if closed and g.spans:
         ui.die(f"{target}'s network is off here, and a group on several computers needs one")
+    if closed and shared and not shared.rec["internal"]:
+        ui.die(f"{target}'s network is off here, and {d.network} has a way out: it can join a network made with --internal")
     have, rec["offsets"] = look(d, g, layout)
     log = log or folder(layout) / f"{d.name}.log"
-    image, work = install(d, proj, root, layout, log)
+    argv: list[str] = []
+    if d.stock:
+        (image, argv), work = stock(d), ""
+    else:
+        image, work = install(d, proj, root, layout, log)
+    net: networks.Network | None = None
     try:
         if old:
             ui.log(f"replacing the group {d.name} that is up")
-            stale = Group(layout, old)
-            stale.unlink()
-            for p in old["parts"]:
-                try:
-                    if p["at"] == LOCAL:
-                        remove_but_image(e, d.name, image)
-                    else:
-                        stale.part(p["at"]).call("remove", image=not any(x["at"] == p["at"] for x in parts))
-                except ui.Fatal as x:
-                    ui.warn(str(x))
-        else:
-            remove_but_image(e, d.name, image)          # what a group that was cut short left
+            Group(layout, old).down(image=lambda at: at != LOCAL and not any(x["at"] == at for x in where))
+        remove_but_image(e, d.name, image)              # the earlier group's, or what one that was cut short left
+        ranges = {at: f["networks"] for at, f in have.items()}
+        net = shared or networks.make(layout, d.name, own=True, internal=closed, root=str(root), ranges=ranges)
+        g._network = net
         # Nothing is started before its record: a group cut short from here on can be taken down.
-        rec["range"] = free_range(x for f in have.values() for x in f["networks"] if not old or x != old.get("range"))
-        rec["ips"] = {str(n): address(rec["range"], p, n) for p in parts for n in p["nodes"]}
         rec["work"] = work
         write_record(layout, rec)
-        if rec["agent"]:
-            agents.made(layout, rec["agent"], f"group:{d.name}")
-        _start(d, g, e, image, work, internal)
+        if who:
+            agents.made(layout, who, f"group:{d.name}")
+        net.extend([p["at"] for p in where], ranges)
+        if left := net.of_group(d.name):                 # of one that was cut short
+            net.leave(left)
+        rows = net.join({rec["names"][str(n)]: {"at": p["at"], "kind": "group", "group": d.name, "n": n} for p in where for n in p["nodes"]})
+        rec["ips"] = {str(m["n"]): m["ip"] for m in rows.values()}
+        write_record(layout, rec)
+        _start(d, g, e, image, work, argv)
         return g
     except BaseException:
         ui.log(f"removing the group {d.name}")
@@ -763,6 +704,10 @@ def up(d: Definition, proj, root: Path, layout: config.Layout, log: Path | None 
             g.down()
         with contextlib.suppress(Exception):
             grouppart.remove(e, d.name)
+        if net and net.rec["own"]:
+            with contextlib.suppress(Exception):
+                net.down()
+            networks.forget(layout, d.name, net.rec["id"])
         forget(layout, d.name)
         raise
 
@@ -773,30 +718,38 @@ def remove_but_image(e: str, gid: str, image: str) -> None:
     grouppart.remove_images(e, gid, keep=image)
 
 
-def _start(d: Definition, g: Group, e: str, image: str, work: str, internal: bool) -> None:
+def on_network(g: Group, at: str) -> dict:
+    """What grouppart.start needs of the network, on a computer."""
+    return {"network": g.network.name, "dns": g.network.switch_ip(at), "domain": g.network.domain}
+
+
+def hosts(d: Definition, ips: dict[str, str]) -> dict[str, str]:
+    """The group's own nodes, for each one's hosts file: they find each other also while they are cut off
+    from the switch, and by node1, node2, ... whatever the network."""
+    return {name: ips[str(n)] for n, own in called(d).items() for name in (f"node{n}", own)}
+
+
+def _start(d: Definition, g: Group, e: str, image: str, work: str, argv: list[str]) -> None:
     rec, layout = g.rec, g.layout
-    hosts = {f"node{n}": ip for n, ip in rec["ips"].items()}
     uid, gid_ = util.container_ids()
-    user = "0:0" if d.root else f"{uid}:{gid_}"
+    user = "0:0" if d.root else "" if d.stock else f"{uid}:{gid_}"
 
     def one(p) -> tuple[str, str]:
         part = g.part(p["at"])
-        there = part.send_image(e, image, ui.log) if isinstance(part, There) else image
-        part.call("network", subnet=str(part_net(rec["range"], p["k"])), expires=rec["expires"], internal=internal)
-        return p["at"], there
+        return p["at"], part.send_image(e, image, ui.log) if isinstance(part, There) else image
     rec["images"] = dict(grouppart.together(one, rec["parts"]))
-    if g.spans:
-        g.link_up()
     n_ = f"{d.count} node{'s' if d.count != 1 else ''}"
     on = "" if not g.spans else " on " + ", ".join(f"{p['at']} ({len(p['nodes'])})" for p in rec["parts"])
     ui.log(f"starting {n_}{on}")
+    who = called(d)
 
     def nodes_of(p) -> dict:
-        ns = [{"n": n, "ip": rec["ips"][str(n)], "env": variables(d, rec["ips"], n), "command": expand(d.command, placeholders(n))}
-              for n in p["nodes"]]
-        ids = g.part(p["at"]).call("start", image=rec["images"][p["at"]], nodes=ns, hosts=hosts, user=user, work=work, expires=rec["expires"],
-                                   memory=d.memory, net=g.nets(p["nodes"]))
+        ns = [{"n": n, "ip": rec["ips"][str(n)], "host": who[n], "env": variables(d, rec["ips"], n),
+               **({"argv": argv} if d.stock else {"command": expand(d.command, placeholders(n))})} for n in p["nodes"]]
+        ids = g.part(p["at"]).call("start", image=rec["images"][p["at"]], nodes=ns, hosts=hosts(d, rec["ips"]), user=user, work=work,
+                                   expires=rec["expires"], memory=d.memory, net=nets[p["at"]], **on_network(g, p["at"]))
         return ids if p["at"] == LOCAL else {}
+    nets = {p["at"]: g.nets(p["nodes"]) for p in rec["parts"]}
     for ids in grouppart.together(nodes_of, rec["parts"]):
         for n, cid in ids.items():
             agents.made_container(layout, rec["agent"], grouppart.cname(d.name, grouppart.node_name(n)), cid)
@@ -807,23 +760,23 @@ def _start(d: Definition, g: Group, e: str, image: str, work: str, internal: boo
             g.each("go", batch)
             g.wait_ready(batch)
     except StepFailed as x:
-        n = re.match(r"node(\d+)", str(x)).group(1)
-        tail = "\n".join(f"  {text}" for _, _, text in g.logs([n], tail=25))
-        ui.die(f"{x}" + (f"\nthe end of node{n}'s log:\n{tail}" if tail else f"\nnode{n} has written nothing"))
+        tail = "\n".join(f"  {text}" for _, _, text in g.logs([x.node], tail=25))
+        ui.die(f"{x}" + (f"\nthe end of node{x.node}'s log:\n{tail}" if tail else f"\nnode{x.node} has written nothing"))
 
 
 def start_test(d: Definition, g: Group, command: str) -> None:
     """The test's command in one more container on the group's network, as "test"."""
-    rec, p = g.rec, g.rec["parts"][0]
+    rec, at = g.rec, g.rec["parts"][0]["at"]
     uid, gid_ = util.container_ids()
     env = {k: v for k, v in variables(d, {**rec["ips"], "0": ""}, 0).items() if k not in ("WJTEST_NODE", "WJTEST_NODE_NAME", "WJTEST_NODE_IP")
            and k not in d.env}
     env.update({k: v for k, v in d.env.items() if not re.search(r"(?<!\$)\{[ni]\}", v)})
-    g.part(p["at"]).call(
-        "start", image=rec["images"][p["at"]], nodes=[{"n": "test", "ip": str(part_net(rec["range"], p["k"])[5]), "env": env, "command": command}],
-        hosts={f"node{n}": ip for n, ip in rec["ips"].items()}, user="0:0" if d.root else f"{uid}:{gid_}", work=rec["work"],
-        expires=rec["expires"], net={"test": {"route": [rec["range"], str(part_net(rec["range"], p["k"])[2])] if g.spans else None}})
-    g.part(p["at"]).call("go", nodes=["test"])
+    name = g.member("test")
+    row = g.network.join({name: {"at": at, "kind": "group", "group": d.name, "n": "test"}})[name]
+    g.part(at).call("start", image=rec["images"][at], nodes=[{"n": "test", "ip": row["ip"], "host": "test", "env": env, "command": command}],
+                    hosts=hosts(d, rec["ips"]), user="0:0" if d.root else "" if d.stock else f"{uid}:{gid_}", work=rec["work"],
+                    expires=rec["expires"], net=g.nets(["test"]), **on_network(g, at))
+    g.part(at).call("go", nodes=["test"])
 
 
 # ---- clean-up by wjtestd ---------------------------------------------------------------------------------------------------

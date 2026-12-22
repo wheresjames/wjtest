@@ -12,6 +12,7 @@ import { copyItem, layerNames, nameLayerItem } from "./workbench.js";
 import { refreshSoon } from "./theme.js";
 import { starting } from "./addenv.js";
 import { TermText } from "./termtext.js";
+import { netChip } from "./networks.js";
 
 // ---- Hardware: tests on real computers, not VMs (wjtest physical), and on this computer ----
 // What runs on each now (deploys, checks, tasks and runs, live), what ran last, whether wjtest
@@ -739,7 +740,7 @@ function diskRow(g, n, prefix, max, insts, lays, tw, kids) {
       i ? instanceActions(i, true) : "");
   }
   return row("", `${kindTag("instance", "vm")} <a href="${link(`running/vm/${esc(i.guest)}/${esc(i.instance)}`)}">${esc(i.instance)}</a>
-      ${lifeBadge(i)}`,
+      ${lifeBadge(i)}${i.running ? netChip(state.where, i.ref) : ""}`,
     `${size(n.bytes, max)}${instanceFacts(i)}${broken}`, instanceActions(i, true, [browseItem(g, n, i.running)]));
 }
 

@@ -1,7 +1,7 @@
 // wjtest's web UI: The theme, and the page's start (init). (ui/app.js loads the modules.)
 import { $main, API, authHeaders, session, ticketed, wsUrl, link, state } from "./core.js";
 import { api, esc, menuOpen, ORIGIN, toast } from "./helpers.js";
-import { badge, whereLink, whereName } from "./screentools.js";
+import { badge, infoTip, whereLink, whereName } from "./screentools.js";
 import { act, askAnyway, atBtn, streamLog } from "./runningtabs.js";
 import { ago, markStopping, progHtml, rebuildChoice } from "./views.js";
 import { addHostEnv, hwCheck } from "./hardware.js";
@@ -310,8 +310,7 @@ export function start() {
     if (d.machinesignin) { const { signinDialog } = await import("./password.js"); await signinDialog(d.machinesignin); return; }
     if (d.machinelook) { await machineAppearance(d.machinelook); return; }
     if (d.vmlayername) {
-      const f = await dialog(`Names of ${d.vmlayername}`, field("Names", `<input name="n" class="text" value="${esc(d.names || "")}" autocomplete="off" placeholder="e.g. mybuild">`,
-        "custom short names, spaces between them: wjtest run, lease and vm up take them"), { submit: "Save" });
+      const f = await dialog(`Names of ${d.vmlayername}`, field("Names, separated by spaces", `<input name="n" class="text" value="${esc(d.names || "")}" autocomplete="off" placeholder="mybuild">`), { submit: "Save" });
       if (!f) return;
       try {
         const want = f.n.split(/[\s,]+/).filter(Boolean), had = (d.names || "").split(" ");
@@ -357,8 +356,7 @@ export function start() {
     // Container layers: naming one, rebuilding one on the current setup, what one
     // has, saving a container as one.
     if (d.cnameit !== undefined && d.full) {
-      const f = await dialog("Name this saved layer", field("Name", '<input name="n" class="text" required pattern="[a-z0-9][a-z0-9_\\-]{0,47}" autocomplete="off" placeholder="e.g. mybuild">',
-        "a custom name: wjtest test, run and term take it"), { submit: "Name it" });
+      const f = await dialog("Name this saved layer", field("Name", '<input name="n" class="text" required pattern="[a-z0-9][a-z0-9_\\-]{0,47}" autocomplete="off" placeholder="mybuild">'), { submit: "Save" });
       if (!f) return;
       try {
         const al = await api("/aliases").catch(() => ({}));
@@ -389,14 +387,13 @@ export function start() {
       ${arow("Contents", r.contents ? `${esc(r.contents.digest)} <span class="muted">· ${r.contents.packages} packages</span>` : "-")}
       ${arow("Session check", r.check ? `${r.check.ok ? badge("ok", "ok") : badge("failed", "bad")} <span class="muted">${esc(r.check.detail || "")}</span>` : "-")}
       ${arow("Used by", (r.users || []).map((u) => `${esc(u.kind)} ${esc(u.name)}`).join(", ") || '<span class="muted">nothing</span>')}</div>
-      ${r.contents_text ? `<details><summary>What it got <span class="muted">(${r.contents?.packages || 0} packages, versions)</span></summary><pre class="log" style="max-height:340px">${esc(r.contents_text)}</pre></details>` : ""}`,
+      ${r.contents_text ? `<details><summary>Installed packages <span class="muted">(${r.contents?.packages || 0})</span></summary><pre class="log" style="max-height:340px">${esc(r.contents_text)}</pre></details>` : ""}`,
       { submit: "", closeX: true, wide: true });
       return;
     }
     if (d.csave) {
-      const f = await dialog(`Save ${d.csave} as a layer`, `<p class="muted" style="margin-top:0">What's in it now becomes a layer on the image it was started from. wjtest's session check runs on it; a layer that breaks it is kept, marked broken, with why.</p>
-      ${field("Alias", '<input name="alias" class="text" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" autocomplete="off" placeholder="optional, e.g. mybuild">', "a name for it (image:<its id>): runs on it as on any target")}
-      ${field("Note", '<input name="name" class="text" autocomplete="off" placeholder="optional: what changed">')}`, { submit: "Save" });
+      const f = await dialog(`Save ${d.csave} as a layer`, `${field("Alias", '<input name="alias" class="text" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" autocomplete="off" placeholder="optional">')}
+      ${field("Note", '<input name="name" class="text" autocomplete="off" placeholder="optional">')}`, { submit: "Save" });
       if (!f) return;
       toast(`saving ${d.csave}…`);
       try {
@@ -407,9 +404,7 @@ export function start() {
       return;
     }
     if (d.copycancel) {
-      const f = await dialog("Stop the copy", `<p style="margin-top:0">Stop copying ${esc(d.cwhat)}?</p>
-      <label class="opt"><input type="checkbox" name="discard"><span>Also throw away what has arrived there</span></label>
-      <p class="muted" style="margin-bottom:0">Kept, copying it again carries on from where it stopped.</p>`, { submit: "Stop copying" });
+      const f = await dialog(`Stop copying ${d.cwhat}`, `<label class="opt"><input type="checkbox" name="discard"><span>Delete the part already copied ${infoTip("Otherwise a later copy resumes from it.")}</span></label>`, { submit: "Stop" });
       if (!f) return;
       try {
         await api(`/copies/${encodeURIComponent(d.copycancel)}/cancel`, { method: "POST", local: true, body: { discard: !!f.discard } });
@@ -428,16 +423,14 @@ export function start() {
           .then((l) => { hubEngs[w] = Object.fromEntries(l.map((e) => [e.id, e])); }, () => {})));
         tos = tos.filter((w) => hubEngs[w]?.applevirt && hubEngs[w].applevirt.state !== "unsupported");
         if (!tos.length) {
-          await dialog(`Copy ${d.cwhat}`, `<p style="margin-top:0">There's no other Mac to copy it to: macOS VMs run only on Macs with Apple silicon.
-          A Mac this computer is paired with shows here (Lab).</p>`, { submit: "", closeX: true });
+          await dialog(`Copy ${d.cwhat}`, `<p style="margin-top:0">No other paired Mac with Apple silicon.</p>`, { submit: "", closeX: true });
           return;
         }
       }
       const opt = (w) => `<option value="${esc(w || "here")}">${esc(w || `${state.info?.name || "this computer"} (this computer)`)}</option>`;
-      const f = await dialog(`Copy ${d.cwhat}`, `<p class="muted" style="margin-top:0">From ${whereName(from)}. What it stands on goes first where the other computer lacks it;
-      stopped half-way, copying again carries on. ${d.copyunit === "vm" ? "There it's kept (persistent)." : ""}</p>
+      const f = await dialog(`Copy ${d.cwhat}`, `<p class="muted" style="margin-top:0">From ${whereName(from)}</p>
       ${field("To", `<select name="to">${tos.map(opt).join("")}</select>`)}
-      ${d.copyunit === "vm" ? field("Name there", '<input name="as" class="text" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" autocomplete="off" placeholder="optional: its own name">') : ""}`, { submit: "Copy" });
+      ${d.copyunit === "vm" ? field("Name there", '<input name="as" class="text" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" autocomplete="off" placeholder="unchanged">') : ""}`, { submit: "Copy" });
       if (!f) return;
       try {
         const job = await api("/copy", { method: "POST", local: true, body: { kind: d.copyunit, ref: d.cref, from: from || "here", to: f.to, ...(f.as?.trim() ? { as: f.as.trim() } : {}) } });

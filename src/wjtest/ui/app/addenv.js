@@ -413,10 +413,9 @@ export async function startDeviceDialog(api_) {
   const vers = dev.versions.filter((v) => v.env);
   const f = await dialog("Start a device", `
     ${field("Android", `<select name="api">${vers.map((v) => `<option value="${v.api}"${v.api === api_ ? " selected" : ""}>${esc(v.name)} (API ${v.api})</option>`).join("")}</select>`)}
-    ${field("Profile", `<select name="profile">${opts}</select>`, "A profile other than Phone is made at its first start on a version (about a minute).")}
+    ${field("Profile", `<select name="profile">${opts}</select>`, "", "The first start of a profile other than Phone takes about a minute longer.")}
     <label class="opt"><input type="checkbox" name="keep" id="sd-keep"> Keep it</label>
-    <div id="sd-name" hidden>${field("Name", '<input name="name" pattern="[a-z0-9][a-z0-9-]{0,31}" autocomplete="off" placeholder="my-phone">',
-    "Lower-case letters, digits and -.")}</div>`,
+    <div id="sd-name" hidden>${field("Name", '<input name="name" pattern="[a-z0-9][a-z0-9-]{0,31}" title="Lowercase letters, digits and -" autocomplete="off" placeholder="my-phone">')}</div>`,
   { submit: "Start", onOpen: (dlg) => {
     const box = dlg.querySelector("#sd-keep"), name = dlg.querySelector("#sd-name"), inp = name.querySelector("input");
     box.addEventListener("change", () => { name.hidden = !box.checked; inp.required = box.checked; if (box.checked) inp.focus(); });

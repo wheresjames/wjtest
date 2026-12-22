@@ -11,6 +11,7 @@ import { labSeen } from "./labactivity.js";
 import { route, routeLeft, routeNow } from "./routing.js";
 import { waitJob } from "./disks.js";
 import { hostScreenUseful } from "./hostscreen.js";
+import { netsCountHtml, netsLoad, netsShown, viewNetworks } from "./networks.js";
 
 // ---- Machines: where tests run (VMs, containers, real computers), one page with a sidebar ------
 // The sidebar (#hubside, beside #main) lists the sections: the Dashboard (what's in use, the
@@ -18,7 +19,7 @@ import { hostScreenUseful } from "./hostscreen.js";
 // no access, turned off, or impossible here) is still listed, marked, and its section says why
 // and what to do.
 export const HUB = [["dashboard", "Dashboard"], ["applevirt", "Apple Virt"], ["qemu", "QEMU"], ["docker", "Docker"], ["physical", "Physical"]];
-export const DOCKER_SUBS = [["", "Images"], ["others", "Other containers"], ["registries", "Registries"], ["cleanup", "Clean up"]];
+export const DOCKER_SUBS = [["", "Images"], ["others", "Other containers"], ["networks", "Networks"], ["registries", "Registries"], ["cleanup", "Clean up"]];
 export const engineOf = (g) => (g.physical ? "physical" : g.os === "macos" ? "applevirt" : "qemu");
 // The sidebars' icons (Machines, Settings, Start, Activity, Blueprints): one line drawing each,
 // 16 px, in the text's color, so the rows don't run together. sico(k): the icon, "" if none.
@@ -31,6 +32,7 @@ const SIDE_ICO = {
   qemu: '<rect x="1.5" y="2.5" width="13" height="9" rx="1.2"/><path d="M5.5 14h5M8 11.5V14"/>',
   docker: '<path d="M8 1.8l5.5 3.1v6.2L8 14.2l-5.5-3.1V4.9z"/><path d="M2.5 4.9L8 8l5.5-3.1M8 8v6.2"/>',
   physical: '<rect x="4" y="1.5" width="8" height="13" rx="1.2"/><path d="M6.5 4.5h3M6.5 7h3"/><circle cx="8" cy="11.5" r=".6"/>',
+  network: '<rect x="6" y="1.5" width="4" height="4" rx=".8"/><rect x="1.5" y="10.5" width="4" height="4" rx=".8"/><rect x="10.5" y="10.5" width="4" height="4" rx=".8"/><path d="M8 5.5V8M3.5 10.5V8h9v2.5"/>',
   remote: '<circle cx="8" cy="8" r="6.2"/><path d="M1.8 8h12.4M8 1.8c-2.2 2.4-2.2 10 0 12.4M8 1.8c2.2 2.4 2.2 10 0 12.4"/>',
   appearance: '<circle cx="8" cy="8" r="6.2"/><path d="M8 1.8v12.4" /><path d="M8 3.5a4.5 4.5 0 0 1 0 9" />',
   licences: '<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3M5.5 8h5M5.5 10.5h3"/>',
@@ -183,7 +185,8 @@ function hubSideHtml(section, sub, engs, n) {
       <nav class="hubnav">${HUB.map(([k, l]) => item(k, l)).join("")}</nav></div>`;
   };
   return `<div class="hubhead">Machines</div>
-    ${lab ? `<nav class="hubnav hublab"><a class="hubitem${section === "lab" ? " on" : ""}" href="#/" title="What's in use on every computer of the lab">${sico("lab")}Dashboard<span class="spacer"></span><span data-hubcount="*">${labSeen.total ? `<span class="badge navcount runcount">${labSeen.total}</span>` : ""}</span></a></nav><div class="hubsep"></div>` : ""}
+    ${lab || netsShown() ? `<nav class="hubnav hublab">${lab ? `<a class="hubitem${section === "lab" ? " on" : ""}" href="#/" title="What's in use on every computer of the lab">${sico("lab")}Dashboard<span class="spacer"></span><span data-hubcount="*">${labSeen.total ? `<span class="badge navcount runcount">${labSeen.total}</span>` : ""}</span></a>` : ""}
+      ${netsShown() ? `<a class="hubitem${section === "networks" ? " on" : ""}" href="#/machines/networks" title="The networks made on this computer">${sico("network")}Networks<span class="spacer"></span><span data-netcount>${netsCountHtml()}</span></a>` : ""}</nav><div class="hubsep"></div>` : ""}
     ${comps.map(group).join("")}`;
 }
 // What's on each section: how many machines or images it lists (grey), and how many run or are
@@ -267,11 +270,16 @@ const hubNums = (t, counts) => ({ run: hubCounts(t, counts), building: hubBuildi
 // The sidebar's counts of the computer shown and the others, again (at most every 5 s): the page
 // itself may redraw only its own part (the lab's dashboard), and what's built changes without it.
 let hubSideAt = 0;
+export function hubNetsCount() {
+  const el = document.querySelector("#hubside [data-netcount]");
+  if (el) el.innerHTML = netsCountHtml();
+}
 export async function hubSideRefresh() {
   if (!document.body.classList.contains("hub") || hubSidePage !== "machines" || Date.now() - hubSideAt < 5000) return;
   hubSideAt = Date.now();
   const where = state.where;
-  const [t, c] = await Promise.all([api("/targets", { quiet: true }).catch(() => null), api("/counts", { quiet: true }).catch(() => null)]);
+  const [t, c] = await Promise.all([api("/targets", { quiet: true }).catch(() => null), api("/counts", { quiet: true }).catch(() => null), netsLoad()]);
+  hubNetsCount();
   if (!t || state.where !== where || hubSidePage !== "machines") return;
   hubItems[where] = hubNums(t, c);
   hubNDraw(where);
@@ -280,7 +288,9 @@ export async function hubSideRefresh() {
 export async function viewHub(section, sub) {
   // Machines' own page: the lab's dashboard (with nodes), else this computer's.
   if (!section) section = !state.where && (state.nodes || []).length ? "lab" : "dashboard";
-  if (section !== "lab" && !HUB.some(([k]) => k === section)) section = "dashboard";
+  // The networks are this computer's alone.
+  if (section === "networks" && state.where) { location.replace("#/machines/networks"); return; }
+  if (section !== "lab" && section !== "networks" && !HUB.some(([k]) => k === section)) section = "dashboard";
   state.hubLast = location.hash;
   document.body.classList.add("hub");
   const me = routeNow();
@@ -289,7 +299,7 @@ export async function viewHub(section, sub) {
     // This computer's environments on that one's machines: shown there with its own.
     state.where ? api(`/env-rows?node=${encodeURIComponent(state.where)}`, { local: true, quiet: true }).catch(() => ({})) : {},
     // The other computers' engines (which sections they have): once, then as last seen.
-    ...others.map((w) => api("/engines", { where: w }).then((l) => { hubEngs[w] = Object.fromEntries(l.map((e) => [e.id, e])); }, () => {}))]);
+    ...others.map((w) => api("/engines", { where: w }).then((l) => { hubEngs[w] = Object.fromEntries(l.map((e) => [e.id, e])); }, () => {})), netsLoad()]);
   if (routeLeft(me)) return;            // another page was asked for meanwhile
   const engs = Object.fromEntries((eng || []).map((e) => [e.id, e]));
   const side = document.getElementById("hubside");
@@ -303,6 +313,7 @@ export async function viewHub(section, sub) {
   hubSide("machines");
   side.hidden = false;
   if (section === "lab") return viewLabDashboard();
+  if (section === "networks") return viewNetworks(t);
   if (section === "dashboard") return viewDashboard(t, engs);
   if (section === "physical") return viewHardware(t, engs.physical);
   if (section === "docker") return viewContainers(DOCKER_SUBS.some(([k]) => k === sub) ? sub : "", engs.docker);

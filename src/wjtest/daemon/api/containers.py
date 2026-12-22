@@ -35,6 +35,7 @@ class Routes:
         """Its routes on r, in the order they match in."""
         r.get(API + "/counts")(self.counts)
         r.get(API + "/containers")(self.containers)
+        r.get(API + "/docker/networks")(self.networks)
         r.post(API + "/containers/{target}/{action:build|setup|update}")(self.container_action)
         r.delete(API + "/containers/{target}")(self.container_delete)
         r.patch(API + "/containers/{target}")(self.container_settings)
@@ -73,6 +74,15 @@ class Routes:
             out = {k: [] if isinstance(v, list) else {} if isinstance(v, dict) else v for k, v in out.items()}
             out["engine"] = None
         return web.json_response(out)
+
+    async def networks(self, request):
+        """Every network of the engine, with its containers (network/enginenets.py); as with /containers, nothing of
+        a Docker kept to this computer's own user for paired computers."""
+        from ...network import enginenets
+        e = await self.loop_run().run_in_executor(None, util.engine)
+        if not e or caller(request).remote and not self.d.engine_shared("docker"):
+            return web.json_response([])
+        return web.json_response(await self.loop_run().run_in_executor(None, enginenets.listing, e))
 
     async def container_action(self, request):
         from ...catalog import aliases

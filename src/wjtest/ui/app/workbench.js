@@ -45,7 +45,8 @@ export function dialog(title, body, { submit = "OK", wide = false, cls = "", onO
   });
 }
 
-export const field = (label, html, hint = "") => `<label class="fld"><span>${esc(label)}</span>${html}${hint ? `<small class="muted">${hint}</small>` : ""}</label>`;
+// hint: about its current state, under it. tip: what matters once, behind an ⓘ beside the label.
+export const field = (label, html, hint = "", tip = "") => `<label class="fld"><span>${esc(label)}${tip ? ` ${infoTip(tip)}` : ""}</span>${html}${hint ? `<small class="muted">${hint}</small>` : ""}</label>`;
 
 // A machine's hardware (its definition: a preset and parts it sets itself), from each VM's
 // next start. From the machine card, or a VM's page (where it can restart the VM to try it).
@@ -99,8 +100,8 @@ export const HW_PARTS = {
 const HW_FIRMWARE = [["uefi", "UEFI", "current systems"], ["bios", "BIOS", "older systems, MBR disks"],
   ["uefi-secure", "UEFI with Secure Boot", "Windows 11"]];
 // Network access of a machine's VMs (QEMU's restrict=on when blocked: SSH still works).
-const HW_NETWORK = [["on", "Allowed", "the internet and this computer, as usual"],
-  ["off", "Blocked", "no internet, no reaching this computer; wjtest still gets in over SSH. Image builds keep it"]];
+const HW_NETWORK = [["on", "Allowed", "internet and this computer"],
+  ["off", "Blocked", "no internet, no access to this computer; SSH from wjtest only. Image builds are not affected"]];
 async function machineHw(name) {
   const g = (await api("/targets")).vms.find((v) => v.guest === name);
   if (!g?.hw || g.hw.error) throw new Error(g?.hw?.error || `no machine ${name}`);
@@ -109,8 +110,8 @@ async function machineHw(name) {
 // The settings themselves (the VM page's Hardware tab, and the machine card's dialog). `side`:
 // what goes at the right of the preset's row (the tab's Save buttons, pinned there).
 // A macOS machine's sound card (wjtest-vz --sound): virtio sound to the Mac's own output.
-const HW_SOUND = [["off", "None", "as a Mac VM has by default: some apps and videos stall without one"],
-  ["on", "Sound card", "plays through the Mac's own output (not to this page); output only, no microphone. Its VMs may boot instead of resuming a saved state: a minute or two slower"]];
+const HW_SOUND = [["off", "None", "some apps and videos stall without one"],
+  ["on", "Sound card", "plays on the Mac, not in the browser; no microphone. VMs may boot instead of resuming a saved state"]];
 function hwFormHtml(hw, vm, side = "") {
   if (hw.vz) return macHwFormHtml(hw, vm, side);
   const fws = HW_FIRMWARE.filter(([v]) => v !== "uefi-secure" || hw.windows || hw.firmware === "uefi-secure")
@@ -199,9 +200,8 @@ async function saveHardware(name, values, vm, restart) {
 export async function machineAliases(name) {
   let hw;
   try { hw = await machineHw(name); } catch (e) { toast(e.message, true); return; }
-  const f = await dialog(`Aliases of ${name}`, `<div class="fld"><span>Aliases</span>
-      <input name="ialiases" class="text" value="${esc((hw.aliases || []).join(" "))}" placeholder="e.g. work" autocomplete="off">
-      <small class="muted">Space or comma between them. ${infoTip("A nickname means one thing: one given here leaves whatever had it (a Docker target too).")}</small></div>`, { submit: "Save" });
+  const f = await dialog(`Aliases of ${name}`, field("Aliases, separated by spaces", `<input name="ialiases" class="text" value="${esc((hw.aliases || []).join(" "))}" placeholder="work" autocomplete="off">`,
+    "", "An alias that another machine or Docker target has is moved to this one."), { submit: "Save" });
   if (!f) return;
   try {
     const r = await api(`/machines/${encodeURIComponent(name)}`, { method: "PATCH", body: { aliases: (f.ialiases || "").split(/[\s,]+/).filter(Boolean) } });
@@ -215,7 +215,7 @@ export async function machineAppearance(name) {
   try { hw = await machineHw(name); } catch (e) { toast(e.message, true); return; }
   if (hw.console) { toast(`${name} has no desktop (console only)`, true); return; }
   const f = await dialog(`Appearance of ${name}`, `${appearanceFields(hw.theme, hw.background)}
-    <p class="muted">Running VMs take it at once.</p>`, { submit: "Save" });
+    <p class="muted">Applied to running VMs immediately.</p>`, { submit: "Save" });
   if (!f) return;
   const v = { theme: f.aptheme || "", background: f.apsolid ? f.apbg : "picture" };
   try {
@@ -457,41 +457,52 @@ async function showRun(guest, inst, el) {
 
 // The Start dialog's "separate window": as last chosen in this browser (headless at first).
 const startWindow = () => { try { return localStorage.getItem("wjtest.startWindow") === "1"; } catch (_) { return false; } };
-export async function startVm(guest, spec, iso) {
+// net: the network picked at first (Machines › Networks).
+export async function startVm(guest, spec, iso, net = "") {
   const g = (state.targets?.vms || []).find((v) => v.guest === guest) || {};
   const gbDefault = g.mem_mb ? Math.round(g.mem_mb / 1024) : 6;
   // Started from an ISO row: the ISO boots first, on a disk of the machine (its base by default).
   const isoFile = iso && (g.disks || []).find((x) => x.id === `source:${iso}`)?.files?.find((f) => /\.iso$/i.test(f.file))?.file;
   const disks = iso ? (g.disks || []).filter((x) => x.spec && !x.failed && !x.incomplete && !x.missing) : [];
   const diskName = (x) => `${x.kind === "base" ? "base" : x.kind === "setup" ? "setup" : "layer"} ${x.key || x.version}${x.current ? " (current)" : ""}`;
-  const lifeOpt = (v, label, hint, checked) => `<label class="opt"><input type="radio" name="life" value="${v}"${checked ? " checked" : ""}>
-    <span><strong>${label}</strong><br><small class="muted">${hint}</small></span></label>`;
-  const f = await dialog(iso ? `Start a VM from ${isoFile || "its ISO"}` : `Start a VM on ${spec}`, `
-    ${iso ? `<p class="muted">A separate VM that boots <code>${esc(isoFile || iso)}</code> first (the disk after it, and
-      the ISO stays attached while the VM lives). What it writes goes to its own disk; the disk it starts on never changes.</p>
-      ${field("Disk", `<select name="on">${disks.map((x) => `<option value="${esc(x.spec)}"${x.spec === spec ? " selected" : ""}>${esc(diskName(x))}</option>`).join("")}</select>`,
-        "the VM's own disk is made on this one")}`
-    : `<p class="muted">A separate VM on <code>${esc(guest)}</code>'s <code>${esc(spec)}</code> layer. What it writes goes
-      to its own disk; the layer never changes.</p>`}
-    ${field("Name", `<input name="name" placeholder="dbg-…  (left empty: a name is made up)" pattern="[a-z0-9][a-z0-9\\-]{0,31}" autocomplete="off">`,
-      g.instances && !g.instances.some((x) => x.instance === "default") && !state.where
-        ? `<code>default</code> makes it the VM the machine's bare name means (<code>wjtest ssh ${esc(guest)}</code>)` : "")}
+  // The networks that are up here (wjtest network; a group's own has its name): a Linux VM can join one.
+  const nets = !state.where && !iso && g.joins ? await api("/networks", { quiet: true }).then((l) => l.filter((n) => !n.hub), () => []) : [];
+  const lifeOpt = (v, label, tip, checked) => `<label class="opt"><input type="radio" name="life" value="${v}"${checked ? " checked" : ""}>
+    <span>${label} ${tip ? infoTip(tip) : ""}</span></label>`;
+  const f = await dialog(iso ? `Start ${guest} from ${isoFile || "its ISO"}` : `Start ${guest} on ${spec}`, `
+    ${iso ? field("Disk", `<select name="on">${disks.map((x) => `<option value="${esc(x.spec)}"${x.spec === spec ? " selected" : ""}>${esc(diskName(x))}</option>`).join("")}</select>`) : ""}
+    ${field("Name", '<input name="name" placeholder="automatic" pattern="[a-z0-9][a-z0-9\\-]{0,31}" autocomplete="off">')}
     <div class="fld"><span>Lifetime</span><div class="opts">
-      ${lifeOpt("temporary", "Temporary", "like a lease: deleted when released, or after 30 min idle", true)}
-      ${lifeOpt("kept", "Kept", "stays, stopped or running, until discarded", false)}
-      ${lifeOpt("readonly", "Read-only", "keeps nothing: what it writes is gone when it stops", false)}</div></div>
-    ${state.where ? "" : `<label class="opt"><input type="checkbox" name="window"${startWindow() ? " checked" : ""}><span>Open in a separate window on this desktop
-      ${infoTip("<p>Smoother graphics, and sound. Unticked, it's shown here in the browser, where it can be popped out or made full screen.</p>")}</span></label>`}
+      ${lifeOpt("temporary", "Temporary", "Deleted with its disk when released, or when idle for 30 minutes.", true)}
+      ${lifeOpt("kept", "Kept", "", false)}
+      ${lifeOpt("readonly", "Read-only", "Everything written to its disk is lost when it stops.", false)}</div></div>
+    ${state.where ? "" : `<label class="opt"><input type="checkbox" name="window"${startWindow() ? " checked" : ""}><span>Open in a separate window on this desktop</span></label>`}
     ${field("Memory", `<span class="row"><input name="memory" type="number" min="1" max="${Math.floor((state.targets?.capacity_mb || 8192) / 1024)}" value="${gbDefault}"> GiB</span>`)}
-    ${g.netwatch ? `<label class="opt"><input type="checkbox" name="netwatch"><span>Watch its network from boot
-      ${infoTip("<p>Its Network tab then has everything it sent from the start, and keeps watching while it runs, whether or not anyone looks.</p><p>Unticked, watching starts when the tab is first opened.</p>")}</span></label>` : ""}`,
-  { submit: "Start" });
+    ${!g.joins || state.where || iso ? "" : field("Join a network", `<select name="network">
+        <option value="">none</option>${nets.map((n) => `<option value="${esc(n.name)}"${n.name === net ? " selected" : ""}>${esc(n.name)}${
+        n.own ? " (group)" : ""}${n.members.length ? `: ${esc(n.members.slice(0, 4).map((m) => m.name).join(", "))}${n.members.length > 4 ? ", …" : ""}` : ""}</option>`).join("")}
+        <option value="+">New network…</option></select>`)}
+    <div id="netnew" hidden>${field("Network name", '<input name="newnet" pattern="[a-z0-9][a-z0-9\\-]{0,39}" autocomplete="off">', "",
+      "Removed after 8 hours, with the groups on it. The VM continues without it.")}</div>
+    <div id="netas"${net ? "" : " hidden"}>${field("Name on the network", `<input name="as" placeholder="${esc(guest)}" pattern="[a-z0-9][a-z0-9\\-]{0,39}" autocomplete="off">`)}</div>
+    ${g.netwatch ? `<label class="opt"><input type="checkbox" name="netwatch"><span>Watch its network from boot</span></label>` : ""}`,
+  { submit: "Start", onOpen: (dlg) => {
+    const pick = dlg.querySelector("[name=network]");
+    pick?.addEventListener("change", () => {
+      const fresh = pick.value === "+", name = dlg.querySelector("[name=newnet]");
+      dlg.querySelector("#netas").hidden = !pick.value;
+      dlg.querySelector("#netnew").hidden = !fresh;
+      name.required = fresh;
+      if (fresh) name.focus(); else name.value = "";
+    });
+  } });
   if (!f) return;
   if (!state.where) { try { localStorage.setItem("wjtest.startWindow", f.window ? "1" : ""); } catch (_) { /* no storage */ } }
   try {
     const l = await api(`/instances/${encodeURIComponent(guest)}`, { method: "POST",
       body: { on: f.on || spec, name: f.name, life: f.life, display: !state.where && f.window ? "window" : "headless", memory_mb: Math.round(Number(f.memory) * 1024),
-        ...(iso ? { iso } : {}), ...(f.netwatch ? { netwatch: true } : {}) } });
+        ...(iso ? { iso } : {}), ...(f.netwatch ? { netwatch: true } : {}),
+        ...(f.network === "+" ? { network: f.newnet, new_network: true, as: f.as } : f.network ? { network: f.network, as: f.as } : {}) } });
     toast(`${l.ref}: ${l.state}${l.position ? ` (#${l.position} in the queue)` : ""}`);
     const [gg, ii] = l.ref.split("/");
     location.hash = link(`running/vm/${gg}/${ii}`);
@@ -501,14 +512,11 @@ export async function startVm(guest, spec, iso) {
 export async function saveLayer(d, checkpoint) {
   const ref = `${d.guest}/${d.inst}`;
   const f = await dialog(checkpoint ? `Checkpoint the disk of ${ref}` : `Save ${ref} as a layer`, `
-    ${checkpoint ? `<p class="muted" style="margin-bottom:6px">Its disk as it is now becomes a saved layer; the VM carries on, on top of it.
-      The guest's file systems are frozen for a moment while it's taken.</p>
-      <p class="anote dsknote"><strong>Only the disk is saved, not memory.</strong> A VM started on this layer boots fresh, like a computer
-      switched on: running programs, unsaved work and anything that lives only in memory aren't in it (a live CD's whole session is).</p>`
-    : `<p class="muted">${d.running ? "The VM shuts down cleanly, and its disk becomes a saved layer that other VMs can start on."
-      : "Its disk becomes a saved layer that other VMs can start on."}</p>`}
-    ${field("Name", '<input name="name" required pattern="[a-z0-9][a-z0-9_.\\-]{0,80}" placeholder="login-fix" autocomplete="off">', "lowercase letters, digits, . _ -")}
-    ${field("Note", '<input name="note" placeholder="what is in it" autocomplete="off">')}
+    ${checkpoint ? `<p class="muted">Disk only, not memory ${warnTip("Running programs and unsaved work are not in the layer. A VM started on it boots from the disk.")}</p>`
+      : d.running ? '<p class="muted">The VM is shut down first.</p>' : ""}
+    ${field("Name", '<input name="name" required pattern="[a-z0-9][a-z0-9_.\\-]{0,80}" placeholder="login-fix" title="Lowercase letters, digits, . _ and -" autocomplete="off">', "",
+      checkpoint ? "Its file systems are frozen briefly while the disk is saved." : "")}
+    ${field("Note", '<input name="note" placeholder="optional" autocomplete="off">')}
     ${checkpoint ? "" : `<label class="opt"><input type="checkbox" name="cont" checked><span>Start it again on the new layer</span></label>`}`,
   { submit: checkpoint ? "Checkpoint disk" : "Save" });
   if (!f) return;
@@ -602,13 +610,13 @@ export async function diskDetail(guest, id, tab = "") {
     </tbody></table>`;
 
   // Looking inside it (libguestfs) and exporting it; a VM's disk only while it is stopped.
-  const files = !n.path ? '<p class="muted">No file yet: it is made when the VM first starts.</p>'
-    : vm && vm.running ? '<p class="muted">Files, diffs and export: stop the VM first (or checkpoint it and look at the checkpoint).</p>'
+  const files = !n.path ? '<p class="muted">No file until the VM first starts.</p>'
+    : vm && vm.running ? '<p class="muted">Not available while the VM is running.</p>'
       : `<div class="dtools">
-        <div class="dtool"><button type="button" data-tool="browse">Browse files</button><span class="muted">its files, read-only, without starting it</span></div>
-        ${chain.length ? `<div class="dtool"><button type="button" data-tool="diff">Diff with parent</button><span class="muted">what it changed on ${esc(name(chain[0]))}</span></div>` : ""}
+        <div class="dtool"><button type="button" data-tool="browse">Browse files</button></div>
+        ${chain.length ? `<div class="dtool"><button type="button" data-tool="diff">Diff with parent</button><span class="muted">${esc(name(chain[0]))}</span></div>` : ""}
         ${others.length ? `<div class="dtool"><button type="button" data-tool="compare">Compare with</button><select data-tool-other>${others.map((m) => `<option value="${esc(m.id)}">${esc(name(m))}</option>`).join("")}</select></div>` : ""}
-        <div class="dtool"><button type="button" data-tool="export">Export…</button><span class="muted">as one disk file (qcow2, raw, VMDK, VHDX…), with what it stands on</span></div></div>`;
+        <div class="dtool"><button type="button" data-tool="export">Export…</button></div></div>`;
 
   // Its own settings, each against what it would be without (the disks under it, else the machine).
   let settings = "";
@@ -617,25 +625,25 @@ export async function diskDetail(guest, id, tab = "") {
     const net = "network" in own ? (own.network ? "on" : "off") : "inherit";
     const inh = `${onOff(st.inherited.network)}, from ${fromName(st.from?.network)}`;
     settings = `<div class="dset">
-      ${st.renamable ? field("Name", `<input name="dname" value="${esc(n.key)}" required pattern="[a-z0-9][a-z0-9_.\\-]{0,80}" autocomplete="off">`,
-        "what VMs and scripts start on it by (lowercase letters, digits, . _ -); the VMs and layers on it follow a new one")
-        : `<div class="fld"><span>Name</span><div><code>${esc(n.spec || name(n))}</code></div><small class="muted">${n.kind === "project" ? "a project layer's: from its project and what it builds" : "wjtest's version name"}: give it a label instead</small></div>`}
-      ${field("Label", `<input name="dlabel" value="${esc(own.label || "")}" maxlength="80" placeholder="${esc(name(n))}" autocomplete="off">`, "shown beside its name here and on the Machines page")}
+      ${st.renamable ? field("Name", `<input name="dname" value="${esc(n.key)}" required pattern="[a-z0-9][a-z0-9_.\\-]{0,80}" title="Lowercase letters, digits, . _ and -" autocomplete="off">`)
+        : `<div class="fld"><span>Name</span><div><code>${esc(n.spec || name(n))}</code></div></div>`}
+      ${field("Label", `<input name="dlabel" value="${esc(own.label || "")}" maxlength="80" placeholder="${esc(name(n))}" autocomplete="off">`)}
       <div class="fld"><span>Network</span><div class="seg" id="dnet">${[["inherit", `Inherit (${onOff(st.inherited.network)})`], ["on", "On"], ["off", "Off"]].map(([v, l]) =>
         `<label><input type="radio" name="dnet" value="${v}"${v === net ? " checked" : ""}>${esc(l)}</label>`).join("")}</div>
-        <small class="muted">Inherited: ${esc(inh)}. ${infoTip("For the VMs started on it and on what's saved on it, unless one of those says otherwise. Off: they reach neither this computer nor the network, only SSH.")}</small></div>
+        <small class="muted">Inherited: ${esc(inh)}. ${infoTip("Applies to VMs on this disk and on the layers above it, unless one of those has its own setting. Off: only SSH from wjtest reaches them.")}</small></div>
       ${n.kind === "saved" ? `${field("Note", `<input name="dnote" value="${esc(n.note || "")}" maxlength="500" autocomplete="off">`)}
-        ${field("Expires", `<input name="dexpires" type="date" value="${esc(n.expires || "")}">`, "after this date, Remove unused images deletes it if nothing uses it; empty: never")}` : ""}
-      </div><div class="dfoot"><span class="muted">Changes apply from each VM's next start.</span><div class="spacer"></div><button type="button" class="primary" data-dsave="1">Save settings</button></div>`;
+        ${field("Expires", `<input name="dexpires" type="date" value="${esc(n.expires || "")}">`, "",
+          "After this date, Remove unused images deletes the layer if nothing uses it.")}` : ""}
+      </div><div class="dfoot"><span class="muted">Applied at each VM's next start.</span><div class="spacer"></div><button type="button" class="primary" data-dsave="1">Save settings</button></div>`;
   } else if (st.in_force) {
     settings = `<table class="kv"><tbody><tr><th>Network</th><td>${onOff(st.in_force.network)} <span class="muted">· from ${esc(fromName(st.from?.network))}</span></td></tr></tbody></table>
-      <p class="muted">Set on ${chain.length ? go(chain[0]) : "the layer it stands on"}. ${infoTip("A VM takes its settings from the disks it stands on, else from its machine (its menu: Hardware…).")}</p>`;
+      <p class="muted">Set on ${chain.length ? go(chain[0]) : "the layer it stands on"}.</p>`;
   }
 
   const rec = x.record ? `<details><summary>Record</summary><pre class="log">${esc(JSON.stringify(x.record, null, 2))}</pre></details>` : "";
   const log = x.log_tail ? `<div class="muted asmall dlogname" title="${esc(x.log)}">${esc(x.log)}, the end</div><pre class="log dlog">${esc(x.log_tail)}</pre>` : "";
   const tabs = [["overview", "Overview", overview], ["files", "Files", files], settings ? ["settings", "Settings", settings] : null,
-    x.packages || x.record?.tools ? ["packages", "Packages", layerContents(x.record) + (x.packages ? packagesHtml(x.packages).replace("<details>", x.record?.tools ? "<details>" : "<details open>").replace("<summary>Packages ", `<summary>${x.record?.tools ? "What its installers put in" : "Packages"} `) : "")] : null,
+    x.packages || x.record?.tools ? ["packages", "Packages", layerContents(x.record) + (x.packages ? packagesHtml(x.packages).replace("<details>", x.record?.tools ? "<details>" : "<details open>").replace("<summary>Packages ", `<summary>${x.record?.tools ? "Installed by its installers" : "Packages"} `) : "")] : null,
     log || rec ? ["log", "Log", `${log || '<p class="muted">No console log.</p>'}${rec}`] : null].filter(Boolean);
   const title = `${guest}: ${name(n)}`;
   // What it is at a glance, above the tabs: its kind, label, state and size.

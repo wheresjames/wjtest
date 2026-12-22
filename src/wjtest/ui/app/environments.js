@@ -364,7 +364,7 @@ function envEditNew({ list, catalog, places }, copyOf) {
 }
 async function envRename(x, list) {
   const f = await dialog(`Rename ${x.name}`, field("Name", `<input name="n" class="text mono" value="${esc(x.name)}" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" required autocomplete="off" spellcheck="false">`,
-    "where it's put, it's built again under this name next time"), { submit: "Rename" });
+    "", "It is rebuilt under the new name at its next use on each machine."), { submit: "Rename" });
   if (!f || f.n.trim() === x.name) return;
   const to = f.n.trim();
   if (list.some((y) => y.name === to)) throw new Error(`The name ${to} is already taken. Choose another name.`);
@@ -395,14 +395,12 @@ export async function envDialog(x, { list, catalog, places }) {
   const al = await api("/aliases").catch(() => ({}));
   const taken = new Set([...Object.keys(al.aliases || {}), ...Object.keys(al.layers || {}), ...list.map((y) => y.name)]);
   const ps = newToolPicker(() => {});
-  const f = await dialog(`Edit ${x.name}`, `${field("Environment", `<input name="n" class="text" value="${esc(x.name)}" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" required autocomplete="off">`,
-    "say what's in it, such as git-python")}
+  const f = await dialog(`Edit ${x.name}`, `${field("Environment", `<input name="n" class="text" value="${esc(x.name)}" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" required autocomplete="off">`)}
 ${field("Built on", `<input name="base" class="text" list="envbases" value="${esc(x.base || "")}" autocomplete="off" spellcheck="false"
-        pattern="(tool:)?[a-z0-9][a-z0-9_\\-]{0,47}(=[^\\s+@\\/=]+)?([+@](tool:)?[a-z0-9][a-z0-9_\\-]{0,47}(=[^\\s+@\\/=]+)?)*" placeholder="nothing: the machine's own setup">
+        pattern="(tool:)?[a-z0-9][a-z0-9_\\-]{0,47}(=[^\\s+@\\/=]+)?([+@](tool:)?[a-z0-9][a-z0-9_\\-]{0,47}(=[^\\s+@\\/=]+)?)*" placeholder="none">
       <datalist id="envbases">${list.filter((y) => y.name !== x.name).map((y) => `<option value="${esc(y.name)}">`).join("")}</datalist>`,
-    "another environment its layer goes on, whose tools are there already: <span class=\"mono\">a</span>, <span class=\"mono\">a+b</span> (merged), <span class=\"mono\">a@b</span> (a on b) or <span class=\"mono\">a+cmake=3.31.*</span> (a with that version of a tool)")}
-<div class="envpick"></div>
-      <p class="muted">The next time it's used, a layer with these tools is built.</p>`, { submit: "Save", wide: true, cls: "envdlg", onOpen: async (dlg) => {
+    "", "<p><code>a+b</code>: a and b merged</p><p><code>a@b</code>: a on top of b</p><p><code>a+cmake=3.31.*</code>: a with that version of a tool</p>")}
+<div class="envpick"></div>`, { submit: "Save", wide: true, cls: "envdlg", onOpen: async (dlg) => {
     const box = dlg.querySelector(".envpick");
     const ok = dlg.querySelector("[type=submit], button.primary");
     // What can't be had together, or where it is already: said at once, and it can't be saved.

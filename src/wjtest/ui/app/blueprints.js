@@ -189,8 +189,8 @@ async function bpClick(ev) {
   const d = b.dataset;
   if (d.bplayer || d.bpcopy) {
     const from = d.bplayer || d.bpcopy;
-    const f = await dialog(d.bplayer ? `A layer on ${from}` : `Copy ${from}`, `${field("Name", `<input name="n" class="text" value="${esc(from)}-custom" pattern="[a-z0-9][a-z0-9.\\-]{0,47}" required autocomplete="off">`)}
-      <p class="muted" style="margin:0">${d.bplayer ? `Only the changes are stored in it; everything else follows ${esc(from)}, including its updates.` : `All of ${esc(from)}'s values and files, as a custom blueprint: ${esc(from)}'s later changes don't reach it.`}</p>`, { submit: d.bplayer ? "Make the layer" : "Copy" });
+    const f = await dialog(d.bplayer ? `A layer on ${from}` : `Copy ${from}`, `${field("Name", `<input name="n" class="text" value="${esc(from)}-custom" pattern="[a-z0-9][a-z0-9.\\-]{0,47}" required autocomplete="off">`,
+      "", d.bplayer ? "" : `Later changes to ${esc(from)} do not reach the copy.`)}`, { submit: d.bplayer ? "Create" : "Copy" });
     if (!f) return;
     try {
       await api(`/blueprints/${encodeURIComponent(from)}/copy`, { method: "POST", body: { to: f.n.trim(), layer: !!d.bplayer } });
@@ -201,9 +201,7 @@ async function bpClick(ev) {
   if (d.bpverify) {
     const desks = (d.desktops || "").split(" ").filter(Boolean);
     const f = await dialog(`Verify ${d.bpverify}`, `<p class="muted" style="margin:0">${d.kind === "container"
-        ? `Builds ${esc(d.bpverify)}'s images, then runs wjtest's guest checks in a session of it.`
-        : "Builds a throwaway machine from it, runs wjtest's guest checks on it, and throws it away. A machine build takes 20–60 minutes."}
-      The result is kept on this node.</p>
+        ? "Builds its images and runs the guest checks." : "Builds a temporary machine and runs the guest checks: 20–60 minutes per build."}</p>
       ${d.kind !== "container" && desks.length > 1 ? field("Desktop", `<select name="desktop"><option value="">each of them (${desks.length} builds)</option>${desks.map((x) => `<option>${esc(x)}</option>`).join("")}</select>`) : ""}`, { submit: "Verify" });
     if (!f) return;
     try {
@@ -517,12 +515,15 @@ async function bpPageClick(ev, bp, tx) {
   }
   if (d.bpnew) {
     const f = await dialog("Add a file", `${field("Path", `<select name="p">
-        <option value="hooks/before-desktop.sh">hooks/before-desktop.sh: after the repositories, before the desktop's packages</option>
-        <option value="hooks/after-base.sh">hooks/after-base.sh: at the end of the base</option>
-        <option value="hooks/after-setup.sh">hooks/after-setup.sh: after wjtest's setup (the setup layer)</option>
-        ${bp.kind === "container" ? '<option value="Dockerfile">Dockerfile: replaces the generated one (not recommended)</option>' : '<option value="base.sh">base.sh: replaces wjtest\'s base script (not recommended)</option><option value="user-data.yaml">user-data.yaml: replaces the generated cloud-init (rarely wanted)</option>'}
-        <option value="README.md">README.md: what it is, what works</option><option value="files/">files/…: a file for the scripts (name it below)</option></select>`)}
-      ${field("Name under files/", '<input name="fname" class="text" placeholder="e.g. proxy.conf" autocomplete="off">', "only for files/")}`, { submit: "Add" });
+        <option value="hooks/before-desktop.sh">hooks/before-desktop.sh: before the desktop's packages</option>
+        <option value="hooks/after-base.sh">hooks/after-base.sh: end of the base</option>
+        <option value="hooks/after-setup.sh">hooks/after-setup.sh: end of the setup</option>
+        ${bp.kind === "container" ? '<option value="Dockerfile">Dockerfile: replaces the generated one</option>' : '<option value="base.sh">base.sh: replaces the generated one</option><option value="user-data.yaml">user-data.yaml: replaces the generated one</option>'}
+        <option value="README.md">README.md</option><option value="files/">files/…</option></select>`)}
+      <div data-fname hidden>${field("Name under files/", '<input name="fname" class="text" placeholder="proxy.conf" autocomplete="off">')}</div>`, { submit: "Add", onOpen: (dlg) => {
+      const pick = dlg.querySelector("[name=p]"), name = dlg.querySelector("[name=fname]");
+      pick.addEventListener("change", () => { name.required = pick.value === "files/"; dlg.querySelector("[data-fname]").hidden = !name.required; });
+    } });
     if (!f) return;
     const rel = f.p === "files/" ? `files/${f.fname.trim()}` : f.p;
     if (rel === "files/") return;

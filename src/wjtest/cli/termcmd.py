@@ -2,6 +2,7 @@
 with --copy, copied in; with --no-map, neither: the shell in the home folder there).
 
     wjtest term --on <target|image:ref> [--keep] [--desktop] [--copy|--map|--no-map] [--root] [--shell S] [-- command...]
+    wjtest term --on <target|image:ref|machine> --network <network> [--as <name>]   on a network (wjtest network)
     wjtest term --on <machine|env@vm:machine|alias> [--copy|--map|--no-map] [--keep] [--x11] [--shell S] [-- command...]
 
 The folder goes along by default for a person; an AI agent's terminal brings it only when the
@@ -107,6 +108,8 @@ def parse(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
                         "or another computer itself: a node (pi, or node:pi)")
     p.add_argument("--keep", action="store_true", help="leave the container for next time (the same folder comes back to it); "
                                                        "a VM: leave it running")
+    p.add_argument("--network", metavar="NAME", help="a container, or a Linux VM: on this network, with the groups on it (wjtest network)")
+    p.add_argument("--as", dest="as_name", metavar="NAME", help="its name on the network (default: the image's or the machine's)")
     p.add_argument("--desktop", action="store_true", help="run the target's desktop too (its screen on the Docker page)")
     p.add_argument("--copy", action="store_true", help="work on a copy of this folder, not the folder itself")
     p.add_argument("--map", nargs="?", const="", metavar="HOW",
@@ -122,6 +125,10 @@ def parse(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     a = p.parse_args(argv)
     if a.map not in (None, "", *MAC_MAPS):
         p.error(f"--map {a.map}: a macOS VM's way is nfs, webdav or sync (--map alone: the default way)")
+    if a.as_name and not a.network:
+        p.error("--as: its name on a network (--network)")
+    if a.network and a.keep and not is_vm(a.on):
+        p.error("--network: a terminal on a network ends with its last shell, so it can't be kept (--keep); a group stays: wjtest group up")
     return a, cmd
 
 
@@ -256,6 +263,8 @@ def run(argv: list[str]) -> int:
     a, cmd = parse(argv)
     if a.x11 and not is_vm(a.on):
         ui.die(f"--x11: for a Linux VM, and {a.on} isn't one here (a machine by that name: vm:{a.on})", code=ui.USAGE)
+    if a.network and (a.on.endswith("@host") or host_node(a.on)):
+        ui.die(f"--network: for a container or a VM, and {a.on} is neither (an image: --on image:<ref>)", code=ui.USAGE)
     if a.on.endswith("@host") and a.on != "@host":
         return run_hostenv(a, cmd)
     node = host_node(a.on)
@@ -268,6 +277,9 @@ def run(argv: list[str]) -> int:
         from .. import config
         from ..sharing import nodes
         node = nodes.split(own[0], config.Layout())[0]
+        if a.network and node:
+            ui.die(f"--network: {own[0]} is kept on another computer, and a VM there joins a network when it is leased for it: "
+                   f"wjtest term --on {node}/<machine> --network {a.network}", code=ui.USAGE)
         return run_own_remote(a, cmd, node, *own) if node else run_own(a, cmd, *own)
     e = util.need_engine()
     target, image = resolve(e, a.on)
@@ -282,6 +294,13 @@ def run(argv: list[str]) -> int:
     folder = Path.cwd().resolve()
     inside = HOME if mode == "none" else f"/work/{folder.name or 'root'}" if hostos.WINDOWS or mode == "copy" else str(folder)
     name = container_name(target, image, folder, bare=mode == "none")
+    net = None
+    if a.network:
+        # One of the network's own: another network, or this one made again, has another.
+        from .. import config
+        from ..run import networks
+        net = networks.to_join(config.Layout(), a.network)
+        name += "-" + hashlib.sha256(f"{net.rec['id']}\0{a.as_name or ''}".encode()).hexdigest()[:6]
     st = state(e, name)
     made = False
     if st and st != "running":
@@ -300,13 +319,26 @@ def run(argv: list[str]) -> int:
         args = [e, "run", "-d", "--init", "--name", name, "--hostname", host_name(target, image),
                 "--label", LABEL, "--label", f"wjtest.term.dir={folder}",
                 "--shm-size=512m", *([] if a.keep else ["--rm"]), *user, *mount, "-e", f"HOME={HOME}",
-                *cp.network_args(target), *cp.appearance_args(target), *run_it]
+                *cp.appearance_args(target), *run_it]
         from .. import agents, config
         if agents.current():
             agents.check_container(config.Layout(), agents.current(), e)
+        seat = networks.Seat(config.Layout(), a.network, "terminal", name, a.as_name or "", host_name(target, image),
+                             not target or cp.network_allowed(target)) if net else None
+        args[2:2] = seat.args() if seat else cp.network_args(target)
         r = subprocess.run(args, capture_output=True, text=True, env={**os.environ, cp.VNC_PASSWORD: cp.vnc_password()})
         if r.returncode != 0:
+            if seat:
+                seat.leave()
             ui.die(f"could not start a container from {image}: {r.stderr.strip()[-500:]}")
+        if seat:
+            try:
+                seat.arrived()
+            except BaseException:
+                subprocess.run([e, "rm", "-f", name], capture_output=True)
+                seat.leave()
+                raise
+            ui.log(f"on the network {a.network} as {seat.name}")
         made = True
         agents.made_container(config.Layout(), agents.current(), name, r.stdout.strip())
         ex = ["exec", "-u", "0:0", name, "sh", "-c"]
@@ -332,9 +364,21 @@ def run(argv: list[str]) -> int:
     ui.emit({"container": name, "kept": bool(a.keep), "desktop": bool(a.desktop), "folder": inside})
     rc = _shell(e, name, inside, a, cmd)
     # It goes with the last terminal, unless kept (or it was kept before: --keep made it).
-    if not a.keep and state(e, name) == "running" and not sessions(e, name) and _was_made_unkept(e, name):
+    if not a.keep and state(e, name) == "running" and _alone(e, name) and _was_made_unkept(e, name):
         subprocess.run([e, "rm", "-f", name], capture_output=True)
+        if net:
+            with contextlib.suppress(ui.Fatal):           # the network may have gone before it
+                net.tidy()
     return rc
+
+
+def _alone(e: str, name: str) -> bool:
+    """No other terminal is in it. The engine lists a shell that has just ended for a moment more."""
+    for _ in range(10):
+        if not sessions(e, name):
+            return True
+        time.sleep(0.1)
+    return False
 
 
 def _was_made_unkept(e: str, name: str) -> bool:
@@ -604,6 +648,7 @@ def run_vm(a, cmd: list[str]) -> int:
     # The machine or environment as it is: the folder's project layer isn't built (what its
     # prepare script needs may be another environment's); the shell is the place to run it.
     rc, ref, lease, at = clientcmds.lease_vm(c, layout, a.on.removeprefix("vm:"), no_prepare=True,
+                                             **({"network": a.network, "as_name": a.as_name} if a.network else {}),
                                              **({"share": str(folder), "share_rw": True} if how == "virtiofs" else {}))
 
     def release() -> None:
@@ -766,7 +811,10 @@ def run_own(a, cmd: list[str], ref: str, named) -> int:
                         f"a VM on the new one: wjtest vm discard {ref}, then this again")
     vm = VM(g, layout)
     drive = ""
+    from ..run import netvm
     if vm.running():
+        if a.network and not netvm.joined(layout, ref, a.network):
+            ui.die(f"{ref} is running: a VM joins a network when it starts (wjtest vm down {ref} first)")
         if how == "virtiofs" and (g.instance_meta().get("share") or "") != str(folder):
             # Its W: is the folder it started with (virtiofs, given at its start): this one over SSH.
             how, drive = "ssh", "X:"
@@ -774,7 +822,8 @@ def run_own(a, cmd: list[str], ref: str, named) -> int:
             ui.log(f"{ref} is running{f' with {was} as W:' if was else ''}: this folder goes in over SSH, as X:")
     else:
         argv = ["vm", "up", ref, "--keep", *(["--layer", key] if key else []),
-                *(["--share", str(folder), "--share-rw"] if how == "virtiofs" else [])]
+                *(["--share", str(folder), "--share-rw"] if how == "virtiofs" else []),
+                *(["--network", a.network, *(["--as", a.as_name] if a.as_name else [])] if a.network else [])]
         why = guests.stop_note(g.instance_meta()) if made else ""
         ui.log(f"{ref}: {'starting it' if made else 'making it' + (f' on {named.env}' if named else '')} (persistent)"
                + (f"; it {why}" if why else ""))

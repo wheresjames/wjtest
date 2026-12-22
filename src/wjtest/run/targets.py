@@ -575,6 +575,7 @@ class Container(Target):
             self.hold_path = f"/containers/{t}/hold"
         self.cname = ""
         self.image = ""
+        self.seat = None                       # its place on a network (--network)
 
     def describe(self) -> dict:
         r = getattr(self, "resolved", None)
@@ -616,14 +617,21 @@ class Container(Target):
         ctx.sink.note("environment: image")
         self.image = envmod.ensure_image(self.e, self.base, f"wjtest-{self.target}" if self.target else "wjtest-run", ctx.name,
                                          ctx.packages, ctx.setup, self.uid, self.gid, log, self.name,
-                                         files=ctx.setup_files, sudo=ctx.sudo)
+                                         files=ctx.setup_files, sudo=ctx.sudo, use=getattr(ctx, "use", f"run {ctx.name}"))
         self.work = f"/src/{ctx.source.name}"
         self.cname = f"wjtest-run-{ctx.rid.removeprefix('r-')}-{envmod.slug(self.target or self.base)}"[:63]
         args = [self.e, "run", "-d", "--init", "--name", self.cname, "--label", f"wjtest.run={ctx.rid}",
                 "--shm-size=512m", "--entrypoint", "sleep"]
         if self.e == "podman":
             args.append("--userns=keep-id")
-        if ctx.offline or (self.target and not cp.network_allowed(self.target)):
+        allowed = not self.target or cp.network_allowed(self.target)
+        if ctx.network:
+            from .networks import Seat
+            self.seat = Seat(config.Layout(), ctx.network, "run", self.cname, ctx.as_name or "", self.target or self.base.split("/")[-1],
+                             allowed)
+            args += self.seat.args()
+            ctx.sink.note(f"on the network {ctx.network} as {self.seat.name}")
+        elif ctx.offline or not allowed:
             args += ["--network", "none"]           # --offline, or the target's network setting
         if ctx.mount and ctx.source.root:
             args += ["-v", f"{ctx.source.root}:{self.work}"]
@@ -632,7 +640,11 @@ class Container(Target):
             args += ["-v", f"{vol}:/cache"]
         r = subprocess.run([*args, self.image, "infinity"], capture_output=True, text=True)
         if r.returncode != 0:
+            if self.seat:
+                self.seat.leave()
             ui.die(f"could not start a container from {self.image}: {r.stderr.strip()}")
+        if self.seat:
+            self.seat.arrived()
         self._exec(["sh", "-c", f"mkdir -p {_q(self.work)} /out /cache /home/runner && "
                                 f"chown {self.uid}:{self.gid} {_q(self.work)} /out /cache /home/runner"])
         if ctx.source.root and not ctx.mount:
@@ -730,6 +742,8 @@ class Container(Target):
             subprocess.run([self.e, "stop", "-t", "5", self.cname], capture_output=True)
             return {"kind": "container", "name": self.cname, "expires": time.time() + ctx.keep_s}
         subprocess.run([self.e, "rm", "-f", self.cname], capture_output=True)
+        if self.seat:
+            self.seat.leave()
         return None
 
 
@@ -881,15 +895,12 @@ class VM(Target):
                     if self.key:
                         ctx.sink.note(f"layer {self.key}")
             ctx.sink.note(f"lease: {self.machine}")
+            from . import netvm
             try:
-                self.lease = self.c.request("POST", f"{self.at}/leases", {"target": f"qemu:{self.machine}",
-                                                                           "env": dict(os.environ),
-                                                                           "layer": self.key or "",
-                                                                           **({"memory_mb": self.memory_mb}
-                                                                              if self.memory_mb else {}),
-                                                                           # Ended by wjtestd should this run die
-                                                                           # holding it (killed: no release of ours).
-                                                                           "ends_with_hold": True})
+                # ends_with_hold: ended by wjtestd should this run die holding it (killed: no release of ours).
+                self.lease = netvm.lease(self.c, self.layout, self.node, {
+                    "target": f"qemu:{self.machine}", "env": dict(os.environ), "layer": self.key or "",
+                    **({"memory_mb": self.memory_mb} if self.memory_mb else {}), "ends_with_hold": True}, ctx.network, ctx.as_name)
             except DaemonError as e:
                 ui.die(e.args[0])
             self.ref = f"{self.node}/{self.lease['ref']}" if self.node else self.lease["ref"]

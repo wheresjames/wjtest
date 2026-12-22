@@ -101,7 +101,7 @@ are kept shut:
 | Lease, watch read-only, see who holds what | computers with test |
 | Hold, SSH relay, input, save as layer | the lease's holder only |
 | Stop, reset, release, extend | the holder, and computers with control |
-| Images, machines, layers' deletion, containers, parts of groups, generic jobs, storage, pairings, stopping the daemon | computers with control |
+| Images, machines, layers' deletion, containers, parts of groups and networks, generic jobs, storage, pairings, stopping the daemon | computers with control |
 
 - Test and control are switches the node sets for each paired computer, at any time (control
   includes test). The node's own user (its UI, its Unix socket) may do everything.
@@ -109,6 +109,8 @@ are kept shut:
 - Other computers' environments are ignored: their VMs get no window or sound on the node.
 - A node's own list of nodes isn't offered on the network, so access never chains.
 - A node's physical machines are for its own users only.
+- A computer with control can lease a VM onto its own [network](networks.md#vms-on-other-computers), never onto
+  one of the node's or of another computer's. Commands sent through a network's part reach only the VMs on it.
 - A pinned terminal of a VM or container shows to everyone who may open one there, with what was
   typed and printed in it. An AI agent is given only those it opened.
 - A shell on the node itself (the UI's Terminal tab, `GET /host/terminal`) is for computers

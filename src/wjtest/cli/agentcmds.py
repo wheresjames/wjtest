@@ -233,7 +233,7 @@ def running(layout: config.Layout, agent: str = "") -> list[dict]:
     from . import background
     from .. import util
     from ..client import Client
-    from ..run import groups
+    from ..run import groups, networks
     c = Client(layout).ensure()
 
     def theirs(a: str) -> bool:
@@ -256,6 +256,8 @@ def running(layout: config.Layout, agent: str = "") -> list[dict]:
             out.append({"what": "Android device" if device else "VM", "agent": a, "lease": x["id"],
                         "name": f"host/{serial}" if device and serial else x["ref"]})
     out += [{"what": "group", "name": r["name"], "agent": r["agent"]} for r in groups.records(layout) if theirs(r.get("agent") or "")]
+    out += [{"what": "network", "name": r["name"], "agent": r["agent"]} for r in networks.records(layout)
+            if theirs(r.get("agent") or "") and not r["own"]]
     e = util.engine()
     out += [{"what": "container", "name": x["name"], "agent": x["agent"]} for x in (agents.live_containers(layout, e, agent) if e else [])
             if not x["name"].startswith("wjtest-group-")]
@@ -267,17 +269,17 @@ def cleanup(layout: config.Layout, agent: str, me: str) -> int:
 
     from . import background
     from ..client import Client, DaemonError
-    from ..run import groups
+    from ..run import groups, networks
     if me and agent and agent != me:
         raise agents.refuse(me, "others", f"ending what {agent} has running")
     agent = me or agent
     c, done, bad = Client(layout).ensure(), [], []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for _ in range(2):                     # ending one thing can leave another: what a stopped run kept
         for x in running(layout, agent):
-            if x["name"] in seen:
+            if (x["what"], x["name"]) in seen:
                 continue
-            seen.add(x["name"])
+            seen.add((x["what"], x["name"]))
             try:
                 if x["what"] == "background command":
                     background.cancel(layout, x["name"])
@@ -287,6 +289,8 @@ def cleanup(layout: config.Layout, agent: str, me: str) -> int:
                     c.request("POST", f"/runs/{x['name']}/discard", timeout=120)
                 elif x["what"] == "group":
                     groups.find(layout, x["name"]).down()
+                elif x["what"] == "network":
+                    networks.find(layout, x["name"]).down()
                 elif x["what"] in ("VM", "Android device"):
                     c.request("DELETE", f"/leases/{x['lease']}", timeout=120)
                 else:

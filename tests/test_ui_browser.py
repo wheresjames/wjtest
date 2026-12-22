@@ -138,6 +138,12 @@ class Device:
         app.router.add_get("/api/v1/instances/m/a/ports/listening", self.answer([
             {"port": 22, "program": "sshd", "system": True}, {"port": 9876, "program": "rerun", "system": False}, {"port": 3000, "program": "node", "system": False}]))
         app.router.add_route("*", "/api/v1/instances/m/a/ports{rest:.*}", self.port_change)
+        app.router.add_get("/api/v1/networks", self.answer_with(lambda: self.networks))
+        app.router.add_get("/api/v1/docker/networks", self.answer_with(lambda: self.engine_nets))
+        app.router.add_get("/api/v1/networks/{name}", self.network_state)
+        app.router.add_patch("/api/v1/networks/{name}", self.network_fault)
+        app.router.add_delete("/api/v1/networks/{name}", self.network_down)
+        app.router.add_post("/api/v1/instances/deb", self.start_vm)
         app.router.add_get("/api/v1/envs", self.answer_with(lambda: self.envs))
         app.router.add_get("/api/v1/toolsets", self.answer(TOOLSETS))
         app.router.add_get("/api/v1/toolsets/own", self.answer([]))
@@ -156,6 +162,48 @@ class Device:
         app.router.add_post("/api/v1/containers/tools", self.env_asked)
         app.router.add_static("/ui/", UI)
         return app
+
+    networks = [{"name": "web", "hub": "", "own": True, "internal": False,
+                 "members": [{"name": f"web{n}", "kind": "group", "at": "local", "group": "web", "on": ""} for n in (1, 2)]},
+                {"name": "shop", "hub": "", "own": False, "internal": True, "members": []},
+                {"name": "lan", "hub": "alice", "own": False, "internal": False,
+                 "members": [{"name": "far", "kind": "vm", "at": "local", "group": "", "on": "deb/far"}]}]
+
+    # The network shop's state, and the faults asked for: (network, step).
+    shop = {"network": "shop", "own": False, "range": "10.5.0.0/20", "internal": True, "folder": "", "expires": time.time() + 7200, "error": "",
+            "split": [], "links": {"local": {"up": True, "lost": 0, "why": ""}, "lab1": {"up": False, "lost": 1, "why": "no answer"}},
+            "members": [{"name": n, "kind": k, "group": g, "test": n == "check", "state": s, "ip": ip, "computer": at, "faults": f, "on": on}
+                        for n, k, g, s, ip, at, f, on in (
+                            ("db", "node", "db", "running", "10.5.1.10", "local", "", "wjtest-group-db-node1"),
+                            ("check", "node", "db", "running", "10.5.1.11", "local", "", ""),
+                            ("client", "terminal", "", "running", "10.5.1.12", "local", "delay=200ms", "wjtest-term-1"),
+                            ("desk", "vm", "", "running", "10.5.2.10", "lab1", "netdown", "deb/l-1"))]}
+    faults_asked: list[tuple] = []
+
+    engine_nets: list[dict] = []
+
+    async def network_state(self, r):
+        if r.match_info["name"] != "shop":
+            raise web.HTTPConflict(text="network web is being changed by another command")
+        return web.json_response(self.shop)
+
+    networks_removed: list = []
+
+    async def network_down(self, r):
+        self.networks_removed = [*self.networks_removed, r.match_info["name"]]
+        self.networks = [n for n in self.networks if n["name"] != r.match_info["name"]]
+        return web.json_response({"disconnected": []})
+
+    async def network_fault(self, r):
+        step = (await r.json())["fault"]
+        self.faults_asked = [*self.faults_asked, (r.match_info["name"], step)]
+        if step.startswith("split"):
+            self.shop = {**self.shop, "split": [x.split(",") for x in step.split()[1:]]}
+        return web.json_response({})
+
+    async def start_vm(self, r):
+        self.started = await r.json()
+        return web.json_response({"ref": "deb/look", "state": "active"})
 
     # This computer's environments, and what was asked of them: (method, path, body).
     envs = [{"name": n, "builtin": False, "description": "", "toml": "", "toolsets": t, "packages": [], "base": "", "on": on,
@@ -1499,6 +1547,144 @@ def test_a_container_without_a_screen_shows_its_output_and_follows_its_state():
         dev.box = {**dev.box, "state": "paused"}
         await b.js("import('/ui/app/core.js').then((c) => { c.state.refresh(); })")
         await b.until("document.getElementById('ihead')?.textContent.includes('paused')")
+    run_page(test)
+
+
+def test_a_vm_is_started_on_a_running_groups_network():
+    async def test(b, dev):
+        ask = """(async (joins) => { const c = await import('/ui/app/core.js');
+          c.state.targets = { vms: [{ guest: 'deb', joins }], capacity_mb: 8192 };
+          (await import('/ui/app/workbench.js')).startVm('deb', 'setup'); })(%s)"""
+        q = "document.querySelector('dialog [name={}]')".format
+        await b.js(ask % "true")
+        await b.until(f"!!{q('network')}")
+        assert await b.js(f"[...{q('network')}.options].map((o) => o.textContent)") == ["none", "web (group): web1, web2", "shop", "New network…"]
+        assert await b.js(f"!{q('as')}.offsetParent")                     # asked once a network is picked
+        await b.js(f"{{ {q('network')}.value = 'web'; {q('network')}.dispatchEvent(new Event('change')); {q('as')}.value = 'look'; }}")
+        assert await b.js(f"!!{q('as')}.offsetParent")
+        await b.js("document.querySelector('dialog button[value=ok]').click()")
+        await b.until("!document.querySelector('dialog')")
+        await b.until("location.hash.includes('deb/look')")
+        assert (dev.started["network"], dev.started["as"]) == ("web", "look")
+        # One that isn't up yet: its name is asked for, and needed.
+        await b.js(ask % "true")
+        await b.until(f"!!{q('network')}")
+        await b.js(f"{{ {q('network')}.value = '+'; {q('network')}.dispatchEvent(new Event('change')); }}")
+        assert await b.js(f"!!{q('newnet')}.offsetParent && !document.querySelector('dialog form').checkValidity()")
+        await b.js(f"{q('newnet')}.value = 'lan'; document.querySelector('dialog button[value=ok]').click()")
+        await b.until("!document.querySelector('dialog')")
+        await b.until("document.querySelectorAll('.toast').length > 0")
+        assert (dev.started["network"], dev.started["new_network"]) == ("lan", True)
+        # A machine that can't join isn't asked.
+        await b.js(ask % "false")
+        await b.until("!!document.querySelector('dialog [name=memory]')")
+        assert await b.js(f"!{q('network')}")
+    run_page(test)
+
+
+NET = "document.querySelector('[data-net={}]')".format
+
+
+def test_the_networks_page_shows_who_is_on_each_and_what_is_wrong():
+    async def test(b, dev):
+        await b.js("""(async () => { const n = await import('/ui/app/networks.js'); n.start();
+          await n.viewNetworks({ vms: [{ guest: 'deb', joins: true, image: '3', disks: [{ kind: 'setup', version: '3', spec: 'setup' }] }, { guest: 'win' }],
+            capacity_mb: 8192 }); })()""")
+        await b.until(f"!!{NET('shop')}?.querySelector('[data-member=desk]')")
+        shop = await b.js(f"{NET('shop')}.innerText")
+        assert "4 members" in shop and "no way out" in shop and "connection lost" in shop
+        row = lambda m: f"{NET('shop')}.querySelector('[data-member={m}]')"  # noqa: E731
+        links = [await b.js(f"{row(m)}.querySelector('a')?.getAttribute('href')") for m in ("db", "check", "client", "desk")]
+        assert links == ["#/running/container/wjtest-group-db-node1", None, "#/running/container/wjtest-term-1", "#/@lab1/running/vm/deb/l-1"]
+        assert [await b.js(f"[...{row(m)}.querySelectorAll('button')].map((x) => x.textContent)") for m in ("db", "check", "client", "desk")] == \
+            [["Disconnect"], [], ["Disconnect", "Clear delay and loss"], ["Reconnect"]]
+        # One whose state can't be had says why; one made on another computer isn't listed.
+        assert "being changed by another command" in await b.js(f"{NET('web')}.innerText") and await b.js(f"!{NET('lan')}")
+        for m, k in (("db", 0), ("client", 1), ("desk", 0)):
+            n = len(dev.faults_asked)
+            await b.js(f"{row(m)}.querySelectorAll('button')[{k}].click()")
+            while len(dev.faults_asked) == n:
+                await asyncio.sleep(0.02)
+        assert dev.faults_asked == [("shop", "netdown db"), ("shop", "net client ok"), ("shop", "netup desk")]
+    run_page(test)
+
+
+def test_a_network_is_split_healed_and_joined_by_a_new_vm():
+    async def test(b, dev):
+        await b.js("""(async () => { const n = await import('/ui/app/networks.js'); n.start();
+          await n.viewNetworks({ vms: [{ guest: 'deb', joins: true, image: '3', disks: [{ kind: 'setup', version: '3', spec: 'setup' }] }],
+            capacity_mb: 8192 }); })()""")
+        await b.until(f"!!{NET('shop')}?.querySelector('[data-netsplit]')")
+        await b.js(f"{NET('shop')}.querySelector('[data-netsplit]').click()")
+        ok = "document.querySelector('dialog button[value=ok]')"
+        await b.until(f"!!{ok}")
+        assert await b.js(f"{ok}.disabled")                               # each side needs a member
+        pick = lambda m, v: f"document.querySelector('dialog input[name=\"side:{m}\"][value=\"{v}\"]').click()"  # noqa: E731
+        await b.js(f"{pick('db', 1)}; {pick('client', 2)}; {pick('desk', 2)}")
+        assert await b.js(f"!{ok}.disabled && !document.querySelector('dialog').innerText.includes('check')")
+        await b.js(f"{ok}.click()")
+        await b.until(f"!!{NET('shop')}?.querySelector('[data-netfault=heal]')")
+        assert "client, desk" in await b.js(f"{NET('shop')}.querySelector('.netsides').innerText")
+        await b.js(f"{NET('shop')}.querySelector('[data-netfault=heal]').click()")
+        await b.js(f"{NET('shop')}.querySelector('[data-netvm]').click()")
+        await b.until("!!document.querySelector('dialog [name=network]')")
+        assert await b.js("document.querySelector('dialog [name=network]').value") == "shop"
+        assert await b.js("!!document.querySelector('dialog [name=as]').offsetParent")
+        await b.js(f"document.querySelector('dialog [name=as]').value = 'look'; {ok}.click()")
+        await b.until("location.hash.includes('deb/look')")
+        assert (dev.started["on"], dev.started["network"], dev.started["as"]) == ("setup", "shop", "look")
+        assert dev.faults_asked == [("shop", "split db client,desk"), ("shop", "heal")]
+    run_page(test)
+
+
+def test_a_network_is_removed_from_its_menu():
+    async def test(b, dev):
+        await b.js("(async () => { const n = await import('/ui/app/networks.js'); n.start(); await n.viewNetworks({ vms: [], capacity_mb: 8192 }); })()")
+        await b.until(f"!!{NET('shop')}?.querySelector('[data-member=desk]') && {NET('web')}.innerText.includes('no state')")
+        button = lambda n: f"{NET(n)}.querySelector('[data-netdown]')"  # noqa: E731
+        said = await b.js(f"{button('shop')}.title")
+        assert "the group db" in said and "client, desk are disconnected" in said, said
+        assert await b.js(f"{button('web')}.textContent") == "Remove group"                 # its own network: the group's
+        await b.js(f"{button('shop')}.click()")                                             # only clicked: nothing goes
+        await b.js(f"{button('shop')}.dispatchEvent(new PointerEvent('pointerdown', {{bubbles: true, button: 0}}))")
+        await b.until(f"!{NET('shop')} && !!{NET('web')}")
+        assert dev.networks_removed == ["shop"]
+    run_page(test)
+
+
+def test_dockers_networks_tab_has_every_network_and_a_wjtest_ones_vms():
+    async def test(b, dev):
+        dev.networks = [{"name": "shop", "hub": "", "own": False, "internal": False, "members": [
+            {"name": "desk", "kind": "vm", "at": "local", "group": "", "ip": "10.5.1.12", "on": "deb/l-1"},
+            {"name": "far", "kind": "vm", "at": "lab1", "group": "", "ip": "10.5.2.10", "on": "deb/l-2"}]}]
+        net = {"driver": "bridge", "subnets": ["10.5.1.0/24"], "internal": False, "built_in": False, "wjtest": "", "hub": "", "project": "", "containers": []}
+        dev.engine_nets = [{**net, "name": "wjtest-net-shop", "wjtest": "shop", "containers": [
+            {"name": "wjtest-net-shop-switch", "state": "running", "ip": "10.5.1.2", "project": "", "shares": ""}]},
+            {**net, "name": "blog_default", "project": "blog", "containers": [{"name": "blog-web", "state": "exited", "ip": "", "project": "blog", "shares": ""}]},
+            {**net, "name": "empty<b>"}]
+        rows = await b.js("""(async () => { const n = await import('/ui/app/networks.js'), m = document.getElementById('main');
+          m.innerHTML = n.engineNetsHtml(await n.engineNets());
+          return [...m.querySelectorAll('tbody tr')].map((r) => [...r.cells].map((c) => c.textContent.replace(/\\s+/g, ' ').trim()).join(' | ')); })()""")
+        assert len(rows) == 6
+        assert "wjtest-net-shop" in rows[0] and "bridge · 10.5.1.0/24" in rows[0]
+        assert "wjtest-net-shop-switch" in rows[1] and "running" in rows[1] and "10.5.1.2" in rows[1]
+        assert "deb/l-1" in rows[2] and "desk" in rows[2] and "10.5.1.12" in rows[2]
+        assert "Compose project blog" in rows[3] and "exited" in rows[4]
+        assert "empty<b>" in rows[5] and "not in use" in rows[5]
+        assert await b.js("document.querySelector('[data-enginenet=\"wjtest-net-shop\"] a').getAttribute('href')") == "#/machines/networks"
+    run_page(test)
+
+
+def test_what_is_on_a_network_carries_its_name():
+    async def test(b, dev):
+        dev.networks = [*dev.networks, {"name": "sea", "hub": "", "own": False, "internal": False, "members": [
+            {"name": "db", "kind": "group", "at": "local", "group": "db", "on": ""}, {"name": "t", "kind": "terminal", "at": "local", "group": "", "on": "term-1"},
+            {"name": "v", "kind": "vm", "at": "lab1", "group": "", "on": "deb/l-1"}]}]
+        got = await b.js("""(async () => { const n = await import('/ui/app/networks.js'); await n.netsLoad();
+          const text = (h) => { const e = document.createElement('div'); e.innerHTML = h; return [e.textContent, !!e.querySelector('a')]; };
+          return [n.netChip('', 'term-1'), n.netChip('lab1', 'deb/l-1'), n.netChip('', 'deb/l-1'), n.netChip('', 'deb/far'), n.netChip('', 'other'),
+            n.groupChip('', { name: 'db', from: '' }), n.groupChip('', { name: 'db', from: 'alice' }), n.groupChip('', { name: 'web', from: '' })].map(text); })()""")
+        assert got == [["sea", True], ["sea", True], ["", False], ["lan", False], ["", False], ["sea", True], ["", False], ["", False]]
     run_page(test)
 
 

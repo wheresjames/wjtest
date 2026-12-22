@@ -1,7 +1,7 @@
 // wjtest's web UI: Inside a disk: files, diffs, exports. (ui/app.js loads the modules.)
 import { $main, API, authHeaders, link, state } from "./core.js";
 import { api, esc, toast } from "./helpers.js";
-import { gb, holdBtn } from "./screentools.js";
+import { gb, holdBtn, infoTip } from "./screentools.js";
 import { hubSideRefresh } from "./machines.js";
 import { dialog } from "./workbench.js";
 
@@ -336,7 +336,7 @@ export function browseFiles(title, src, note = "") {
           return await src.write.upload(into, f, false, sending, signal);
         } catch (e) {
           if (!/is there already/.test(e.message)) throw e;
-          const ok = await dialog(`Replace ${f.name}?`, `<p>${esc(f.name)} is in ${esc(into)} already: it's replaced by the one sent.</p>`, { submit: "Replace" });
+          const ok = await dialog(`Replace ${f.name}?`, `<p>${esc(into)} already contains a file of this name.</p>`, { submit: "Replace" });
           return ok ? src.write.upload(into, f, true, sending, signal) : null;
         }
       });
@@ -620,10 +620,8 @@ export async function diffDisks(guest, id, otherId, label, otherLabel) {
 // The disk and everything below it as one standalone qcow2.
 export async function exportDisk(guest, n, label, chainBytes) {
   const f = await dialog(`Export ${guest}: ${label}`, `
-    <p class="muted">One qcow2 file with this disk and everything it stands on: it needs no other file, so it
-      can be handed to someone or attached to a bug report. It starts with the UEFI variables of its own.
-      Up to ${sizeTxt(chainBytes)} (less: unused space is left out).</p>
-    <label class="opt"><input type="checkbox" name="compress"><span>Compress <small class="muted">(smaller, a few times slower)</small></span></label>`,
+    <p class="muted">Up to ${sizeTxt(chainBytes)}, with every disk it stands on</p>
+    <label class="opt"><input type="checkbox" name="compress"><span>Compress ${infoTip("Takes several times longer.")}</span></label>`,
   { submit: "Export" });
   if (!f) return;
   let job;

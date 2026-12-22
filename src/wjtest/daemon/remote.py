@@ -543,6 +543,7 @@ class Remotes:
         if lid in lst:
             lst.remove(lid)
             self._save_leases()
+        self.d.networks.left(node, lid)
 
     def _save_leases(self) -> None:
         self.d.store.put("remote_leases", {k: v for k, v in self.leases.items() if v})

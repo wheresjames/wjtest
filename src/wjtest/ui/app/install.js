@@ -57,11 +57,9 @@ export async function viewInstall(guest) {
       if (await typeInto(installRfb, b.dataset.itype)) toast("typed into its screen: check it there, then press Enter");
     }
     if (b?.dataset.ifinish) {
-      const blankNote = x.blank ? `<p>${badge("blank disk", "warn")} Nothing is installed on its disk yet: without the ISO, its VMs boot nothing.</p>` : "";
-      const f = await dialog(`Finish ${guest} as it is`, `<p style="margin-top:0">The install VM ${x.blank ? "is stopped (its disk is blank: nothing to lose)" : "is asked to shut down"}, and its disk becomes the machine, as it is:
-          without wjtest tools: screen access only (no SSH, no checks). Its menu's <strong>Install wjtest tools</strong> can add them later.</p>${blankNote}
-        ${x.has_iso ? `<label class="opt"><input type="checkbox" name="keep"${x.blank ? " checked" : ""}><span>Keep the ISO attached
-          <small class="muted">its VMs ${x.blank ? "boot the live CD (a live machine: each starts fresh), the disk a scratch disk" : "boot the disk, the CD there too"}</small></span></label>` : ""}`,
+      const blankNote = x.blank ? `<p>${badge("blank disk", "warn")} Without the ISO, its VMs have nothing to boot.</p>` : "";
+      const f = await dialog(`Finish ${guest} as it is`, `<p style="margin-top:0">The install VM is ${x.blank ? "stopped" : "shut down"}. The machine has no wjtest tools: screen access only, no SSH or checks.</p>${blankNote}
+        ${x.has_iso ? `<label class="opt"><input type="checkbox" name="keep"${x.blank ? " checked" : ""}><span>Keep the ISO attached${x.blank ? " and boot from it" : ""}</span></label>` : ""}`,
         { submit: "Finish" });
       if (!f) return;
       try {

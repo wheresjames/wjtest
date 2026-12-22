@@ -3,6 +3,7 @@ it starts write reaches the terminal, log.txt and the daemon's record, which end
 block's result; Stop in the UI is Ctrl+C for it."""
 
 import json
+import signal
 import subprocess
 import sys
 import threading
@@ -102,13 +103,16 @@ def test_a_check_s_exit_code_is_its_result(fake, tmp_path):
     assert c.final()["state"] == "failed" and c.final()["rc"] == 3
 
 
-def test_stop_in_the_ui_is_ctrl_c_for_the_block(fake, tmp_path):
-    c = fake(stop_after=0.2)
+def test_stop_in_the_ui_is_ctrl_c_for_the_block(fake, tmp_path, request):
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)     # ignored in a shell's background job
+    request.addfinalizer(lambda: signal.signal(signal.SIGINT, before))
+    c, t0 = fake(stop_after=0.2), time.time()
     with pytest.raises(KeyboardInterrupt):
         with core.recorded(config.Layout(tmp_path), "check", TARGET, tmp_path / "out"):
             # Stop arrives in the daemon's answer to the output (or the 15 s heartbeat when quiet).
             subprocess.run([sys.executable, "-c", "import time\nfor _ in range(300): print('.', flush=True); time.sleep(0.1)"])
     assert c.final()["state"] == "cancelled" and c.final()["rc"] == 130
+    assert time.time() - t0 < 20                       # the command was ended, not waited for (30 s)
 
 
 def test_inner_blocks_are_not_recorded_again_and_local_records_nothing(fake, tmp_path, monkeypatch):

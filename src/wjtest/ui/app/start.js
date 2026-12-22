@@ -1357,8 +1357,7 @@ export async function viewStart(mode, arg) {
     const fl = t.closest("[data-stfile]");
     if (fl) { await openFile(fl.dataset.stfile); return; }
     if (t.closest("[data-stfileadd]")) {
-      const r = await dialog("A file of the pack", field("Its path in the pack", '<input name="path" required pattern="[A-Za-z0-9_.][A-Za-z0-9_./-]*" placeholder="build-windows.ps1" autocomplete="off">',
-        "a step runs it with <code>script = \"build-windows.ps1\"</code>; <code>src:</code> in front names the repository's"), { submit: "Next" });
+      const r = await dialog("A file of the pack", field("Path in the pack", '<input name="path" required pattern="[A-Za-z0-9_.][A-Za-z0-9_./-]*" placeholder="build-windows.ps1" autocomplete="off">'), { submit: "Next" });
       if (r?.path && !r.path.includes("..")) { await openFile(r.path.replace(/^\/+/, ""), true); drawOpts(); drawFoot(); }
       return;
     }

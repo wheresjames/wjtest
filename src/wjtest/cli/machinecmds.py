@@ -330,7 +330,7 @@ def target_machines(proj: Project) -> list[str]:
     t = proj.section("targets")
     out = []
     for k, v in t.items():
-        if k in ("containers", "groups", "reuse", "local"):
+        if k in ("containers", "groups", "networks", "reuse", "local"):
             continue   # Docker's: wjtest test (container_rows below); settings, not targets
         for x in (v if isinstance(v, list) else [v]):
             x = str(x)
@@ -387,9 +387,14 @@ def target_items(proj: Project, layout: config.Layout) -> tuple[list[tuple[dict,
     items += [(machine_row(n, proj, layout), n) for n in names]
     from ..mobile import projectapp
     items += [(projectapp.target_row(d, layout, proj), d) for d in projectapp.project_devices(proj)]
-    from ..run import groups
+    from ..run import groups, networks
     from .testcmd import project_groups
     for n in project_groups(proj):
+        if n.kind == "network":
+            t = networks.defined(proj)[n]
+            items.append(({"kind": "network", "name": str(n), "state": "ready" if t.get("test") else "no test",
+                           "on": ", ".join(t.get("members") or []) or "-", "detail": ""}, n))
+            continue
         t = groups.defined(proj)[n]
         items.append(({"kind": "group", "name": str(n), "state": "ready" if t.get("test") else "no test", "on": str(t.get("on", "-")),
                        "detail": f"{t.get('count', 1)} nodes"}, n))
@@ -409,7 +414,7 @@ def print_targets(rows: list[dict], numbered: bool = False) -> None:
     nums = {id(r): i for i, r in enumerate(rows, 1)}
     first = True
     for kind, title, on in (("container", "Containers", "IMAGE"), ("machine", "Machines", "ON"),
-                            ("device", "Android devices", "ON"), ("group", "Groups", "ON")):
+                            ("device", "Android devices", "ON"), ("group", "Groups", "ON"), ("network", "Networks", "GROUPS")):
         part = [r for r in rows if r["kind"] == kind]
         if not part:
             continue

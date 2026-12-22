@@ -1,7 +1,7 @@
 // wjtest's web UI: Start's Where: what it runs on. (ui/app.js loads the modules.)
 import { state } from "./core.js";
 import { api, esc, toast } from "./helpers.js";
-import { badge, help } from "./screentools.js";
+import { badge } from "./screentools.js";
 import { startState } from "./startinput.js";
 import { CONTAINER_OK, startFits, startTarget } from "./start.js";
 import { dialog, field } from "./workbench.js";
@@ -69,7 +69,7 @@ export function envsOn(w, kind, row) {
 // so stacks that share a bottom share its build); several in one layer are merged into one.
 // Drawn as it's built: the top layer first, the machine at the bottom; the whole name (the tag a
 // pick or a command uses) above it. Checked on the place as it's made (target: placeTarget(); "":
-// a machine to be made, checked as a name only). Its name, or (Save it as) the environment made
+// a machine to be made, checked as a name only). Its name, or (Save as) the environment made
 // of it, built on it; null when cancelled.
 export async function combineDialog(target) {
   const fam = target ? placeFamily(target) : "";
@@ -83,13 +83,12 @@ export async function combineDialog(target) {
   const f = await dialog("Stack environments", `
     <div class="cbtag"></div>
     <div class="cbstack"></div>
-    ${field("Save it as", `<input name="save" class="text" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" autocomplete="off" spellcheck="false" placeholder="optional">`,
-      "a name for this stack, for any machine (the Environments page lists it); empty: for this pick only")}`,
+    ${field("Save as", `<input name="save" class="text" pattern="[a-z0-9][a-z0-9_\\-]{0,47}" autocomplete="off" spellcheck="false" placeholder="optional">`)}`,
   { submit: "Add", wide: true, cls: "cbdlg", onOpen: (dlg) => {
     const tag = dlg.querySelector(".cbtag"), box = dlg.querySelector(".cbstack"), ok = dlg.querySelector("button.primary");
     const drawTag = () => {
       const name = nameOf();
-      tag.innerHTML = !name ? '<p class="muted">Pick an environment for the bottom layer.</p>'
+      tag.innerHTML = !name ? '<p class="muted">No environment selected.</p>'
         : `<div class="cbtagline"><code class="mono">${esc(tagOf(name))}</code><button type="button" class="linkish" data-cbcopy="${esc(tagOf(name))}">Copy</button></div>
            <div class="muted asmall">${esc(envLabel(name))}${machine ? ` on ${esc(machine)}` : ""}</div>
            ${checked?.problem ? `<p>${badge("problem", "bad")} ${esc(checked.problem)}</p>` : ""}`;
@@ -137,8 +136,7 @@ export async function combineDialog(target) {
           <div class="cbstate">${state}${levels.length > 1 ? `<button type="button" class="linkish" data-cbrm="${i}" title="remove this layer">remove</button>` : ""}</div></div>`;
       });
       const canAdd = levels[top].length > 0;
-      box.innerHTML = `<div class="cbtop"><button type="button" class="cbup"${canAdd ? "" : " disabled"}>+ Add a layer on top</button>${help(
-        "<p>Each layer is built on the one below it, and kept: put a slow one that many stacks share (MSVC) at the bottom, so each stack builds only what it adds.</p><p>Several environments in one layer are merged into it.</p>")}</div>
+      box.innerHTML = `<div class="cbtop"><button type="button" class="cbup"${canAdd ? "" : " disabled"}>+ Add a layer on top</button></div>
         ${rows.join("")}
         <div class="cblayer base"><span class="cbnum">0</span><div class="cbbody"><strong>${esc(machine || "the machine")}</strong></div></div>`;
       if (recheck) check(); else drawTag();

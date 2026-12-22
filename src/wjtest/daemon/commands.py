@@ -444,6 +444,12 @@ class Commands:
                 if not path.is_dir():
                     raise Refused(f"share: {up_opts['share']}: no such folder on {self.node_name}")
                 share = ["--share", str(path.resolve()), *(["--share-rw"] if up_opts.get("share_rw") else [])]
+            joins = []
+            if up_opts.get("network"):
+                if not new and self._running(g):
+                    raise Refused(f"{g.ref} is running: stop it first (a VM joins a network when it starts)")
+                self.check_network(g, up_opts["network"], up_opts.get("as_name", ""), remote)
+                joins = ["--network", up_opts["network"], *(["--as", up_opts["as_name"]] if up_opts.get("as_name") else [])]
             if up_opts.get("forwards"):
                 # More ports from 127.0.0.1 here into the guest: this computer's own users, as
                 # start_on's; on an existing VM from its next start, so not while it runs.
@@ -462,7 +468,8 @@ class Commands:
                 lease = self.start_on(g, up_opts.get("layer") or "setup", up_opts.get("life") or "temporary",
                                       Caller(user, admin=True, remote=remote),
                                       forwards=parse_forwards(up_opts["forwards"]) if up_opts.get("forwards") else None,
-                                      extra={"share": share[1], **({"share_rw": True} if len(share) > 2 else {})} if share else None)
+                                      extra={**({"share": share[1], **({"share_rw": True} if len(share) > 2 else {})} if share else {}),
+                                             **{k: up_opts[k] for k in ("network", "as_name") if up_opts.get(k)}})
                 return self.jobs.get(lease.info["start_job"]) if lease.info.get("start_job") else \
                     {"id": "", "state": "queued", "title": f"{g.ref} waits for memory", "lease": lease.id}
             if new and not g.is_default:
@@ -489,7 +496,7 @@ class Commands:
             if up_opts:
                 argv = ["vm", "up", g.ref] + (["--layer", up_opts["layer"]] if up_opts.get("layer") else []) + \
                     (["--forwards", up_opts["forwards"]] if up_opts.get("forwards") else []) + \
-                    (["--owner", user] if new else []) + share
+                    (["--owner", user] if new else []) + share + joins
             return self.jobs.submit(argv, locks=[key], refs=[g.ref], wait_for=self._wait_granted(lease),
                                     after=lambda job, lid=lease.id: self._after_start(lid, job), **common)
         if sub == "appearance":

@@ -247,7 +247,9 @@ def test_proc_measures_a_process_and_its_sockets():
         mine = proc.sockets([me])
         assert any(s[3] and s[1][1] == srv.getsockname()[1] for s in mine)                   # listening
         assert any(s[2] == ("127.0.0.1", srv.getsockname()[1]) for s in mine)                # connected
-        assert not any(proc.network_use(s) for s in mine)                                    # all loopback
+        port = srv.getsockname()[1]                                      # the process may have others open
+        ours = [s for s in mine if port in (s[1][1], s[2] and s[2][1])]
+        assert len(ours) >= 2 and not any(proc.network_use(s) for s in ours)                 # all loopback
     finally:
         c.close()
         srv.close()

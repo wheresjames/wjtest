@@ -74,7 +74,8 @@ names with `--json`, under the same rules and limits, and gives back the same JS
 An agent may have **3 VMs and 3 containers at once, for 2 hours each**. Its Android devices
 count with its VMs. A fourth waits its turn until one of the three ends. wjtest ends them when the time is up. (Containers it started with Docker directly, and not through wjtest, aren't counted.)
 Each node of a [group](groups.md) counts as a container, wherever it runs; a group of more than the
-limit is refused before any of it starts. The container of a group test's `command` isn't counted.
+limit is refused before any of it starts. The container of a group test's `command` isn't counted,
+nor is a network's own. An agent puts containers only on [networks](networks.md) it made.
 The user's own commands have no such limits.
 
 ### Changing that
@@ -87,11 +88,11 @@ The user runs these in a terminal. They're refused when an agent runs them.
 | `wjtest agent allow others --for 30m` | Allow something, here for 30 minutes |
 | `wjtest agent deny others` | Take it back |
 | `wjtest agent limits --vms 2 --containers 2 --hours 1` | Change the limits |
-| `wjtest agent cleanup` | End what agents have running: VMs, Android devices, containers, groups, kept runs, background commands. Machines, images and environments stay. An agent can run it too: it ends only its own. `--agent NAME`: one agent's. |
+| `wjtest agent cleanup` | End what agents have running: VMs, Android devices, containers, groups, networks, kept runs, background commands. Machines, images and environments stay. An agent can run it too: it ends only its own. `--agent NAME`: one agent's. |
 
 | Permission | Lets agents |
 |---|---|
-| `others` | Stop and delete VMs, containers, groups, images, runs, layers and pack repositories they didn't make |
+| `others` | Stop and delete VMs, containers, groups, networks, images, runs, layers and pack repositories they didn't make |
 | `change` | Change machines, images, environments, aliases, recipes and settings they didn't make; open a VM's or container's ports on this computer |
 | `keep` | Keep VMs with no time limit, extend them, start kept ones; kept Android devices |
 | `screen` | Use this computer's own screen, physical machines and phones |

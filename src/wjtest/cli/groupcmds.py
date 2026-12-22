@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from .. import config, project, ui, util
-from ..run import grouppart, groups, groupsteps
+from ..run import grouppart, groups, groupsteps, netpart, networks
 
 USAGE = """wjtest group up [name] [options] [-- command]   install once, start the nodes, wait until ready
        wjtest group test [name] [--keep-failed] [--repeat N]
@@ -50,6 +50,7 @@ def parser(sub: str) -> util.Parser:
                     "and a command, no wjtest.toml is needed.")
     p.add_argument("name", nargs="?", help="a group of wjtest.toml (may be left out when it has one)")
     p.add_argument("--name", dest="as_name", metavar="NAME", help="the group's name (default: the folder's)")
+    p.add_argument("--network", metavar="NAME", help="join this network, with other groups (wjtest network); default: one of its own")
     p.add_argument("--on", help="a container target, <env>@<target> or image:<ref>")
     p.add_argument("--count", type=int, help="how many nodes")
     p.add_argument("--packages", help="system packages, separated by commas")
@@ -80,6 +81,9 @@ def asked(sub: str, argv: list[str]):
     proj = project.find()
     root = proj.root if proj else Path.cwd()
     have = groups.defined(proj)
+    if a.name and a.name not in have and a.on:
+        a.as_name = a.as_name or a.name                 # not one of wjtest.toml's: made of the options
+        a.name = None
     if a.name and a.name not in have:
         ui.die(f"no [groups.{a.name}] in " + (str(proj.root / project.FILE) if proj else f"a {project.FILE} here")
                + (f" (it has {', '.join(have)})" if have else "") + "; without one: --on and -- <command>", ui.USAGE)
@@ -89,7 +93,7 @@ def asked(sub: str, argv: list[str]):
                "or --on and -- <command>", ui.USAGE)
     t = dict(have.get(name) or {})
     from ..run.env import slug
-    for key in ("on", "count", "install", "port", "ready", "ready_timeout", "memory", "per_computer"):
+    for key in ("on", "network", "count", "install", "port", "ready", "ready_timeout", "memory", "per_computer"):
         if (v := getattr(a, key)) is not None:
             t[key] = v
     if a.packages is not None:
@@ -133,23 +137,27 @@ def up(argv: list[str], layout: config.Layout, local: bool = False) -> int:
 
 def test(argv: list[str], layout: config.Layout, local: bool = False) -> int:
     a, d, proj, root = asked("test", argv)
+    return tests(a, d, proj, root, layout, shlex.join(["wjtest", "group", "test", *argv]))
+
+
+def tests(a, d, proj, root: Path, layout: config.Layout, line: str) -> int:
+    """The test of a group or of a network, as often as asked."""
     if not 1 <= a.repeat <= 100:
         ui.die("--repeat: a number from 1 to 100", ui.USAGE)
     if not d.test:
-        ui.die(f"group {d.name} has no test: [groups.{d.name}.test] with steps, command or host; or --steps", ui.USAGE)
-    out = (proj.run_dir(util.run_id()) if proj else layout.state / "group-tests" / util.run_id())
+        ui.die(f"{d.kind} {d.name} has no test: [{d.kind}s.{d.name}.test] with steps or host; or --steps", ui.USAGE)
+    out = (proj.run_dir(util.run_id()) if proj else layout.state / f"{d.kind}-tests" / util.run_id())
     got = []
     for i in range(1, a.repeat + 1):
         if a.repeat > 1:
             ui.heading(f"{d.name}: {i} of {a.repeat}")
-        got.append(recorded(d, proj, root, layout, out / (d.name if a.repeat == 1 else f"{d.name}-{i}"), a.keep_failed,
-                            shlex.join(["wjtest", "group", "test", *argv])))
+        got.append(recorded(d, proj, root, layout, out / (d.name if a.repeat == 1 else f"{d.name}-{i}"), a.keep_failed, line))
         if got[-1]["kept"]:
             break
     passed = sum(1 for r in got if r["result"] == "passed")
     if a.repeat > 1:
         ui.heading(f"passed {passed} of {len(got)}")
-    ui.emit({"group": d.name, "dir": str(out), "result": "passed" if passed == len(got) else got[-1]["result"] if len(got) == 1 else "failed",
+    ui.emit({d.kind: d.name, "dir": str(out), "result": "passed" if passed == len(got) else got[-1]["result"] if len(got) == 1 else "failed",
              "passed": passed, "runs": got})
     ui.log(f"logs: {out}")
     from .. import reporting
@@ -159,12 +167,12 @@ def test(argv: list[str], layout: config.Layout, local: bool = False) -> int:
     return ui.ERROR if any(r["result"] == "error" for r in got) else 1
 
 
-def recorded(d: groups.Definition, proj, root: Path, layout: config.Layout, out: Path, keep_failed: bool, line: str) -> dict:
-    """One test of a group, as a run of its own (the UI's Activity page): grouptest.run_test's
+def recorded(d, proj, root: Path, layout: config.Layout, out: Path, keep_failed: bool, line: str) -> dict:
+    """One test of a group or a network, as a run of its own (the UI's Activity page): grouptest.run_test's
     answer, its checks said."""
     from ..run import core, grouptest
-    label = f"group {d.name}"
-    with core.recorded(layout, label, {"kind": "group", "name": d.name, "on": d.on, "nodes": d.count}, out, label=label,
+    label = f"{d.kind} {d.name}"
+    with core.recorded(layout, label, {"kind": d.kind, "name": d.name, **{k: v for k, v in d.info.items() if k != d.kind}}, out, label=label,
                        project=proj.name if proj else "", command=line) as rec:
         r = grouptest.run_test(d, proj, root, layout, out, keep_failed)
         print()
@@ -176,7 +184,7 @@ def recorded(d: groups.Definition, proj, root: Path, layout: config.Layout, out:
         if r["tests"]:
             from ..run import reports
             print(f"  tests: {reports.describe(r['tests'])}")
-        print(f"group {d.name}: {r['result']}" + (f" ({r['why']})" if r["why"] else ""))
+        print(f"{label}: {r['result']}" + (f" ({r['why']})" if r["why"] else ""))
         rec.rc = 0 if r["result"] == "passed" else ui.ERROR if r["result"] == "error" else 1
         rec.fields.update(tests=r["tests"] or None, failures=[r["why"]] if r["why"] else [])
     return r
@@ -196,21 +204,25 @@ def row(g: groups.Group) -> dict:
             return {}, {at: str(e)}
     got = grouppart.together(part, g.by_part(g.nodes()).items())
     st, away = {k: v for s, _ in got for k, v in s.items()}, {k: v for _, w in got for k, v in w.items()}
-    bad = g.faults_in_force()
+    try:
+        bad = g.faults_in_force()
+    except ui.Fatal as e:                              # its network was taken from under it
+        bad, away = {}, {**away, "network": str(e)}
     names = []
     for n in g.nodes():
         s = st.get(str(n))
         state = "unknown" if g.where(n) in away else "gone" if s is None else s["state"]
         if state == "exited":
             state = {"stop": "stopped", "kill": "killed"}.get(rec["off"].get(str(n), ""), f"exited ({s['exit']})")
-        names.append({"node": f"node{n}", "state": state, "ip": rec["ips"].get(str(n), ""), "computer": g.where(n), "faults": bad.get(n, "")})
+        names.append({"node": f"node{n}", "state": state, "ip": rec["ips"].get(str(n), ""), "computer": g.where(n), "faults": bad.get(n, ""),
+                      "container": (s or {}).get("container", "")})
     links, why = {}, "; ".join(away.values())
     if g.spans:
         try:
             links = g.links()
         except Exception as e:  # noqa: BLE001 - said in the row
             why = "; ".join(x for x in (why, f"the links between its computers: {e}") if x)
-    return {"group": rec["name"], "on": rec["on"], "folder": rec["root"], "expires": rec["expires"], "error": why, "links": links, "nodes": names}
+    return {"group": rec["name"], "network": "" if rec["network"] == rec["name"] else rec["network"], "on": rec["on"], "folder": rec["root"], "expires": rec["expires"], "error": why, "links": links, "nodes": names}
 
 
 def show(rows: list[dict]) -> None:
@@ -218,7 +230,8 @@ def show(rows: list[dict]) -> None:
     bold, dim, end = ui._c("1", sys.stdout), ui._c("2", sys.stdout), ui._c("0", sys.stdout)
     for r in rows:
         left = max(0, r["expires"] - time.time()) / 3600
-        print(f"{bold}{r['group']}{end}  {dim}{r['on']} · {r['folder']} · {left:.1f} h left{end}")
+        on_net = f" · network {r['network']}" if r["network"] else ""
+        print(f"{bold}{r['group']}{end}  {dim}{r['on']}{on_net} · {r['folder']} · {left:.1f} h left{end}")
         across = len({x["computer"] for x in r["nodes"]}) > 1 or any(x["computer"] != groups.LOCAL for x in r["nodes"])
         for x in r["nodes"]:
             on = f"{x['computer']:<14}" if across else ""
@@ -262,15 +275,19 @@ def logs(argv: list[str], layout: config.Layout) -> int:
     p.add_argument("-f", "--follow", action="store_true", help="go on as they write more")
     p.add_argument("--tail", type=int, default=0, metavar="N", help="only each node's last N lines")
     a = p.parse_args(argv)
-    from ..run.grouptest import Log
     g, nodes = target(a.group, layout)
-    log = Log(g, g.rec["started"], nodes)
+    return print_logs(g, g.rec["started"], nodes, a, lambda: groups.read_record(layout, g.name))
+
+
+def print_logs(g, zero: float, nodes: list, a, there) -> int:
+    from ..run.grouptest import Log
+    log = Log(g, zero, nodes)
     first = g.logs(nodes, log.since, tail=a.tail)
     for r in first:
         print(log.line(*r, color=True))
     sys.stdout.flush()
     ui.emit([{"time": t / 1e9, "node": who, "line": text} for t, who, text in first])
-    while a.follow and groups.read_record(layout, g.name):
+    while a.follow and there():
         time.sleep(0.5)
         log.pull()
     return 0
@@ -327,18 +344,20 @@ def verb(sub: str, argv: list[str], layout: config.Layout) -> int:
         ui.die(f"which node of {name}? wjtest group {sub} {name}/2", ui.USAGE)
     else:
         words = [sub, which or "all", *argv[1:]]
-    return steps(g, " ".join(words))
+    return steps(g, " ".join(words), g.count)
 
 
 def do(argv: list[str], layout: config.Layout) -> int:
     if len(argv) != 2:
         ui.die("wjtest group do <group> '<steps>', e.g. wjtest group do cluster 'netdown 2; sleep 3s; netup 2'", ui.USAGE)
-    return steps(groups.find(layout, argv[0]), argv[1], say=True)
+    g = groups.find(layout, argv[0])
+    return steps(g, argv[1], g.count, say=True)
 
 
-def steps(g: groups.Group, text: str, say: bool = False) -> int:
+def steps(g, text: str, among, say: bool = False) -> int:
+    """Steps on a group, or on a network, whose nodes are `among` (groupsteps.nodes)."""
     try:
-        todo = groupsteps.parse(text, g.count)
+        todo = groupsteps.parse(text, among)
     except groupsteps.StepError as e:
         ui.die(str(e), ui.USAGE)
     for s in todo:
@@ -361,12 +380,20 @@ def down(argv: list[str], layout: config.Layout) -> int:
             for gid, x in grouppart.listing(e).items():
                 if not x["hub"] and gid not in names:
                     grouppart.remove(e, gid)
+                    netpart.down(e, gid)
                     names.append(gid)
         ui.log(f"removed {', '.join(names)}" if names else "no group is up")
         return 0
     if len(argv) != 1 or argv[0].startswith("-"):
         ui.die("wjtest group down <group> | --all", ui.USAGE)
     name = groups.check_name(argv[0])
+    remove(name, layout)
+    ui.log(f"removed {name}")
+    return 0
+
+
+def remove(name: str, layout: config.Layout) -> None:
+    """A group removed, also one that was cut short and has no record."""
     rec = groups.read_record(layout, name)
     if rec:
         groups.Group(layout, rec).down()
@@ -374,6 +401,6 @@ def down(argv: list[str], layout: config.Layout) -> int:
         groups.find(layout, name)                   # says which are up
     else:
         grouppart.remove(e, name)
-    ui.log(f"removed {name}")
-    return 0
+        if name in netpart.listing(e) and not networks.read_record(layout, name):
+            netpart.down(e, name)                   # its own network
 

@@ -12,6 +12,9 @@ cd examples/primes
 wjtest group test
 ```
 
+Groups of different kinds, such as an application and its database, can share a
+[network](networks.md).
+
 In this page a **node** is a member of a group. Another computer is always called a computer.
 
 ## A group in wjtest.toml
@@ -41,7 +44,7 @@ With one group in `wjtest.toml`, its name may be left out of `up` and `test`.
 | Key | Default | |
 |---|---|---|
 | `on` | required | What the nodes run on |
-| `command` | required | What every node runs, by its shell, in the project's folder |
+| `command` | required, but for `image:<ref>` | What every node runs, by its shell, in the project's folder. See [An image as it is](#an-image-as-it-is) for a group without one. |
 | `count` | 1 | How many nodes |
 | `packages` | | System packages: a list, or a table per package manager |
 | `install` | | A command run once, as root, in the project's folder; every node starts from the result |
@@ -70,6 +73,22 @@ under different names; their networks are separate.
 starts the application last should use `exec`, so that the application itself gets the signal of
 `stop`.
 
+### An image as it is
+
+With `on = "image:<ref>"` and no `command`, a node runs the image's own command, as the image's own
+user and in its own folder: a database, a queue, a proxy.
+
+```toml
+[groups.db]
+on = "image:postgres:17"
+env = { POSTGRES_PASSWORD = "test" }
+port = 5432
+```
+
+The project's files aren't copied into it, and `packages` and `install` can't be used. The image has to
+contain a shell (`sh`), which holds the command back until the network is ready. `root = true` runs
+it as root in place of the image's user.
+
 ## What each node knows
 
 `{n}` (from 1) and `{i}` (from 0) are replaced by the node's number in `env`, `command` and `ready`,
@@ -83,6 +102,11 @@ shell. `install` runs once for all nodes, so it has no number.
 | `WJTEST_NODE_NAME` | `node2`: its host name, and its name on the network |
 | `WJTEST_NODE_IP` | Its address on the group's network. It stays the same when the node is stopped and started. |
 | `WJTEST_PEERS` | `node1:7000,node3:7000` (names alone without `port`) |
+| `WJTEST_NETWORK` | `cluster`: the name of the network it is on |
+
+On the network of its own that a group has, a node can also be reached as `cluster2` (`cluster` in a
+group of one) and `cluster2.cluster.test`. On a [shared network](networks.md#names) these names take
+the place of `node2` in the variables.
 
 One node that differs, such as a first node that starts the cluster, tests `$WJTEST_NODE` in its
 command.
@@ -103,8 +127,10 @@ No node's command starts before every node of the group has its place on the net
 
 A group is one entry on each computer it has nodes on, and counts as one in the numbers on the tabs.
 On Running and Machines › Dashboard its line unfolds to a link for each node: its log and a shell.
-Machines › Docker has a card for it. Nodes are started, stopped and removed with `wjtest group`,
-not there. The [desktop widget](web-ui.md#the-widget) shows the group and how many nodes run.
+Machines › Docker has a card for it, and [Machines › Networks](web-ui.md#networks) shows its nodes with
+their faults. Nodes are started, stopped and removed with `wjtest group`; the card and each node have a
+button that copies the command. The [desktop widget](web-ui.md#the-widget) shows the group and how many
+nodes run.
 
 ## Faults
 
@@ -270,8 +296,10 @@ without the computer a group was started from for 10 minutes removes its part.
 
 ## What groups don't do
 
-- They run in containers, not in VMs.
-- All nodes of a group run the same image and command.
+- They run in containers, not in VMs. A Linux VM can [join a group's network](networks.md#vms), to look at
+  it from inside or to use the application from a desktop.
+- All nodes of a group run the same image and command. Different ones are several groups on one
+  [network](networks.md).
 - They need this computer's Docker or Podman: a project with [`[targets] local =
   false`](projects.md#targets) is refused.
 - They are for testing an application, not for running it: there are no volumes, restarts or load
